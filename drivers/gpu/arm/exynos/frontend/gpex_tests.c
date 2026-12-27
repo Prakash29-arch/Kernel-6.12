@@ -80,7 +80,7 @@ static ssize_t run_runtime_tests(const char *buf, size_t count)
 CREATE_SYSFS_DEVICE_WRITE_FUNCTION(run_runtime_tests)
 CREATE_SYSFS_KOBJECT_WRITE_FUNCTION(run_runtime_tests)
 
-int gpex_tests_init()
+int gpex_tests_init(void)
 {
 	GPEX_UTILS_SYSFS_DEVICE_FILE_ADD(test_runner, show_runtime_tests_result, run_runtime_tests);
 	GPEX_UTILS_SYSFS_KOBJECT_FILE_ADD(test_runner, show_runtime_tests_result,
@@ -89,12 +89,12 @@ int gpex_tests_init()
 	return 0;
 }
 
-void gpex_tests_term()
+void gpex_tests_term(void)
 {
 	return;
 }
 
-int gpex_tests_run()
+int gpex_tests_run(void)
 {
 	return 0;
 }

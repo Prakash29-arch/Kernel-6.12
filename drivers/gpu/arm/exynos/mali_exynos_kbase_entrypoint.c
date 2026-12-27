@@ -48,6 +48,14 @@
 
 #include <gpexbe_clock.h>
 
+#include <linux/cpufreq.h>
+#include <soc/samsung/bts.h>
+#include <soc/samsung/cal-if.h>
+#include <soc/samsung/exynos-dm.h>
+
+/* the GPU driver counts its busy time in steps of 256 ns, see KBASE_PM_TIME_SHIFT there */
+#define MALI_EXYNOS_PM_TIME_SHIFT 8
+
 static int mali_exynos_ioctl_amigo_flags_fn(struct kbase_context *kctx,
 					    struct mali_exynos_ioctl_amigo_flags *flags)
 {
@@ -257,27 +265,27 @@ void mali_exynos_set_thread_affinity(void)
 	gpex_cmar_sched_set_affinity();
 }
 
-void mali_exynos_coherency_reg_map()
+void mali_exynos_coherency_reg_map(void)
 {
 	gpexbe_llc_coherency_reg_map();
 }
 
-void mali_exynos_coherency_reg_unmap()
+void mali_exynos_coherency_reg_unmap(void)
 {
 	gpexbe_llc_coherency_reg_unmap();
 }
 
-void mali_exynos_coherency_set_coherency_feature()
+void mali_exynos_coherency_set_coherency_feature(void)
 {
 	gpexbe_llc_coherency_set_coherency_feature();
 }
 
-void mali_exynos_llc_set_aruser()
+void mali_exynos_llc_set_aruser(void)
 {
 	gpexbe_llc_coherency_set_aruser();
 }
 
-void mali_exynos_llc_set_awuser()
+void mali_exynos_llc_set_awuser(void)
 {
 	gpexbe_llc_coherency_set_awuser();
 }
@@ -448,8 +456,35 @@ void mali_exynos_debug_print_info(struct kbase_device *kbdev)
 	}
 }
 
+/* gpexbe_qos puts its CPU frequency requests into the policy of each cluster */
+static bool mali_exynos_cpufreq_ready(void)
+{
+	struct cpufreq_policy *policy;
+	unsigned int cpu;
+
+	if (!IS_ENABLED(CONFIG_CPU_FREQ))
+		return true;
+
+	for_each_online_cpu(cpu) {
+		policy = cpufreq_cpu_get(cpu);
+		if (!policy)
+			return false;
+		cpufreq_cpu_put(policy);
+	}
+
+	return true;
+}
+
 static int mali_exynos_kbase_entrypoint_init(struct kbase_device *kbdev)
 {
+	/*
+	 * 5.10 loads these modules before the GPU one. Built in, they may still
+	 * be waiting for their own suppliers.
+	 */
+	if (!cal_if_ready() || !bts_ready() || !exynos_dm_ready() ||
+	    !gpexbe_pm_ready(kbdev->dev) || !mali_exynos_cpufreq_ready())
+		return -EPROBE_DEFER;
+
 	gpex_platform_init(&kbdev->dev);
 	kbdev->platform_context = (void *)gpex_utils_get_exynos_context();
 

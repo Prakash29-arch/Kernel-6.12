@@ -148,7 +148,7 @@ int kbase_hwcnt_watchdog_if_timer_create(struct kbase_hwcnt_watchdog_interface *
 		.modify = kbasep_hwcnt_watchdog_if_timer_modify,
 	};
 
-	timer_info->workq = alloc_workqueue("mali_hwc_watchdog_wq", WQ_HIGHPRI | WQ_UNBOUND, 1);
+	timer_info->workq = alloc_workqueue("mali_hwc_watchdog_wq", WQ_HIGHPRI | WQ_UNBOUND | __WQ_ORDERED, 1);
 	if (timer_info->workq)
 		return 0;
 

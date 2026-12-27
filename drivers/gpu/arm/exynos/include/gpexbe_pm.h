@@ -29,6 +29,12 @@
 int gpexbe_pm_init(void);
 
 /**
+ * gpexbe_pm_ready() - tells if the power domain of the GPU has probed
+ * @dev: the GPU
+ */
+bool gpexbe_pm_ready(struct device *dev);
+
+/**
  * gpexbe_pm_term() - terminates power management backend module
  */
 void gpexbe_pm_term(void);

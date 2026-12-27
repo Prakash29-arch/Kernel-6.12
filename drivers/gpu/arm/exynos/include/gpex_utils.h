@@ -93,8 +93,13 @@ struct exynos_context {
 #endif
 #endif
 
+#include <linux/minmax.h>
+#ifndef MIN
 #define MIN(x, y) ((x) < (y) ? (x) : (y))
+#endif
+#ifndef MAX
 #define MAX(x, y) ((x) < (y) ? (y) : (x))
+#endif
 #define CSTD_UNUSED(x) ((void)(x))
 
 enum { DEBUG = 1, INFO, WARNING, ERROR };

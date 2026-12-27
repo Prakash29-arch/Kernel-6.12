@@ -242,6 +242,11 @@ int gpexbe_utilization_init(struct device **dev)
 {
 	util_info.kbdev = container_of(dev, struct kbase_device, dev);
 
+	/* gpex_dvfs_init() starts the DVFS work, which can run before
+	 * kbasep_pm_metrics_init()
+	 */
+	spin_lock_init(&util_info.kbdev->pm.backend.metrics.lock);
+
 	atomic_set(&util_info.time_compute_jobs, 0);
 	atomic_set(&util_info.time_vertex_jobs, 0);
 	atomic_set(&util_info.time_fragment_jobs, 0);

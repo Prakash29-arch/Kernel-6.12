@@ -96,7 +96,7 @@ int gpex_platform_init(struct device **dev)
 	return 0;
 }
 
-void gpex_platform_term()
+void gpex_platform_term(void)
 {
 	runtime_test_runner_term();
 
@@ -108,6 +108,9 @@ void gpex_platform_term()
 	gpex_tsg_term();
 	gpex_cmar_sched_term();
 	gpexbe_smc_term();
+	/* first: its work uses the PM, QoS and clock parts below */
+	gpex_dvfs_term();
+
 	gpex_ifpo_term();
 
 	gpex_pm_term();
@@ -116,9 +119,6 @@ void gpex_platform_term()
 	gpex_qos_term();
 	gpexbe_qos_term();
 	gpexbe_bts_term();
-
-	/* DVFS stuff */
-	gpex_dvfs_term();
 
 	gpex_clock_term();
 	gpexbe_clock_term();

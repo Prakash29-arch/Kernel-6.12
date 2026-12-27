@@ -44,7 +44,8 @@ EXPORT_SYMBOL_GPL(gpu_dvfs_get_voltage);
 
 int gpu_dvfs_get_step(void)
 {
-	return dvfs->table_size;
+	/* 0 until the GPU has probed */
+	return READ_ONCE(dvfs) ? dvfs->table_size : 0;
 }
 EXPORT_SYMBOL_GPL(gpu_dvfs_get_step);
 

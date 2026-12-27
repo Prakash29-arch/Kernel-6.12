@@ -129,7 +129,7 @@ int kbase_hwaccess_pm_init(struct kbase_device *kbdev)
 	mutex_init(&kbdev->pm.lock);
 
 	kbdev->pm.backend.gpu_poweroff_wait_wq =
-		alloc_workqueue("kbase_pm_poweroff_wait", WQ_HIGHPRI | WQ_UNBOUND, 1);
+		alloc_workqueue("kbase_pm_poweroff_wait", WQ_HIGHPRI | WQ_UNBOUND | __WQ_ORDERED, 1);
 	if (!kbdev->pm.backend.gpu_poweroff_wait_wq)
 		return -ENOMEM;
 

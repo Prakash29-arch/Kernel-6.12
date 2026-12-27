@@ -136,7 +136,7 @@ int kbasep_pm_metrics_init(struct kbase_device *kbdev)
 	kbdev->pm.backend.metrics.kbdev = kbdev;
 	kbdev->pm.backend.metrics.time_period_start = ktime_get_raw();
 #endif
-	spin_lock_init(&kbdev->pm.backend.metrics.lock);
+	/* metrics.lock: gpexbe_utilization_init(), the DVFS work uses it before this */
 
 #ifdef CONFIG_MALI_MIDGARD_DVFS
 	hrtimer_init(&kbdev->pm.backend.metrics.timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);

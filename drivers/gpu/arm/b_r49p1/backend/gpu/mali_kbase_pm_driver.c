@@ -2415,7 +2415,7 @@ int kbase_pm_state_machine_init(struct kbase_device *kbdev)
 {
 	struct kbasep_pm_tick_timer_state *stt = &kbdev->pm.backend.shader_tick_timer;
 
-	stt->wq = alloc_workqueue("kbase_pm_shader_poweroff", WQ_HIGHPRI | WQ_UNBOUND, 1);
+	stt->wq = alloc_workqueue("kbase_pm_shader_poweroff", WQ_HIGHPRI | WQ_UNBOUND | __WQ_ORDERED, 1);
 	if (!stt->wq)
 		return -ENOMEM;
 
@@ -2429,7 +2429,7 @@ int kbase_pm_state_machine_init(struct kbase_device *kbdev)
 
 #if MALI_USE_CSF
 
-	kbdev->pm.backend.core_idle_wq = alloc_workqueue("coreoff_wq", WQ_HIGHPRI | WQ_UNBOUND, 1);
+	kbdev->pm.backend.core_idle_wq = alloc_workqueue("coreoff_wq", WQ_HIGHPRI | WQ_UNBOUND | __WQ_ORDERED, 1);
 	if (!kbdev->pm.backend.core_idle_wq) {
 		destroy_workqueue(stt->wq);
 		return -ENOMEM;
