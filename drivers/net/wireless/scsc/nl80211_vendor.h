@@ -765,7 +765,11 @@ struct slsi_nl_scan_result_param {
 	u16 beacon_period;                    /* period advertised in the beacon */
 	u16 capability;                       /* capabilities advertised in the beacon */
 	u32 ie_length;                        /* size of the ie_data blob */
-	u8  ie_data[1];                       /* beacon IE */
+	/* A union keeps the size that the HAL and this driver count with */
+	union {
+		u8 ie_data_first;
+		DECLARE_FLEX_ARRAY(u8, ie_data); /* beacon IE */
+	};
 };
 
 struct slsi_bucket {

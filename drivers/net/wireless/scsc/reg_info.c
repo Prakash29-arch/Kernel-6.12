@@ -14,7 +14,7 @@ MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
 #endif
 
 #define SLSI_REG_INFO_BUILD_REG_DOM_VER(major, minor, minor2) \
-		(((major & 0xFF) << 16) | ((minor & 0xFF) << 8) | (minor2 & 0xFF))
+		((major & 0xFF) << 16) | ((minor & 0xFF) << 8) | (minor2 & 0xFF)
 
 void slsi_regd_init(struct slsi_dev *sdev)
 {
@@ -46,7 +46,8 @@ void slsi_regd_init(struct slsi_dev *sdev)
 	slsi_world_regdom_custom->alpha2[0] = '0';
 	slsi_world_regdom_custom->alpha2[1] = '0';
 
-	wiphy_apply_custom_regulatory(sdev->wiphy, slsi_world_regdom_custom);
+	/* slsi_start() comes here from ndo_open, with the rtnl lock held */
+	wiphy_apply_custom_regulatory_nolock(sdev->wiphy, slsi_world_regdom_custom);
 }
 
 void  slsi_regd_deinit(struct slsi_dev *sdev)
@@ -81,9 +82,10 @@ int slsi_read_regulatory(struct slsi_dev *sdev)
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0))
 	char *reg_file_t = "/vendor/etc/wifi/slsi_reg_database.bin";
 #else
-	char *reg_file_t = "../etc/wifi/slsi_reg_database.bin";
+	char *reg_file_t = "wifi/slsi_reg_database.bin";
 #endif
 
+	char *reg_file_t_legacy = "../etc/wifi/slsi_reg_database.bin";
 	int i = 0, j = 0, index = 0;
 	uint32_t num_freqbands = 0, num_rules = 0, num_collections = 0;
 	int script_version = 0;
@@ -102,8 +104,12 @@ int slsi_read_regulatory(struct slsi_dev *sdev)
 	r = mx140_request_file(sdev->maxwell_core, reg_file_t, &firm);
 	if (r) {
 		SLSI_INFO(sdev, "Error Loading %s file %d\n", reg_file_t, r);
-		sdev->regdb.regdb_state = SLSI_REG_DB_ERROR;
-		return -EINVAL;
+		r = mx140_request_file(sdev->maxwell_core, reg_file_t_legacy, &firm);
+		if (r) {
+			SLSI_INFO(sdev, "Error Loading 2nd %s file %d\n", reg_file_t_legacy, r);
+			sdev->regdb.regdb_state = SLSI_REG_DB_ERROR;
+			return -EINVAL;
+		}
 	}
 
 	if (firmware_read(firm, &script_version, sizeof(uint32_t), &offset) < 0) {

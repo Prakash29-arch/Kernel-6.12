@@ -10,11 +10,13 @@
 
 /* Interfaces it Uses */
 
+#include <linux/vmalloc.h>
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/pm_qos.h>
 #include <linux/platform_device.h>
+#include <linux/of_irq.h>
 #include <linux/moduleparam.h>
 #include <linux/iommu.h>
 #include <linux/slab.h>
@@ -596,7 +598,11 @@ static void platform_recovery_disabled_reg(struct scsc_mif_abs *interface, bool 
 	struct platform_mif *platform = platform_mif_from_mif_abs(interface);
 	unsigned long       flags;
 
+#ifdef CONFIG_SCSC_WLBT_PTR_PRINT
 	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Registering mif recovery %pS\n", handler);
+#else
+	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Registering mif recovery\n");
+#endif
 	spin_lock_irqsave(&platform->mif_spinlock, flags);
 	platform->recovery_disabled = handler;
 	spin_unlock_irqrestore(&platform->mif_spinlock, flags);
@@ -638,7 +644,11 @@ irqreturn_t platform_mif_isr(int irq, void *data)
 {
 	struct platform_mif *platform = (struct platform_mif *)data;
 
+#ifdef CONFIG_SCSC_WLBT_PTR_PRINT
 	SCSC_TAG_DEBUG_DEV(PLAT_MIF, platform->dev, "INT %pS\n", platform->r4_handler);
+#else
+	SCSC_TAG_DEBUG_DEV(PLAT_MIF, platform->dev, "INT\n");
+#endif
 	if (platform->r4_handler != platform_mif_irq_default_handler)
 		platform->r4_handler(irq, platform->irq_dev);
 	else
@@ -1498,7 +1508,11 @@ static void *platform_mif_map(struct scsc_mif_abs *interface, size_t *allocated)
 		return NULL;
 	}
 
+#ifdef CONFIG_SCSC_WLBT_PTR_PRINT
 	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Map: virt %p phys %lx\n", platform->mem, (uintptr_t)platform->mem_start);
+#else
+	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Mapping the shared memory\n");
+#endif
 
 	/* Initialise MIF registers with documented defaults */
 	/* MBOXes */
@@ -1521,7 +1535,11 @@ static void *platform_mif_map(struct scsc_mif_abs *interface, size_t *allocated)
 #endif
 	/* register interrupts */
 	if (platform_mif_register_irq(platform)) {
+#ifdef CONFIG_SCSC_WLBT_PTR_PRINT
 		SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Unmap: virt %p phys %lx\n", platform->mem, (uintptr_t)platform->mem_start);
+#else
+		SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Unmapping the shared memory\n");
+#endif
 		platform_mif_unmap_region(platform->mem);
 		return NULL;
 	}
@@ -1555,7 +1573,11 @@ static void platform_mif_unmap(struct scsc_mif_abs *interface, void *mem)
 	/* CRs */ /* 1's - clear all the interrupts */
 	platform_mif_reg_write(platform, MAILBOX_WLBT_REG(INTCR0), 0xffff0000);
 	platform_mif_reg_write(platform, MAILBOX_WLBT_REG(INTCR1), 0x0000ffff);
+#ifdef CONFIG_SCSC_WLBT_PTR_PRINT
 	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Unmap: virt %p phys %lx\n", platform->mem, (uintptr_t)platform->mem_start);
+#else
+	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Unmapping the shared memory\n");
+#endif
 	platform_mif_unmap_region(platform->mem);
 	platform->mem = NULL;
 }
@@ -1676,7 +1698,11 @@ static void platform_mif_irq_reg_handler(struct scsc_mif_abs *interface, void (*
 	struct platform_mif *platform = platform_mif_from_mif_abs(interface);
 	unsigned long       flags;
 
+#ifdef CONFIG_SCSC_WLBT_PTR_PRINT
 	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Registering mif int handler %pS in %p %p\n", handler, platform, interface);
+#else
+	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Registering mif int handler\n");
+#endif
 	spin_lock_irqsave(&platform->mif_spinlock, flags);
 	platform->r4_handler = handler;
 	platform->irq_dev = dev;
@@ -1688,7 +1714,11 @@ static void platform_mif_irq_unreg_handler(struct scsc_mif_abs *interface)
 	struct platform_mif *platform = platform_mif_from_mif_abs(interface);
 	unsigned long       flags;
 
+#ifdef CONFIG_SCSC_WLBT_PTR_PRINT
 	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Unregistering mif int handler %pS\n", interface);
+#else
+	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Unregistering mif int handler\n");
+#endif
 	spin_lock_irqsave(&platform->mif_spinlock, flags);
 	platform->r4_handler = platform_mif_irq_default_handler;
 	platform->irq_dev = NULL;
@@ -1699,7 +1729,11 @@ static void platform_mif_irq_reg_reset_request_handler(struct scsc_mif_abs *inte
 {
 	struct platform_mif *platform = platform_mif_from_mif_abs(interface);
 
+#ifdef CONFIG_SCSC_WLBT_PTR_PRINT
 	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Registering mif reset_request int handler %pS in %p %p\n", handler, platform, interface);
+#else
+	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Registering mif reset_request int handler\n");
+#endif
 	platform->reset_request_handler = handler;
 	platform->irq_reset_request_dev = dev;
 	if (atomic_read(&platform->wlbt_irq[PLATFORM_MIF_WDOG].irq_disabled_cnt)) {
@@ -1714,7 +1748,11 @@ static void platform_mif_irq_unreg_reset_request_handler(struct scsc_mif_abs *in
 {
 	struct platform_mif *platform = platform_mif_from_mif_abs(interface);
 
+#ifdef CONFIG_SCSC_WLBT_PTR_PRINT
 	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "UnRegistering mif reset_request int handler %pS\n", interface);
+#else
+	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "UnRegistering mif reset_request int handler\n");
+#endif
 	platform->reset_request_handler = platform_mif_irq_reset_request_default_handler;
 	platform->irq_reset_request_dev = NULL;
 }
@@ -1726,7 +1764,11 @@ static void platform_mif_suspend_reg_handler(struct scsc_mif_abs *interface,
 {
 	struct platform_mif *platform = platform_mif_from_mif_abs(interface);
 
+#ifdef CONFIG_SCSC_WLBT_PTR_PRINT
 	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Registering mif suspend/resume handlers in %p %p\n", platform, interface);
+#else
+	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Registering mif suspend/resume handlers\n");
+#endif
 	platform->suspend_handler = suspend;
 	platform->resume_handler = resume;
 	platform->suspendresume_data = data;
@@ -1736,7 +1778,11 @@ static void platform_mif_suspend_unreg_handler(struct scsc_mif_abs *interface)
 {
 	struct platform_mif *platform = platform_mif_from_mif_abs(interface);
 
+#ifdef CONFIG_SCSC_WLBT_PTR_PRINT
 	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Unregistering mif suspend/resume handlers in %p %p\n", platform, interface);
+#else
+	SCSC_TAG_INFO_DEV(PLAT_MIF, platform->dev, "Unregistering mif suspend/resume handlers\n");
+#endif
 	platform->suspend_handler = NULL;
 	platform->resume_handler = NULL;
 	platform->suspendresume_data = NULL;
@@ -2063,11 +2109,12 @@ struct scsc_mif_abs *platform_mif_create(struct platform_device *pdev)
 
 	/* Get the 4 IRQ resources */
 	for (i = 0; i < 4; i++) {
-		struct resource *irq_res;
+		struct resource  irq_desc = {};
+		struct resource *irq_res = &irq_desc;
 		int             irqtag;
 
-		irq_res = platform_get_resource(pdev, IORESOURCE_IRQ, i);
-		if (!irq_res) {
+		/* DT interrupts are no platform resources any more in 6.12 */
+		if (of_irq_to_resource(pdev->dev.of_node, i, irq_res) <= 0) {
 			SCSC_TAG_ERR_DEV(PLAT_MIF, platform->dev,
 				"No IRQ resource at index %d\n", i);
 			err = -ENOENT;

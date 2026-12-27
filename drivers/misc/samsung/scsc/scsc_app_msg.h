@@ -43,7 +43,7 @@ struct scsc_app_msg_resp {
 	__u16 type;
 	__u16 status;
 	__u32 len;
-	__u8  data[0];
+	__u8  data[];
 };
 
 #endif /* __SCSC_APP_MSG_H__ */

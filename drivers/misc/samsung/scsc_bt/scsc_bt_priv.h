@@ -202,7 +202,7 @@ struct scsc_qos_service {
 	uint32_t                       acl_packet_stats[BSMHCP_TRANSFER_RING_ACL_SIZE];
 };
 
-#ifdef CONFIG_SCSC_LOG_COLLECTION
+#if 0 /* CONFIG_SCSC_LOG_COLLECTION is a module in 5.10, so this is left out there */
 struct scsc_bt_hcf_collection {
 	void                       *hcf;
 	u32                        hcf_size;
@@ -282,7 +282,7 @@ struct scsc_bt_service {
 
 	bool                           iq_reports_enabled;
 
-#ifdef CONFIG_SCSC_LOG_COLLECTION
+#if 0 /* CONFIG_SCSC_LOG_COLLECTION is a module in 5.10, so this is left out there */
 	struct scsc_bt_hcf_collection  hcf_collection;
 #endif
 };

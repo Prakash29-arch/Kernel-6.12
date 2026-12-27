@@ -359,7 +359,7 @@ static int slsi_extract_mbssids(struct slsi_dev *sdev, struct netdev_vif *ndev_v
 				continue;
 			}
 			ssid_ie = cfg80211_find_ie(WLAN_EID_SSID, sub_elem->data, sub_elem->datalen);
-			if (!ssid_ie || ssid_ie[1] >= IEEE80211_MAX_SSID_LEN)
+			if (!ssid_ie || ssid_ie[1] > IEEE80211_MAX_SSID_LEN)
 				continue;
 			ssid_len = ssid_ie[1];
 			scan_ssid = &ssid_ie[2];
@@ -448,7 +448,7 @@ static int slsi_extract_mbssids(struct slsi_dev *sdev, struct netdev_vif *ndev_v
 				continue;
 			}
 			ssid_ie = cfg80211_find_ie(WLAN_EID_SSID, sub_elem + 2, sub_len);
-			if (!ssid_ie || ssid_ie[1] >= IEEE80211_MAX_SSID_LEN)
+			if (!ssid_ie || ssid_ie[1] > IEEE80211_MAX_SSID_LEN)
 				continue;
 			ssid_len = ssid_ie[1];
 			scan_ssid = &ssid_ie[2];
@@ -1068,7 +1068,7 @@ static void slsi_scan_update_ssid_map(struct slsi_dev *sdev, struct net_device *
 			}
 		}
 
-		if (!ssid_ie) {
+		if (!ssid_ie || ssid_ie[1] > IEEE80211_MAX_SSID_LEN) {
 			scan_result = scan_result->next;
 			continue;
 		}
@@ -1742,10 +1742,13 @@ void slsi_rx_channel_switched_ind(struct slsi_dev *sdev, struct net_device *dev,
 	u16 cf1 = 0;
 	struct netdev_vif *ndev_vif = netdev_priv(dev);
 
+	/* cfg80211_ch_switch_notify() needs the wiphy lock */
+	wiphy_lock(sdev->wiphy);
 	SLSI_MUTEX_LOCK(ndev_vif->vif_mutex);
 	if (!ndev_vif->activated) {
 		SLSI_NET_DBG1(dev, SLSI_MLME, "VIF not activated\n");
 		SLSI_MUTEX_UNLOCK(ndev_vif->vif_mutex);
+		wiphy_unlock(sdev->wiphy);
 		kfree_skb(skb);
 		return;
 	}
@@ -1789,10 +1792,11 @@ void slsi_rx_channel_switched_ind(struct slsi_dev *sdev, struct net_device *dev,
 	ndev_vif->chandef_saved = chandef;
 	SLSI_NET_INFO(dev, "width:%d, center_freq1:%dMHz, primary:%dMHz\n",
 		      (int)chandef.width, (int)chandef.center_freq1, freq);
-	cfg80211_ch_switch_notify(dev, &chandef);
+	cfg80211_ch_switch_notify(dev, &chandef, 0);
 
 exit:
 	SLSI_MUTEX_UNLOCK(ndev_vif->vif_mutex);
+	wiphy_unlock(sdev->wiphy);
 	kfree_skb(skb);
 }
 
@@ -2061,6 +2065,7 @@ void slsi_rx_roamed_ind(struct slsi_dev *sdev, struct net_device *dev, struct sk
 #endif
 
 	rtnl_lock();
+	wiphy_lock(sdev->wiphy);
 	cancel_work_sync(&ndev_vif->set_multicast_filter_work);
 	cancel_work_sync(&ndev_vif->update_pkt_filter_work);
 	SLSI_MUTEX_LOCK(ndev_vif->vif_mutex);
@@ -2178,8 +2183,8 @@ void slsi_rx_roamed_ind(struct slsi_dev *sdev, struct net_device *dev, struct sk
 		 * If bss pointer is given in roam_info, cfg80211 bss
 		 * data base goes bad and results in random panic.
 		 */
-		roam_info.channel = ndev_vif->sta.sta_bss->channel;
-		roam_info.bssid = peer->address;
+		roam_info.links[0].channel = ndev_vif->sta.sta_bss->channel;
+		roam_info.links[0].bssid = peer->address;
 		roam_info.req_ie = assoc_ie;
 		roam_info.req_ie_len = assoc_ie_len;
 		roam_info.resp_ie = assoc_rsp_ie;
@@ -2225,6 +2230,7 @@ void slsi_rx_roamed_ind(struct slsi_dev *sdev, struct net_device *dev, struct sk
 
 exit:
 	SLSI_MUTEX_UNLOCK(ndev_vif->vif_mutex);
+	wiphy_unlock(sdev->wiphy);
 	rtnl_unlock();
 	kfree_skb(skb);
 }
@@ -2284,6 +2290,7 @@ static void slsi_tdls_event_connected(struct slsi_dev *sdev, struct net_device *
 	u16               tdls_event =  fapi_get_u16(skb, u.mlme_tdls_peer_ind.tdls_event);
 
 	rtnl_lock();
+	wiphy_lock(sdev->wiphy);
 	SLSI_MUTEX_LOCK(ndev_vif->vif_mutex);
 
 	ndev_vif->sta.tdls_enabled = true;
@@ -2343,6 +2350,7 @@ static void slsi_tdls_event_connected(struct slsi_dev *sdev, struct net_device *
 
 exit_with_lock:
 	SLSI_MUTEX_UNLOCK(ndev_vif->vif_mutex);
+	wiphy_unlock(sdev->wiphy);
 	rtnl_unlock();
 	kfree_skb(skb);
 }
@@ -2549,7 +2557,7 @@ int slsi_set_acl(struct slsi_dev *sdev, struct net_device *dev)
 	int fw_acl_entries_count = 0;
 	struct netdev_vif *ndev_vif = netdev_priv(dev);
 	int ret = 0;
-	int num_bssid_total = 0;
+	size_t num_bssid_total = 0;
 	struct list_head *blacklist_pos, *blacklist_q;
 	int ioctl_acl_entries_count = 0;
 
@@ -2566,13 +2574,13 @@ int slsi_set_acl(struct slsi_dev *sdev, struct net_device *dev)
 	}
 
 	if (ndev_vif->acl_data_supplicant)
-		num_bssid_total += ndev_vif->acl_data_supplicant->n_acl_entries;
+		num_bssid_total = slsi_size_add(num_bssid_total, (size_t)ndev_vif->acl_data_supplicant->n_acl_entries);
 	if (ndev_vif->acl_data_hal)
-		num_bssid_total += ndev_vif->acl_data_hal->n_acl_entries;
-	num_bssid_total += fw_acl_entries_count;
-	num_bssid_total += ioctl_acl_entries_count;
+		num_bssid_total = slsi_size_add(num_bssid_total, (size_t)ndev_vif->acl_data_hal->n_acl_entries);
+	num_bssid_total = slsi_size_add(num_bssid_total, (size_t)fw_acl_entries_count);
+	num_bssid_total = slsi_size_add(num_bssid_total, (size_t)ioctl_acl_entries_count);
 
-	acl_data_total = kmalloc(sizeof(*acl_data_total) + (sizeof(struct mac_address) * num_bssid_total), GFP_KERNEL);
+	acl_data_total = kmalloc(struct_size(acl_data_total, mac_addrs, num_bssid_total), GFP_KERNEL);
 
 	if (!acl_data_total) {
 		SLSI_ERR(sdev, "Blacklist: Failed to allocate memory\n");
@@ -2716,6 +2724,7 @@ void slsi_rx_reassoc_ind(struct slsi_dev *sdev, struct net_device *dev, struct s
 		      fapi_get_u16(skb, u.mlme_reassociate_ind.result_code));
 
 	rtnl_lock();
+	wiphy_lock(sdev->wiphy);
 	SLSI_MUTEX_LOCK(ndev_vif->vif_mutex);
 
 	if (!ndev_vif->activated) {
@@ -2810,6 +2819,7 @@ void slsi_rx_reassoc_ind(struct slsi_dev *sdev, struct net_device *dev, struct s
 
 exit_with_lock:
 	SLSI_MUTEX_UNLOCK(ndev_vif->vif_mutex);
+	wiphy_unlock(sdev->wiphy);
 	rtnl_unlock();
 	kfree_skb(skb);
 }
@@ -3111,8 +3121,8 @@ void slsi_rx_connect_ind(struct slsi_dev *sdev, struct net_device *dev, struct s
 			 * If bss pointer is given in roam_info, cfg80211 bss
 			 * data base goes bad and results in random panic.
 			 */
-			roam_info.channel = ndev_vif->sta.sta_bss->channel;
-			roam_info.bssid = ndev_vif->sta.sta_bss->bssid;
+			roam_info.links[0].channel = ndev_vif->sta.sta_bss->channel;
+			roam_info.links[0].bssid = ndev_vif->sta.sta_bss->bssid;
 			roam_info.req_ie = assoc_ie;
 			roam_info.req_ie_len = assoc_ie_len;
 			roam_info.resp_ie = assoc_rsp_ie;
@@ -3385,6 +3395,7 @@ void slsi_rx_procedure_started_ind(struct slsi_dev *sdev, struct net_device *dev
 	struct slsi_peer  *peer = NULL;
 
 	rtnl_lock();
+	wiphy_lock(sdev->wiphy);
 	SLSI_MUTEX_LOCK(ndev_vif->vif_mutex);
 	SLSI_NET_DBG1(dev, SLSI_MLME, "mlme_procedure_started_ind(vif:%d, type:%d, aid:%d)\n",
 		      fapi_get_vif(skb),
@@ -3493,6 +3504,7 @@ void slsi_rx_procedure_started_ind(struct slsi_dev *sdev, struct net_device *dev
 
 exit_with_lock:
 	SLSI_MUTEX_UNLOCK(ndev_vif->vif_mutex);
+	wiphy_unlock(sdev->wiphy);
 	rtnl_unlock();
 	kfree_skb(skb);
 }
@@ -4051,7 +4063,7 @@ ba_check_done:
 			return;
 		}
 #endif
-		is_dropped = (NET_RX_DROP == netif_rx_ni(skb));
+		is_dropped = (NET_RX_DROP == netif_rx(skb));
 		if (log_str_buffer[0])
 			SLSI_INFO(sdev, "%s %s\n", (is_dropped ? "Dropped" : "Received"), log_str_buffer);
 		if (log_skb) {
@@ -4238,7 +4250,7 @@ void slsi_rx_send_frame_cfm_async(struct slsi_dev *sdev, struct net_device *dev,
 			      fapi_get_vif(skb), host_tag, req_status);
 	}
 	SLSI_MUTEX_UNLOCK(ndev_vif->vif_mutex);
-	kfree(skb);
+	kfree_skb(skb);
 }
 #endif
 

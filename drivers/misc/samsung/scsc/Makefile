@@ -10,7 +10,7 @@ clean-files := *.o *.ko
 
 ifneq ($(CONFIG_SCSC_CORE),n)
 
-ccflags-y +=  -Iinclude/scsc
+ccflags-y +=  -I$(srctree)/include/scsc
 ccflags-y += $(CONFIG_SAMSUNG_MAXWELL_EXTRA)
 
 obj-$(CONFIG_SCSC_LOG_COLLECTION) += scsc_log_collection.o
@@ -159,19 +159,8 @@ scsc_dbg_sampler-y += mx_dbg_sampler.o
 
 endif
 
-# Android Platform version
-ifneq ($(ANDROID_VERSION),)
-ANDROID_PLATFORM_VERSION=$(shell expr $(ANDROID_VERSION) / 10000)
-ccflags-y += -DSCSC_SEP_VERSION=$(ANDROID_PLATFORM_VERSION)
-$(info ANDROID_VERSION is $(ANDROID_VERSION))
-else
-ifneq ($(PLATFORM_VERSION),)
-ANDROID_PLATFORM_VERSION := $(basename $(PLATFORM_VERSION))
-ccflags-y += -DSCSC_SEP_VERSION=$(ANDROID_PLATFORM_VERSION)
-$(info PLATFORM_VERSION is $(PLATFORM_VERSION))
-endif
-endif
-$(info ANDROID_PLATFORM_VERSION is $(ANDROID_PLATFORM_VERSION))
+# Android platform version of the vendor partition, as in the 5.10 build
+ccflags-y += -DSCSC_SEP_VERSION=14
 
 # The below section is only for DTE purpose. It is controlled by the flag SCSC_DTE_BUILD which is set only by the
 # DTE top level Makefile. Hence, no risk.

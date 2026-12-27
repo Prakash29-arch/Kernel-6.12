@@ -128,7 +128,7 @@ static struct io_device *create_io_device(struct platform_device *pdev,
 
 #if IS_ENABLED(CONFIG_OF_RESERVED_MEM)
 
-#if defined(MODULE)
+#if IS_ENABLED(CONFIG_EXYNOS_GNSS_IF) /* same way as the module of 5.10 */
 static int gnss_rmem_setup_latecall(struct platform_device *pdev)
 {
 	struct device_node *np;
@@ -342,7 +342,7 @@ static struct gnss_pdata *gnss_if_parse_dt_pdata(struct device *dev)
 		return ERR_PTR(-ENOMEM);
 	}
 	dev->platform_data = pdata;
-#if !defined(MODULE)
+#if !IS_ENABLED(CONFIG_EXYNOS_GNSS_IF)
 	ret = of_reserved_mem_device_init(dev);
 	if (ret != 0) {
 		gif_err("Failed to parse reserved memory\n");
@@ -453,7 +453,7 @@ static int gnss_probe(struct platform_device *pdev)
 		return PTR_ERR(pdata);
 	}
 
-#if defined(MODULE)
+#if IS_ENABLED(CONFIG_EXYNOS_GNSS_IF) /* same way as the module of 5.10 */
 	ret = gnss_rmem_setup_latecall(pdev);
 	if (ret != 0) {
 		gif_err("gnss_rmem_setup_latecall() error:%d\n", ret);

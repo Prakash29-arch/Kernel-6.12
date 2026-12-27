@@ -15,7 +15,7 @@
 #include "mxman_sysevent.h"
 #endif
 #include <scsc/scsc_mx.h>
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
 #include <scsc/scsc_wakelock.h>
 #else
@@ -83,7 +83,7 @@ struct mxman {
 	bool			check_crc;
 	char                    fw_build_id[FW_BUILD_ID_SZ]; /* Defined in SC-505846-SW */
 	struct completion       recovery_completion;
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
 	struct scsc_wake_lock	failure_recovery_wake_lock; /* For recovery from chip restart */
 	struct scsc_wake_lock	syserr_recovery_wake_lock; /* For recovery from syserr sub-system restart */

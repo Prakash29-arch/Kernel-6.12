@@ -853,6 +853,7 @@ static bool is_allowed_ip_frame(struct ethhdr *ehdr, u16 signal_id)
 			SLSI_DBG3_NODEV(SLSI_UDI, "FILTER(0x%.4X) Key -> Proto(0x%.4X) -> IpProto(%d) ->UDP(s:%d, d:%d) ALLOW\n", signal_id, ntohs(ehdr->h_proto), ip_proto, srcport, dstport);
 			return true;
 		}
+		break;
 	}
 	default:
 		break;
@@ -915,6 +916,7 @@ static int udi_log_event(struct slsi_log_client *log_client, struct sk_buff *skb
 				case ETH_P_IP:
 					if (is_allowed_ip_frame(ehdr, signal_id))
 						goto allow_frame;
+					break;
 				default:
 					break;
 				}
@@ -1193,7 +1195,7 @@ int slsi_udi_init(void)
 	}
 
 	/* Create a driver class */
-	class = class_create(THIS_MODULE, UDI_CLASS_NAME);
+	class = class_create(UDI_CLASS_NAME);
 	if (IS_ERR(class)) {
 		SLSI_ERR_NODEV("Failed to create driver udi class\n");
 		unregister_chrdev_region(major_number, SLSI_UDI_MINOR_NODES);

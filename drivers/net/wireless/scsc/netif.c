@@ -8,6 +8,9 @@
 #include <linux/etherdevice.h>
 #include <linux/rtnetlink.h>
 #include <net/sch_generic.h>
+#include <net/rps.h>
+#include <net/netdev_rx_queue.h>
+#include <net/cfg80211.h>
 #include <linux/if_ether.h>
 #include <scsc/scsc_logring.h>
 
@@ -370,12 +373,12 @@ static int slsi_net_open(struct net_device *dev)
 		if (SLSI_IS_VIF_INDEX_MHS_DUALSTA(sdev, ndev_vif)) {
 			SLSI_ETHER_COPY(mhs_or_dual_sta_mac, sdev->netdev_addresses[SLSI_NET_INDEX_P2PX_SWLAN]);
 			mhs_or_dual_sta_mac[2] ^= 0x80;
-			SLSI_ETHER_COPY(dev->dev_addr, mhs_or_dual_sta_mac);
+			eth_hw_addr_set(dev, mhs_or_dual_sta_mac);
 		} else {
-			SLSI_ETHER_COPY(dev->dev_addr, sdev->netdev_addresses[ndev_vif->ifnum]);
+			eth_hw_addr_set(dev, sdev->netdev_addresses[ndev_vif->ifnum]);
 		}
 #else
-		SLSI_ETHER_COPY(dev->dev_addr, sdev->netdev_addresses[ndev_vif->ifnum]);
+		eth_hw_addr_set(dev, sdev->netdev_addresses[ndev_vif->ifnum]);
 #endif
 	}
 #if defined(CONFIG_SCSC_WLAN_WIFI_SHARING) || defined(CONFIG_SCSC_WLAN_DUAL_STATION)
@@ -470,11 +473,13 @@ static int slsi_net_stop(struct net_device *dev)
 }
 
 /* This is called after the WE handlers */
-static int slsi_net_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
+static int slsi_net_ioctl(struct net_device *dev, struct ifreq *rq, void __user *data, int cmd)
 {
 	SLSI_NET_DBG4(dev, SLSI_NETDEV, "IOCTL cmd:0x%.4x\n", cmd);
 
 	if (cmd == SIOCDEVPRIVATE + 2) { /* 0x89f0 + 2 from wpa_supplicant */
+		/* Private ioctls have their own handler since 5.15 */
+		rq->ifr_data = data;
 		return slsi_ioctl(dev, rq, cmd);
 	}
 
@@ -1307,7 +1312,7 @@ static int  slsi_set_mac_address(struct net_device *dev, void *addr)
 	struct sockaddr *sa = (struct sockaddr *)addr;
 
 	SLSI_NET_DBG1(dev, SLSI_NETDEV, "%pM\n", sa->sa_data);
-	SLSI_ETHER_COPY(dev->dev_addr, sa->sa_data);
+	eth_hw_addr_set(dev, sa->sa_data);
 	sdev->mac_changed = true;
 	ndev_vif->ipaddress = 0;
 
@@ -1323,7 +1328,7 @@ static const struct net_device_ops slsi_netdev_ops = {
 	.ndo_open         = slsi_net_open,
 	.ndo_stop         = slsi_net_stop,
 	.ndo_start_xmit   = slsi_net_hw_xmit,
-	.ndo_do_ioctl     = slsi_net_ioctl,
+	.ndo_siocdevprivate = slsi_net_ioctl,
 	.ndo_tx_timeout   = slsi_net_tx_timeout,
 	.ndo_get_stats    = slsi_net_get_stats,
 	.ndo_select_queue = slsi_net_select_queue,
@@ -1785,11 +1790,11 @@ int slsi_netif_add_locked(struct slsi_dev *sdev, const char *name, int ifnum)
 
 #if defined(CONFIG_SCSC_WLAN_WIFI_SHARING) || defined(CONFIG_SCSC_WLAN_DUAL_STATION)
 	if (strcmp(name, CONFIG_SCSC_AP_INTERFACE_NAME) == 0)
-		SLSI_ETHER_COPY(dev->dev_addr, sdev->netdev_addresses[SLSI_NET_INDEX_P2PX_SWLAN]);
+		eth_hw_addr_set(dev, sdev->netdev_addresses[SLSI_NET_INDEX_P2PX_SWLAN]);
 	else
-		SLSI_ETHER_COPY(dev->dev_addr, sdev->netdev_addresses[ifnum]);
+		eth_hw_addr_set(dev, sdev->netdev_addresses[ifnum]);
 #else
-	SLSI_ETHER_COPY(dev->dev_addr, sdev->netdev_addresses[ifnum]);
+	eth_hw_addr_set(dev, sdev->netdev_addresses[ifnum]);
 #endif
 	SLSI_DBG1(sdev, SLSI_NETDEV, "Add:%pM\n", dev->dev_addr);
 	rcu_assign_pointer(sdev->netdev[ifnum], dev);
@@ -1918,7 +1923,8 @@ int slsi_netif_register_locked(struct slsi_dev *sdev, struct net_device *dev)
 		return 0;
 	}
 
-	err = register_netdevice(dev);
+	/* cfg80211 takes the wiphy lock itself for register_netdevice() */
+	err = cfg80211_register_netdevice(dev);
 	if (err)
 		SLSI_NET_ERR(dev, "Register:" MACSTR " Failed\n", MAC2STR(dev->dev_addr));
 	else
@@ -1941,13 +1947,38 @@ int slsi_netif_register(struct slsi_dev *sdev, struct net_device *dev)
 	int err;
 
 	rtnl_lock();
+	wiphy_lock(sdev->wiphy);
 	SLSI_MUTEX_LOCK(sdev->netdev_add_remove_mutex);
 	err = slsi_netif_register_locked(sdev, dev);
 	SLSI_MUTEX_UNLOCK(sdev->netdev_add_remove_mutex);
+	wiphy_unlock(sdev->wiphy);
 	rtnl_unlock();
 	return err;
 }
 
+/*
+ * cfg80211_unregister_netdevice() needs the wiphy lock, but cfg80211 takes that
+ * lock itself while an interface goes down. So close the interface first.
+ * Called with the rtnl lock and without the wiphy lock.
+ */
+void slsi_netif_close(struct slsi_dev *sdev, struct net_device *dev)
+{
+	struct netdev_vif *ndev_vif = netdev_priv(dev);
+
+	ASSERT_RTNL();
+	if (!atomic_read(&ndev_vif->is_registered))
+		return;
+
+	SLSI_MUTEX_LOCK(sdev->netdev_add_remove_mutex);
+	netif_tx_disable(dev);
+	netif_carrier_off(dev);
+	slsi_stop_net_dev(sdev, dev);
+	SLSI_MUTEX_UNLOCK(sdev->netdev_add_remove_mutex);
+
+	dev_close(dev);
+}
+
+/* Called with the rtnl lock, and the wiphy lock if the device is registered */
 void slsi_netif_remove_locked(struct slsi_dev *sdev, struct net_device *dev)
 {
 	int               i;
@@ -2056,7 +2087,7 @@ void slsi_netif_remove_locked(struct slsi_dev *sdev, struct net_device *dev)
 
 	if (atomic_read(&ndev_vif->is_registered)) {
 		atomic_set(&ndev_vif->is_registered, 0);
-		unregister_netdevice(dev);
+		cfg80211_unregister_netdevice(dev);
 	} else {
 		mutex_lock(&sdev->netdev_remove_mutex);
 		free_netdev(dev);
@@ -2074,9 +2105,12 @@ void slsi_netif_remove_rtlnl_locked(struct slsi_dev *sdev, struct net_device *de
 void slsi_netif_remove(struct slsi_dev *sdev, struct net_device *dev)
 {
 	rtnl_lock();
+	slsi_netif_close(sdev, dev);
+	wiphy_lock(sdev->wiphy);
 	SLSI_MUTEX_LOCK(sdev->netdev_add_remove_mutex);
 	slsi_netif_remove_locked(sdev, dev);
 	SLSI_MUTEX_UNLOCK(sdev->netdev_add_remove_mutex);
+	wiphy_unlock(sdev->wiphy);
 	rtnl_unlock();
 }
 
@@ -2086,12 +2120,17 @@ void slsi_netif_remove_all(struct slsi_dev *sdev)
 
 	SLSI_DBG1(sdev, SLSI_NETDEV, "\n");
 	rtnl_lock();
+	for (i = 1; i <= CONFIG_SCSC_WLAN_MAX_INTERFACES; i++)
+		if (sdev->netdev[i])
+			slsi_netif_close(sdev, sdev->netdev[i]);
+	wiphy_lock(sdev->wiphy);
 	SLSI_MUTEX_LOCK(sdev->netdev_add_remove_mutex);
 	for (i = 1; i <= CONFIG_SCSC_WLAN_MAX_INTERFACES; i++)
 		if (sdev->netdev[i])
 			slsi_netif_remove_locked(sdev, sdev->netdev[i]);
 	rcu_assign_pointer(sdev->netdev_ap, NULL);
 	SLSI_MUTEX_UNLOCK(sdev->netdev_add_remove_mutex);
+	wiphy_unlock(sdev->wiphy);
 	rtnl_unlock();
 }
 

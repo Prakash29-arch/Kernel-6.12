@@ -942,7 +942,9 @@ static int slsi_create_interface(struct net_device *dev, char *buffer, int buf_l
 		return -EINVAL;
 	}
 
+	wiphy_lock(sdev->wiphy);
 	ap_dev = slsi_dynamic_interface_create(sdev->wiphy, intf_name, NL80211_IFTYPE_AP, NULL);
+	wiphy_unlock(sdev->wiphy);
 	if (ap_dev) {
 		sdev->netdev_ap = ap_dev;
 		kfree(ioctl_args);
@@ -984,7 +986,10 @@ static int slsi_delete_interface(struct net_device *dev, char *buffer, int buf_l
 	if (ndev_vif->activated)
 		slsi_stop_net_dev(sdev, dev);
 	SLSI_MUTEX_UNLOCK(sdev->netdev_add_remove_mutex);
+	slsi_netif_close(sdev, dev);
+	wiphy_lock(sdev->wiphy);
 	slsi_netif_remove_rtlnl_locked(sdev, dev);
+	wiphy_unlock(sdev->wiphy);
 
 	sdev->netdev_ap = NULL;
 	SLSI_DBG1_NODEV(SLSI_MLME, "Successfully deleted AP interface %s ", intf_name);
@@ -1997,8 +2002,8 @@ static int slsi_roam_offload_ap_list(struct net_device *dev, char *command, int 
 			kfree(mac_acl);
 			return -EINVAL;
 		}
-		slsi_machexstring_to_macarray(ioctl_args->args[i], mac_acl->mac_addrs[i].addr);
-		SLSI_DBG3_NODEV(SLSI_MLME, "[%pM]", mac_acl->mac_addrs[i].addr);
+		slsi_machexstring_to_macarray(ioctl_args->args[i], mac_acl->mac_addrs[i - 1].addr);
+		SLSI_DBG3_NODEV(SLSI_MLME, "[%pM]", mac_acl->mac_addrs[i - 1].addr);
 	}
 	mac_acl->acl_policy = NL80211_ACL_POLICY_DENY_UNLESS_LISTED;
 	mac_acl->n_acl_entries = ap_count;

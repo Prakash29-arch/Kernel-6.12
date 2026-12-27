@@ -30,7 +30,7 @@ struct slsi_vif;
 #define SLSI_PROCFS_SET_UID_GID(entry)
 #endif
 
-#define SLSI_PDE_DATA(inode) PDE_DATA(inode)
+#define SLSI_PDE_DATA(inode) pde_data(inode)
 
 /* procfs operations */
 int slsi_create_proc_dir(struct slsi_dev *sdev);

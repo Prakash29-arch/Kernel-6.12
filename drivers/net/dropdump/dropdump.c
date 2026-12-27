@@ -613,7 +613,8 @@ EXPORT_SYMBOL_GPL(trace_android_vh_ptype_head);
 
 #if defined(TRACE_SKB_DROP_REASON) || defined(DEFINE_DROP_REASON)
 static void drd_kfree_skb_handler(void *data, struct sk_buff *skb,
-				  void *location, enum skb_drop_reason reason)
+				  void *location, enum skb_drop_reason reason,
+				  struct sock *rx_sk)
 {
 #else
 static void drd_kfree_skb_handler(void *data, struct sk_buff *skb, void *location)
@@ -640,8 +641,9 @@ static struct ctl_table drd_proc_table[] = {
 		.proc_handler	= proc_dointvec,
 	},
 #endif
-	{ }
 };
+
+static struct ctl_table_header *drd_sysctl_header;
 
 static int __init init_net_drop_dump(void)
 {
@@ -651,8 +653,8 @@ static int __init init_net_drop_dump(void)
 
 	INIT_LIST_HEAD(&ptype_log);
 
-	init_net.core.sysctl_hdr = register_net_sysctl(&init_net, "net/core", drd_proc_table);
-	if (init_net.core.sysctl_hdr == NULL) {
+	drd_sysctl_header = register_net_sysctl(&init_net, "net/core", drd_proc_table);
+	if (drd_sysctl_header == NULL) {
 		drd_info("init sysctrl failed\n");
 		return -ENODEV;
 	}

@@ -10,11 +10,13 @@
 
 /* Interfaces it Uses */
 
+#include <linux/vmalloc.h>
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/pm_qos.h>
 #include <linux/platform_device.h>
+#include <linux/of_irq.h>
 #include <linux/moduleparam.h>
 #include <linux/iommu.h>
 #include <linux/slab.h>
@@ -1806,11 +1808,12 @@ struct scsc_mif_abs *platform_mif_create(struct platform_device *pdev)
 
 	/* Get the 4 IRQ resources */
 	for (i = 0; i < 4; i++) {
-		struct resource *irq_res;
+		struct resource  irq_desc = {};
+		struct resource *irq_res = &irq_desc;
 		int             irqtag;
 
-		irq_res = platform_get_resource(pdev, IORESOURCE_IRQ, i);
-		if (!irq_res) {
+		/* DT interrupts are no platform resources any more in 6.12 */
+		if (of_irq_to_resource(pdev->dev.of_node, i, irq_res) <= 0) {
 			SCSC_TAG_ERR_DEV(PLAT_MIF, platform->dev, "No IRQ resource at index %d\n", i);
 			err = -ENOENT;
 			goto error_exit;

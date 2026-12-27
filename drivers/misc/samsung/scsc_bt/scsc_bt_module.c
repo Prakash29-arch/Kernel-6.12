@@ -43,7 +43,7 @@
 #include "scsc_bt_priv.h"
 #include "../scsc/scsc_mx_impl.h"
 
-#ifdef CONFIG_SCSC_LOG_COLLECTION
+#if 0 /* CONFIG_SCSC_LOG_COLLECTION is a module in 5.10, so this is left out there */
 #include <scsc/scsc_log_collector.h>
 #endif
 
@@ -378,7 +378,7 @@ static void slsi_bt_audio_remove(void)
 }
 #endif
 
-#ifdef CONFIG_SCSC_LOG_COLLECTION
+#if 0 /* CONFIG_SCSC_LOG_COLLECTION is a module in 5.10, so this is left out there */
 static int bt_hcf_collect(struct scsc_log_collector_client *collect_client, size_t size)
 {
 	struct scsc_bt_hcf_collection *hcf_collect = (struct scsc_bt_hcf_collection *) collect_client->prv;
@@ -403,7 +403,7 @@ struct scsc_log_collector_client bt_collect_hcf_client = {
 };
 #endif
 
-static bool scsc_recovery_in_progress()
+static bool scsc_recovery_in_progress(void)
 {
 #ifdef CONFIG_SCSC_ANT
 	return bt_service.recovery_level != 0 || ant_service.recovery_level != 0;
@@ -412,7 +412,7 @@ static bool scsc_recovery_in_progress()
 #endif
 }
 
-static int slsi_sm_bt_service_cleanup()
+static int slsi_sm_bt_service_cleanup(void)
 {
 	int ret = 0;
 
@@ -478,7 +478,7 @@ static int slsi_sm_bt_service_cleanup()
 #endif
 		mutex_unlock(&bt_audio_mutex);
 
-#ifdef CONFIG_SCSC_LOG_COLLECTION
+#if 0 /* CONFIG_SCSC_LOG_COLLECTION is a module in 5.10, so this is left out there */
 		/* Deinit HCF log collection */
 		scsc_log_collector_unregister_client(&bt_collect_hcf_client);
 		bt_collect_hcf_client.prv = NULL;
@@ -591,7 +591,7 @@ static int slsi_sm_ant_service_cleanup_stop_service(void)
 #endif
 
 #ifdef CONFIG_SCSC_ANT
-static int slsi_sm_ant_service_cleanup()
+static int slsi_sm_ant_service_cleanup(void)
 {
 	int ret = 0;
 
@@ -834,7 +834,7 @@ static int setup_bhcs(struct scsc_service *service,
 	}
 #endif
 
-#ifdef CONFIG_SCSC_DEBUG
+#if 0 /* CONFIG_SCSC_DEBUG is a module in 5.10, so this is left out there */
 	SCSC_TAG_DEBUG(BT_COMMON, "Bluetooth address: %04X:%02X:%06X\n",
 		       bhcs->bluetooth_address_nap,
 		       bhcs->bluetooth_address_uap,
@@ -1030,7 +1030,7 @@ int slsi_sm_bt_service_start(void)
 			 &bt_service.config_ref,
 			 &bt_service.bhcs_ref);
 
-#ifdef CONFIG_SCSC_LOG_COLLECTION
+#if 0 /* CONFIG_SCSC_LOG_COLLECTION is a module in 5.10, so this is left out there */
 	/* Save the binary BT config ref and register for
 	 * log collector to collect the hcf file
 	 */
@@ -1293,7 +1293,7 @@ exit:
 #endif
 
 /* Stop the BT service */
-static int slsi_sm_bt_service_stop()
+static int slsi_sm_bt_service_stop(void)
 {
 	SCSC_TAG_INFO(BT_COMMON, "bt service users %u\n", atomic_read(&bt_service.service_users));
 
@@ -1311,7 +1311,7 @@ static int slsi_sm_bt_service_stop()
 
 #ifdef CONFIG_SCSC_ANT
 /* Stop the ANT service */
-static int slsi_sm_ant_service_stop()
+static int slsi_sm_ant_service_stop(void)
 {
 	SCSC_TAG_INFO(BT_COMMON, "ant service users %u\n", atomic_read(&ant_service.service_users));
 
@@ -2482,7 +2482,7 @@ static int __init scsc_bt_module_init(void)
 		return ret;
 	}
 
-	common_service.class = class_create(THIS_MODULE, "scsc_char");
+	common_service.class = class_create("scsc_char");
 	if (IS_ERR(common_service.class)) {
 		ret = PTR_ERR(common_service.class);
 		goto error;
@@ -2571,7 +2571,7 @@ static int __init scsc_bt_module_init(void)
 	spin_lock_init(&bt_service.avdtp_detect.fw_write_lock);
 
 #if defined(CONFIG_ARCH_EXYNOS) || defined(CONFIG_ARCH_EXYNOS9)
-	sprintf(bluetooth_address_fallback, "%02X:%02X:%02X:%02X:%02X:%02X",
+	sprintf(bluetooth_address_fallback, "%02llX:%02llX:%02llX:%02llX:%02llX:%02llX",
 	       (exynos_soc_info.unique_id & 0x000000FF0000) >> 16,
 	       (exynos_soc_info.unique_id & 0x00000000FF00) >> 8,
 	       (exynos_soc_info.unique_id & 0x0000000000FF) >> 0,

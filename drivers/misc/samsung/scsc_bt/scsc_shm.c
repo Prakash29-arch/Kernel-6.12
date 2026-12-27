@@ -5,6 +5,7 @@
  ****************************************************************************/
 
 /* MX BT shared memory interface */
+#include <linux/unaligned.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -32,7 +33,7 @@
 #include <scsc/api/bsmhcp.h>
 #include <scsc/scsc_logring.h>
 
-#ifdef CONFIG_SCSC_LOG_COLLECTION
+#if 0 /* CONFIG_SCSC_LOG_COLLECTION is a module in 5.10, so this is left out there */
 #include <scsc/scsc_log_collector.h>
 #endif
 
@@ -233,6 +234,24 @@ bool scsc_bt_shm_h4_avdtp_detect_write(uint32_t flags,
 }
 
 
+#define HCI_ENH_SETUP_ESCO	0x043d
+#define ESCO_IN_UNIT_SIZE	55	/* opcode (2), length (1), then 52 bytes */
+#define ESCO_OUT_UNIT_SIZE	56
+
+/*
+ * The firmware wants 16 bit units for call audio, whatever Android asks for.
+ * Found by Tim Zimmermann <tim@linux4.de> (LineageOS), "scsc_bt: always set the
+ * esco transport unit size to 16".
+ */
+static void scsc_bt_shm_fix_esco(u8 *cmd, size_t count)
+{
+	if (count <= ESCO_OUT_UNIT_SIZE || get_unaligned_le16(cmd) != HCI_ENH_SETUP_ESCO)
+		return;
+
+	cmd[ESCO_IN_UNIT_SIZE] = 16;
+	cmd[ESCO_OUT_UNIT_SIZE] = 16;
+}
+
 static ssize_t scsc_bt_shm_h4_hci_cmd_write(const unsigned char *data, size_t count)
 {
 	/* Store the read/write pointer on the stack since both are placed in unbuffered/uncached memory */
@@ -258,6 +277,7 @@ static ssize_t scsc_bt_shm_h4_hci_cmd_write(const unsigned char *data, size_t co
 	if (BSMHCP_HAS_ROOM(tr_write, tr_read, BSMHCP_TRANSFER_RING_CMD_SIZE)) {
 		/* Fill the transfer descriptor with the HCI command data */
 		memcpy(td->data, data, count);
+		scsc_bt_shm_fix_esco(td->data, count);
 		td->length = (u16)count;
 
 		/* Ensure the wake lock is acquired */
@@ -675,7 +695,7 @@ static ssize_t scsc_hci_evt_error_read(char __user *buf, size_t len)
 			/* All good - read operation is completed */
 			bt_service.read_offset = 0;
 			bt_service.read_operation = BT_READ_OP_NONE;
-#ifdef CONFIG_SCSC_LOG_COLLECTION
+#if 0 /* CONFIG_SCSC_LOG_COLLECTION is a module in 5.10, so this is left out there */
 			if (bt_service.recovery_level == 0)
 				scsc_log_collector_schedule_collection(
 					SCSC_LOG_HOST_BT,

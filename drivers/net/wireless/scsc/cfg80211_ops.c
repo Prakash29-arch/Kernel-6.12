@@ -182,7 +182,7 @@ exit:
 }
 
 int slsi_add_key(struct wiphy *wiphy, struct net_device *dev,
-		 u8 key_index, bool pairwise, const u8 *mac_addr,
+		 int link_id, u8 key_index, bool pairwise, const u8 *mac_addr,
 		 struct key_params *params)
 {
 	struct slsi_dev   *sdev = SDEV_FROM_WIPHY(wiphy);
@@ -316,7 +316,7 @@ exit:
 }
 
 int slsi_del_key(struct wiphy *wiphy, struct net_device *dev,
-		 u8 key_index, bool pairwise, const u8 *mac_addr)
+		 int link_id, u8 key_index, bool pairwise, const u8 *mac_addr)
 {
 	SLSI_UNUSED_PARAMETER(wiphy);
 	SLSI_UNUSED_PARAMETER(key_index);
@@ -397,7 +397,7 @@ int slsi_channel_switch(struct wiphy *wiphy, struct net_device *dev, struct cfg8
 }
 
 int slsi_get_key(struct wiphy *wiphy, struct net_device *dev,
-		 u8 key_index, bool pairwise, const u8 *mac_addr,
+		 int link_id, u8 key_index, bool pairwise, const u8 *mac_addr,
 		 void *cookie,
 		 void (*callback)(void *cookie, struct key_params *))
 {
@@ -1532,7 +1532,7 @@ exit:
 }
 
 int slsi_set_default_key(struct wiphy *wiphy, struct net_device *dev,
-			 u8 key_index, bool unicast, bool multicast)
+			 int link_id, u8 key_index, bool unicast, bool multicast)
 {
 	SLSI_UNUSED_PARAMETER(wiphy);
 	SLSI_UNUSED_PARAMETER(dev);
@@ -1545,6 +1545,7 @@ int slsi_set_default_key(struct wiphy *wiphy, struct net_device *dev,
 
 int slsi_config_default_mgmt_key(struct wiphy      *wiphy,
 				 struct net_device *dev,
+				 int               link_id,
 				 u8                key_index)
 {
 	SLSI_UNUSED_PARAMETER(wiphy);
@@ -1867,7 +1868,7 @@ exit:
 	return r;
 }
 
-int slsi_set_monitor_channel(struct wiphy *wiphy, struct cfg80211_chan_def *chandef)
+int slsi_set_monitor_channel(struct wiphy *wiphy, struct net_device *netdev, struct cfg80211_chan_def *chandef)
 {
 	struct slsi_dev *sdev = SDEV_FROM_WIPHY(wiphy);
 	struct net_device *dev;
@@ -2794,7 +2795,7 @@ int slsi_start_ap(struct wiphy *wiphy, struct net_device *dev,
 
 	r = slsi_mlme_start(sdev, dev, dev->dev_addr, settings, wpa_ie_pos, wmm_ie_pos, append_vht_ies);
 
-	cfg80211_ch_switch_notify(dev, &settings->chandef);
+	cfg80211_ch_switch_notify(dev, &settings->chandef, 0);
 
 #ifdef CONFIG_SCSC_WLAN_WIFI_SHARING
 	if (r == 0)
@@ -2841,14 +2842,14 @@ exit_with_start_stop_mutex:
 }
 
 int slsi_change_beacon(struct wiphy *wiphy, struct net_device *dev,
-		       struct cfg80211_beacon_data *info)
+		       struct cfg80211_ap_update *info)
 {
 	SLSI_UNUSED_PARAMETER(info);
 
 	return -EOPNOTSUPP;
 }
 
-int slsi_stop_ap(struct wiphy *wiphy, struct net_device *dev)
+int slsi_stop_ap(struct wiphy *wiphy, struct net_device *dev, unsigned int link_id)
 {
 	slsi_reset_throughput_stats(dev);
 

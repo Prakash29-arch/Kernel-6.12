@@ -1642,49 +1642,49 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_unitdata_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_1_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_2_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_3_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_signal_1_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_signal_2_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_signal_3_req;
 		struct {
 			__le16 vif;
@@ -1695,7 +1695,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_unitdata_cfm;
 		struct {
 			__le16 vif;
@@ -1703,7 +1703,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_1_cfm;
 		struct {
 			__le16 vif;
@@ -1711,7 +1711,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_2_cfm;
 		struct {
 			__le16 vif;
@@ -1719,7 +1719,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_3_cfm;
 		struct {
 			__le16 vif;
@@ -1727,7 +1727,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_signal_1_cfm;
 		struct {
 			__le16 vif;
@@ -1735,7 +1735,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_signal_2_cfm;
 		struct {
 			__le16 vif;
@@ -1743,49 +1743,49 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_signal_3_cfm;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_1_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_2_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_3_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_signal_1_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_signal_2_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_signal_3_res;
 		struct {
 			__le16 vif;
@@ -1798,7 +1798,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_unitdata_ind;
 		struct {
 			__le16 vif;
@@ -1810,63 +1810,63 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_blockack_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_1_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_2_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_3_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_signal_1_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_signal_2_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed ma_spare_signal_3_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_get_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_req;
 		struct {
 			__le16 vif;
@@ -1874,7 +1874,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_powermgt_req;
 		struct {
 			__le16 vif;
@@ -1882,7 +1882,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_add_info_elements_req;
 		struct {
 			__le16 vif;
@@ -1893,7 +1893,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_add_scan_req;
 		struct {
 			__le16 vif;
@@ -1901,7 +1901,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_del_scan_req;
 		struct {
 			__le16 vif;
@@ -1911,14 +1911,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_add_vif_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_del_vif_req;
 		struct {
 			__le16 vif;
@@ -1933,7 +1933,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_start_req;
 		struct {
 			__le16 vif;
@@ -1944,7 +1944,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_channel_req;
 		struct {
 			__le16 vif;
@@ -1954,14 +1954,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_connect_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_reassociate_req;
 		struct {
 			__le16 vif;
@@ -1970,7 +1970,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_roam_req;
 		struct {
 			__le16 vif;
@@ -1979,7 +1979,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_disconnect_req;
 		struct {
 			__le16 vif;
@@ -1988,7 +1988,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_register_action_frame_req;
 		struct {
 			__le16 vif;
@@ -2001,14 +2001,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_send_frame_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_reset_dwell_time_req;
 		struct {
 			__le16 vif;
@@ -2019,7 +2019,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_traffic_parameters_req;
 		struct {
 			__le16 vif;
@@ -2027,14 +2027,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_del_traffic_parameters_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_packet_filter_req;
 		struct {
 			__le16 vif;
@@ -2043,7 +2043,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_ip_address_req;
 		struct {
 			__le16 vif;
@@ -2052,7 +2052,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_acl_req;
 		struct {
 			__le16 vif;
@@ -2065,7 +2065,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_setkeys_req;
 		struct {
 			__le16 vif;
@@ -2074,28 +2074,28 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_get_key_sequence_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_pmk_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_cached_channels_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_whitelist_ssid_req;
 		struct {
 			__le16 vif;
@@ -2106,7 +2106,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_tdls_action_req;
 		struct {
 			__le16 vif;
@@ -2115,7 +2115,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_channel_switch_req;
 		struct {
 			__le16 vif;
@@ -2125,7 +2125,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_monitor_rssi_req;
 		struct {
 			__le16 vif;
@@ -2134,7 +2134,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_start_link_statistics_req;
 		struct {
 			__le16 vif;
@@ -2142,14 +2142,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_stop_link_statistics_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_pno_list_req;
 		struct {
 			__le16 vif;
@@ -2157,7 +2157,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_host_state_req;
 		struct {
 			__le16 vif;
@@ -2166,7 +2166,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_add_range_req;
 		struct {
 			__le16 vif;
@@ -2175,7 +2175,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_del_range_req;
 		struct {
 			__le16 vif;
@@ -2186,7 +2186,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_noa_req;
 		struct {
 			__le16 vif;
@@ -2194,7 +2194,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_ctwindow_req;
 		struct {
 			__le16 vif;
@@ -2202,7 +2202,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_start_req;
 		struct {
 			__le16 vif;
@@ -2210,7 +2210,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_config_req;
 		struct {
 			__le16 vif;
@@ -2219,7 +2219,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_publish_req;
 		struct {
 			__le16 vif;
@@ -2228,7 +2228,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_subscribe_req;
 		struct {
 			__le16 vif;
@@ -2238,14 +2238,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_followup_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_unset_channel_req;
 		struct {
 			__le16 vif;
@@ -2253,7 +2253,7 @@ struct fapi_signal {
 			__le16 dfs_regulatory_domain;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_country_req;
 		struct {
 			__le16 vif;
@@ -2261,7 +2261,7 @@ struct fapi_signal {
 			__le16 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_forward_beacon_req;
 		struct {
 			__le16 vif;
@@ -2273,7 +2273,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_ndp_request_req;
 		struct {
 			__le16 vif;
@@ -2285,7 +2285,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_ndp_response_req;
 		struct {
 			__le16 vif;
@@ -2293,14 +2293,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_ndp_terminate_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_roaming_channel_list_req;
 		struct {
 			__le16 vif;
@@ -2308,7 +2308,7 @@ struct fapi_signal {
 			__le16 protection_scope;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_bss_max_channel_width_req;
 		struct {
 			__le16 vif;
@@ -2318,7 +2318,7 @@ struct fapi_signal {
 			__le16 home_time;
 			__le16 max_channel_time_passive;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_scan_mode_req;
 		struct {
 			__le16 vif;
@@ -2326,14 +2326,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_install_apf_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_read_apf_req;
 		struct {
 			__le16 vif;
@@ -2341,7 +2341,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_num_antennas_req;
 		struct {
 			__le16 vif;
@@ -2349,7 +2349,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_arp_detect_req;
 		struct {
 			__le16 vif;
@@ -2357,7 +2357,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_roaming_type_req;
 		struct {
 			__le16 vif;
@@ -2365,35 +2365,35 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_band_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_roaming_parameters_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_wifisharing_permitted_channels_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_7_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_8_req;
 		struct {
 			__le16 vif;
@@ -2403,42 +2403,42 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_configure_monitor_mode_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_9_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_10_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_11_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_range_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_range_cancel_req;
 		struct {
 			__le16 vif;
@@ -2450,56 +2450,56 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_delba_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_get_num_antennas_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_start_detect_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_signal_1_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_signal_2_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_signal_3_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_get_cfm;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_cfm;
 		struct {
 			__le16 vif;
@@ -2507,7 +2507,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_powermgt_cfm;
 		struct {
 			__le16 vif;
@@ -2515,7 +2515,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_add_info_elements_cfm;
 		struct {
 			__le16 vif;
@@ -2524,7 +2524,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_add_scan_cfm;
 		struct {
 			__le16 vif;
@@ -2533,7 +2533,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_del_scan_cfm;
 		struct {
 			__le16 vif;
@@ -2541,7 +2541,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_add_vif_cfm;
 		struct {
 			__le16 vif;
@@ -2549,7 +2549,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_del_vif_cfm;
 		struct {
 			__le16 vif;
@@ -2557,7 +2557,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_start_cfm;
 		struct {
 			__le16 vif;
@@ -2565,7 +2565,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_channel_cfm;
 		struct {
 			__le16 vif;
@@ -2573,7 +2573,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_connect_cfm;
 		struct {
 			__le16 vif;
@@ -2581,7 +2581,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_reassociate_cfm;
 		struct {
 			__le16 vif;
@@ -2589,7 +2589,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_roam_cfm;
 		struct {
 			__le16 vif;
@@ -2598,7 +2598,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_disconnect_cfm;
 		struct {
 			__le16 vif;
@@ -2606,7 +2606,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_register_action_frame_cfm;
 		struct {
 			__le16 vif;
@@ -2615,7 +2615,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_send_frame_cfm;
 		struct {
 			__le16 vif;
@@ -2623,7 +2623,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_reset_dwell_time_cfm;
 		struct {
 			__le16 vif;
@@ -2631,7 +2631,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_traffic_parameters_cfm;
 		struct {
 			__le16 vif;
@@ -2639,14 +2639,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_del_traffic_parameters_cfm;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_packet_filter_cfm;
 		struct {
 			__le16 vif;
@@ -2654,7 +2654,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_ip_address_cfm;
 		struct {
 			__le16 vif;
@@ -2662,7 +2662,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_acl_cfm;
 		struct {
 			__le16 vif;
@@ -2670,7 +2670,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_setkeys_cfm;
 		struct {
 			__le16 vif;
@@ -2679,7 +2679,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_get_key_sequence_cfm;
 		struct {
 			__le16 vif;
@@ -2687,7 +2687,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_pmk_cfm;
 		struct {
 			__le16 vif;
@@ -2695,7 +2695,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_cached_channels_cfm;
 		struct {
 			__le16 vif;
@@ -2703,7 +2703,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_whitelist_ssid_cfm;
 		struct {
 			__le16 vif;
@@ -2711,7 +2711,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_tdls_action_cfm;
 		struct {
 			__le16 vif;
@@ -2719,7 +2719,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_channel_switch_cfm;
 		struct {
 			__le16 vif;
@@ -2727,7 +2727,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_monitor_rssi_cfm;
 		struct {
 			__le16 vif;
@@ -2735,7 +2735,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_start_link_statistics_cfm;
 		struct {
 			__le16 vif;
@@ -2743,7 +2743,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_stop_link_statistics_cfm;
 		struct {
 			__le16 vif;
@@ -2751,7 +2751,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_pno_list_cfm;
 		struct {
 			__le16 vif;
@@ -2759,7 +2759,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_host_state_cfm;
 		struct {
 			__le16 vif;
@@ -2768,7 +2768,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_add_range_cfm;
 		struct {
 			__le16 vif;
@@ -2777,7 +2777,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_del_range_cfm;
 		struct {
 			__le16 vif;
@@ -2785,7 +2785,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_noa_cfm;
 		struct {
 			__le16 vif;
@@ -2793,7 +2793,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_ctwindow_cfm;
 		struct {
 			__le16 vif;
@@ -2801,7 +2801,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_start_cfm;
 		struct {
 			__le16 vif;
@@ -2809,7 +2809,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_config_cfm;
 		struct {
 			__le16 vif;
@@ -2817,7 +2817,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_publish_cfm;
 		struct {
 			__le16 vif;
@@ -2825,7 +2825,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_subscribe_cfm;
 		struct {
 			__le16 vif;
@@ -2833,7 +2833,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_followup_cfm;
 		struct {
 			__le16 vif;
@@ -2841,7 +2841,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_unset_channel_cfm;
 		struct {
 			__le16 vif;
@@ -2849,7 +2849,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_country_cfm;
 		struct {
 			__le16 vif;
@@ -2857,7 +2857,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_forward_beacon_cfm;
 		struct {
 			__le16 vif;
@@ -2865,7 +2865,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_ndp_request_cfm;
 		struct {
 			__le16 vif;
@@ -2873,7 +2873,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_ndp_response_cfm;
 		struct {
 			__le16 vif;
@@ -2881,7 +2881,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_ndp_terminate_cfm;
 		struct {
 			__le16 vif;
@@ -2889,7 +2889,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_roaming_channel_list_cfm;
 		struct {
 			__le16 vif;
@@ -2897,7 +2897,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_bss_max_channel_width_cfm;
 		struct {
 			__le16 vif;
@@ -2905,7 +2905,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_scan_mode_cfm;
 		struct {
 			__le16 vif;
@@ -2913,7 +2913,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_install_apf_cfm;
 		struct {
 			__le16 vif;
@@ -2921,7 +2921,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_read_apf_cfm;
 		struct {
 			__le16 vif;
@@ -2929,7 +2929,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_num_antennas_cfm;
 		struct {
 			__le16 vif;
@@ -2937,7 +2937,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_arp_detect_cfm;
 		struct {
 			__le16 vif;
@@ -2945,7 +2945,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_roaming_type_cfm;
 		struct {
 			__le16 vif;
@@ -2953,7 +2953,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_band_cfm;
 		struct {
 			__le16 vif;
@@ -2961,7 +2961,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_set_roaming_parameters_cfm;
 		struct {
 			__le16 vif;
@@ -2969,7 +2969,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_wifisharing_permitted_channels_cfm;
 		struct {
 			__le16 vif;
@@ -2977,7 +2977,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_7_cfm;
 		struct {
 			__le16 vif;
@@ -2985,7 +2985,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_8_cfm;
 		struct {
 			__le16 vif;
@@ -2993,7 +2993,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_configure_monitor_mode_cfm;
 		struct {
 			__le16 vif;
@@ -3001,7 +3001,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_9_cfm;
 		struct {
 			__le16 vif;
@@ -3009,7 +3009,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_10_cfm;
 		struct {
 			__le16 vif;
@@ -3017,7 +3017,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_11_cfm;
 		struct {
 			__le16 vif;
@@ -3025,7 +3025,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_range_cfm;
 		struct {
 			__le16 vif;
@@ -3033,7 +3033,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_range_cancel_cfm;
 		struct {
 			__le16 vif;
@@ -3041,7 +3041,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_delba_cfm;
 		struct {
 			__le16 vif;
@@ -3050,7 +3050,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_get_num_antennas_cfm;
 		struct {
 			__le16 vif;
@@ -3058,7 +3058,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_start_detect_cfm;
 		struct {
 			__le16 vif;
@@ -3066,7 +3066,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_signal_1_cfm;
 		struct {
 			__le16 vif;
@@ -3074,7 +3074,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_signal_2_cfm;
 		struct {
 			__le16 vif;
@@ -3082,14 +3082,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_signal_3_cfm;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_connect_res;
 		struct {
 			__le16 vif;
@@ -3097,21 +3097,21 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_connected_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_reassociate_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_roamed_res;
 		struct {
 			__le16 vif;
@@ -3120,56 +3120,56 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_tdls_peer_res;
 		struct {
 			__le16 vif;
 			__le16 result_code;
 			u8     bssid[ETH_ALEN];
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_synchronised_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_2_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_3_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_4_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_signal_1_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_signal_2_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_signal_3_res;
 		struct {
 			__le16 vif;
@@ -3184,7 +3184,7 @@ struct fapi_signal {
 			__le16 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_scan_ind;
 		struct {
 			__le16 vif;
@@ -3192,14 +3192,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_scan_done_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_listen_end_ind;
 		struct {
 			__le16 vif;
@@ -3207,7 +3207,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_connect_ind;
 		struct {
 			__le16 vif;
@@ -3215,7 +3215,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_connected_ind;
 		struct {
 			__le16 vif;
@@ -3223,7 +3223,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_reassociate_ind;
 		struct {
 			__le16 vif;
@@ -3231,7 +3231,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_roam_ind;
 		struct {
 			__le16 vif;
@@ -3239,7 +3239,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_roamed_ind;
 		struct {
 			__le16 vif;
@@ -3247,7 +3247,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_disconnect_ind;
 		struct {
 			__le16 vif;
@@ -3256,7 +3256,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_disconnected_ind;
 		struct {
 			__le16 vif;
@@ -3265,7 +3265,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_procedure_started_ind;
 		struct {
 			__le16 vif;
@@ -3276,7 +3276,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_mic_failure_ind;
 		struct {
 			__le16 vif;
@@ -3285,7 +3285,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_frame_transmission_ind;
 		struct {
 			__le16 vif;
@@ -3294,7 +3294,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_received_frame_ind;
 		struct {
 			__le16 vif;
@@ -3305,7 +3305,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_tdls_peer_ind;
 		struct {
 			__le16 vif;
@@ -3314,7 +3314,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_rssi_report_ind;
 		struct {
 			__le16 vif;
@@ -3322,7 +3322,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_ac_priority_update_ind;
 		struct {
 			__le16 vif;
@@ -3331,7 +3331,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_range_ind;
 		struct {
 			__le16 vif;
@@ -3339,7 +3339,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_range_done_ind;
 		struct {
 			__le16 vif;
@@ -3348,7 +3348,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_event_log_ind;
 		struct {
 			__le16 vif;
@@ -3359,7 +3359,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_event_ind;
 		struct {
 			__le16 vif;
@@ -3370,7 +3370,7 @@ struct fapi_signal {
 			__le32 spare_3;
 			__le32 spare_4;
 			__le32 spare_5;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_service_ind;
 		struct {
 			__le16 vif;
@@ -3380,7 +3380,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_followup_ind;
 		struct {
 			__le16 vif;
@@ -3389,7 +3389,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_channel_switched_ind;
 		struct {
 			__le16 vif;
@@ -3397,7 +3397,7 @@ struct fapi_signal {
 			__le16 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_synchronised_ind;
 		struct {
 			__le16 vif;
@@ -3405,14 +3405,14 @@ struct fapi_signal {
 			__le16 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_beacon_reporting_event_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_roaming_channel_list_ind;
 		struct {
 			__le16 vif;
@@ -3421,7 +3421,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_blacklisted_ind;
 		struct {
 			__le16 vif;
@@ -3431,7 +3431,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_ndp_request_ind;
 		struct {
 			__le16 vif;
@@ -3442,7 +3442,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_ndp_requested_ind;
 		struct {
 			__le16 vif;
@@ -3452,7 +3452,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_ndp_response_ind;
 		struct {
 			__le16 vif;
@@ -3460,35 +3460,35 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_ndp_terminated_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_5_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_6_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_nan_range_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_7_ind;
 		struct {
 			__le16 vif;
@@ -3496,70 +3496,70 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_start_detect_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_signal_1_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_signal_2_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed mlme_spare_signal_3_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_1_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_2_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_3_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_signal_1_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_signal_2_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_signal_3_req;
 		struct {
 			__le16 vif;
@@ -3567,7 +3567,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_1_cfm;
 		struct {
 			__le16 vif;
@@ -3575,7 +3575,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_2_cfm;
 		struct {
 			__le16 vif;
@@ -3583,7 +3583,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_3_cfm;
 		struct {
 			__le16 vif;
@@ -3591,7 +3591,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_signal_1_cfm;
 		struct {
 			__le16 vif;
@@ -3599,7 +3599,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_signal_2_cfm;
 		struct {
 			__le16 vif;
@@ -3607,49 +3607,49 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_signal_3_cfm;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_1_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_2_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_3_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_signal_1_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_signal_2_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_signal_3_res;
 		struct {
 			__le16 vif;
@@ -3661,7 +3661,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_word12_ind;
 		struct {
 			__le16 vif;
@@ -3674,7 +3674,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_fault_ind;
 		struct {
 			__le16 vif;
@@ -3685,77 +3685,77 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_words_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_2_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_3_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_4_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_signal_1_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_signal_2_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_spare_signal_3_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_block_requests_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_panic_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_suspend_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_resume_req;
 		struct {
 			__le32 logging_source;
@@ -3767,7 +3767,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed radio_logging_req;
 		struct {
 			__le16 freq;
@@ -3781,13 +3781,13 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_cw_start_req;
 		struct {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_cw_stop_req;
 		struct {
 			__le16 freq;
@@ -3806,7 +3806,7 @@ struct fapi_signal {
 			u8     he_ltf;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_tx_set_params_req;
 		struct {
 			__le32 num_frames_to_send;
@@ -3819,19 +3819,19 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_tx_start_req;
 		struct {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_tx_read_req;
 		struct {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_tx_stop_req;
 		struct {
 			__le16 freq;
@@ -3845,45 +3845,45 @@ struct fapi_signal {
 			__le16 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_rx_start_req;
 		struct {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_rx_read_req;
 		struct {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_rx_stop_req;
 		struct {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_status_req;
 		struct {
 			__le16 alloc_area;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_pmalloc_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_configure_monitor_mode_req;
 		struct {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_check_fw_alive_req;
 		struct {
 			__le16 vif;
@@ -3891,7 +3891,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_generic_req;
 		struct {
 			__le16 vif;
@@ -3902,7 +3902,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_pkt_sink_start_req;
 		struct {
 			__le16 vif;
@@ -3911,7 +3911,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_pkt_sink_stop_req;
 		struct {
 			__le16 vif;
@@ -3921,7 +3921,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_pkt_sink_report_req;
 		struct {
 			__le16 vif;
@@ -3936,7 +3936,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_pkt_gen_start_req;
 		struct {
 			__le16 vif;
@@ -3945,7 +3945,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_pkt_gen_stop_req;
 		struct {
 			__le16 vif;
@@ -3955,14 +3955,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_pkt_gen_report_req;
 		struct {
 			__le16 radio_bitmap;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_radio_select_req;
 		struct {
 			__le16 vif;
@@ -3975,7 +3975,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_hip_tester_start_req;
 		struct {
 			__le16 vif;
@@ -3983,7 +3983,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_hip_tester_stop_req;
 		struct {
 			__le16 vif;
@@ -3991,7 +3991,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_hip_tester_set_params_req;
 		struct {
 			__le16 vif;
@@ -4000,7 +4000,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_hip_tester_report_req;
 		struct {
 			__le16 freq;
@@ -4009,28 +4009,28 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_bist_get_tx_gain_req;
 		struct {
 			__le16 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
 			__le32 spare_4;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_start_wlanlite_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_2_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_3_req;
 		struct {
 			__le32 command_type;
@@ -4048,63 +4048,63 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed phy_event_logging_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_signal_1_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_signal_2_req;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_signal_3_req;
 		struct {
 			__le16 result_code;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed radio_logging_cfm;
 		struct {
 			__le16 result_code;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_cw_start_cfm;
 		struct {
 			__le16 result_code;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_tx_set_params_cfm;
 		struct {
 			__le16 result_code;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_cw_stop_cfm;
 		struct {
 			__le16 result_code;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_tx_start_cfm;
 		struct {
 			__le16 result_code;
@@ -4123,21 +4123,21 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_tx_read_cfm;
 		struct {
 			__le16 result_code;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_tx_stop_cfm;
 		struct {
 			__le16 result_code;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_rx_start_cfm;
 		struct {
 			__le16 result_code;
@@ -4155,14 +4155,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_rx_read_cfm;
 		struct {
 			__le16 result_code;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_rx_stop_cfm;
 		struct {
 			__le16 result_code;
@@ -4170,13 +4170,13 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_status_cfm;
 		struct {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_pmalloc_cfm;
 		struct {
 			__le16 vif;
@@ -4184,25 +4184,25 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_configure_monitor_mode_cfm;
 		struct {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_check_fw_alive_cfm;
 		struct {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_suspend_cfm;
 		struct {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_resume_cfm;
 		struct {
 			__le16 vif;
@@ -4210,14 +4210,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_generic_cfm;
 		struct {
 			__le16 result_code;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed wlanlite_radio_select_cfm;
 		struct {
 			__le16 vif;
@@ -4226,7 +4226,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_hip_tester_start_cfm;
 		struct {
 			__le16 vif;
@@ -4244,7 +4244,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_hip_tester_stop_cfm;
 		struct {
 			__le16 vif;
@@ -4253,7 +4253,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_hip_tester_set_params_cfm;
 		struct {
 			__le16 result_code;
@@ -4261,7 +4261,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_bist_get_tx_gain_cfm;
 		struct {
 			__le16 result_code;
@@ -4269,7 +4269,7 @@ struct fapi_signal {
 			__le32 spare_2;
 			__le32 spare_3;
 			__le32 spare_4;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_start_wlanlite_cfm;
 		struct {
 			__le16 vif;
@@ -4277,7 +4277,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_2_cfm;
 		struct {
 			__le16 vif;
@@ -4285,14 +4285,14 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_3_cfm;
 		struct {
 			__le16 result_code;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed phy_event_logging_cfm;
 		struct {
 			__le16 vif;
@@ -4300,7 +4300,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_signal_1_cfm;
 		struct {
 			__le16 vif;
@@ -4308,7 +4308,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_signal_2_cfm;
 		struct {
 			__le16 vif;
@@ -4316,49 +4316,49 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_signal_3_cfm;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_1_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_2_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_3_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_signal_1_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_signal_2_res;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_signal_3_res;
 		struct {
 			__le32 sequence_number;
@@ -4366,7 +4366,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed radio_logging_ind;
 		struct {
 			__le16 vif;
@@ -4374,7 +4374,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_generic_ind;
 		struct {
 			__le16 vif;
@@ -4390,7 +4390,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_pkt_sink_report_ind;
 		struct {
 			__le16 vif;
@@ -4407,7 +4407,7 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed debug_pkt_gen_report_ind;
 		struct {
 			__le16 vif;
@@ -4424,28 +4424,28 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_hip_tester_report_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_1_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_2_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_3_ind;
 		struct {
 			__le32 command_type;
@@ -4454,28 +4454,28 @@ struct fapi_signal {
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed phy_event_logging_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_signal_1_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_signal_2_ind;
 		struct {
 			__le16 vif;
 			__le32 spare_1;
 			__le32 spare_2;
 			__le32 spare_3;
-			u8     dr[0];
+			u8     dr[];
 		} __packed test_spare_signal_3_ind;
 	} u;
 } __packed;

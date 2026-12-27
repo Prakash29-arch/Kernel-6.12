@@ -8,7 +8,7 @@
 #include <linux/module.h>
 #include <linux/version.h>
 #include <linux/firmware.h>
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
 #include <scsc/scsc_wakelock.h>
 #else
@@ -68,7 +68,7 @@ void srvman_init(struct srvman *srvman, struct scsc_mx *mx)
 	mutex_init(&srvman->service_list_mutex);
 	mutex_init(&srvman->api_access_mutex);
 	mutex_init(&srvman->error_state_mutex);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0))
 	wake_lock_init(&srvman->sm_wake_lock, WAKE_LOCK_SUSPEND, "srvman_wakelock");
 #else
@@ -91,7 +91,7 @@ void srvman_deinit(struct srvman *srvman)
 	mutex_destroy(&srvman->api_access_mutex);
 	mutex_destroy(&srvman->service_list_mutex);
 	mutex_destroy(&srvman->error_state_mutex);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 	wake_lock_destroy(&srvman->sm_wake_lock);
 #endif
 }
@@ -347,7 +347,7 @@ int scsc_mx_service_start(struct scsc_service *service, scsc_mifram_ref ref)
 		return 0;
 #endif
 	mutex_lock(&srvman->api_access_mutex);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 	wake_lock(&srvman->sm_wake_lock);
 #endif
 	if (srvman_start_not_allowed(srvman)) {
@@ -362,7 +362,7 @@ int scsc_mx_service_start(struct scsc_service *service, scsc_mifram_ref ref)
 		/* Print the last panic record to help track ancient failures */
 		mxman_show_last_panic(mxman);
 
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 		wake_unlock(&srvman->sm_wake_lock);
 #endif
 		mutex_unlock(&srvman->api_access_mutex);
@@ -372,14 +372,14 @@ int scsc_mx_service_start(struct scsc_service *service, scsc_mifram_ref ref)
 	r = send_sm_msg_start_blocking(service, ref);
 	if (r) {
 		SCSC_TAG_ERR(MXMAN, "send_sm_msg_start_blocking() failed: r=%d\n", r);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 		wake_unlock(&srvman->sm_wake_lock);
 #endif
 		mutex_unlock(&srvman->api_access_mutex);
 		return r;
 	}
 
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 	wake_unlock(&srvman->sm_wake_lock);
 #endif
 	mutex_unlock(&srvman->api_access_mutex);
@@ -449,7 +449,7 @@ int scsc_mx_service_stop(struct scsc_service *service)
 		return 0;
 #endif
 	mutex_lock(&srvman->api_access_mutex);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 	wake_lock(&srvman->sm_wake_lock);
 #endif
 	if (srvman_start_stop_not_allowed(srvman)) {
@@ -464,7 +464,7 @@ int scsc_mx_service_stop(struct scsc_service *service)
 		/* Print the last panic record to help track ancient failures */
 		mxman_show_last_panic(mxman);
 
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 		wake_unlock(&srvman->sm_wake_lock);
 #endif
 		mutex_unlock(&srvman->api_access_mutex);
@@ -483,14 +483,14 @@ int scsc_mx_service_stop(struct scsc_service *service)
 	r = send_sm_msg_stop_blocking(service);
 	if (r) {
 		SCSC_TAG_ERR(MXMAN, "send_sm_msg_stop_blocking() failed: r=%d\n", r);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 		wake_unlock(&srvman->sm_wake_lock);
 #endif
 		mutex_unlock(&srvman->api_access_mutex);
 		return -EIO; /* operation failed */
 	}
 
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 	wake_unlock(&srvman->sm_wake_lock);
 #endif
 	mutex_unlock(&srvman->api_access_mutex);
@@ -737,7 +737,7 @@ int scsc_mx_service_close(struct scsc_service *service)
 	SCSC_TAG_INFO(MXMAN, "%d\n", service->id);
 
 	mutex_lock(&srvman->api_access_mutex);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 	wake_lock(&srvman->sm_wake_lock);
 #endif
 
@@ -754,7 +754,7 @@ int scsc_mx_service_close(struct scsc_service *service)
 		mxman_show_last_panic(mxman);
 
 		mutex_unlock(&srvman->api_access_mutex);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 		wake_unlock(&srvman->sm_wake_lock);
 #endif
 
@@ -803,7 +803,7 @@ int scsc_mx_service_close(struct scsc_service *service)
 	kfree(service);
 
 	mxman_close(mxman);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 	wake_unlock(&srvman->sm_wake_lock);
 #endif
 	mutex_unlock(&srvman->api_access_mutex);
@@ -828,7 +828,7 @@ struct scsc_service *scsc_mx_service_open(struct scsc_mx *mx, enum scsc_service_
 	SCSC_TAG_INFO(MXMAN, "%d\n", id);
 
 	mutex_lock(&srvman->api_access_mutex);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 	wake_lock(&srvman->sm_wake_lock);
 #endif
 	if (srvman_start_not_allowed(srvman)) {
@@ -841,7 +841,7 @@ struct scsc_service *scsc_mx_service_open(struct scsc_mx *mx, enum scsc_service_
 				mxman->scsc_panic_code, tval.tv_sec, tval.tv_usec);
 		/* Print the last panic record to help track ancient failures */
 		mxman_show_last_panic(mxman);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 		wake_unlock(&srvman->sm_wake_lock);
 #endif
 		mutex_unlock(&srvman->api_access_mutex);
@@ -858,7 +858,7 @@ struct scsc_service *scsc_mx_service_open(struct scsc_mx *mx, enum scsc_service_
 						msecs_to_jiffies(SCSC_MX_SERVICE_RECOVERY_TIMEOUT));
 		if (r == 0) {
 			SCSC_TAG_ERR(MXMAN, "Recovery timeout\n");
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 			wake_unlock(&srvman->sm_wake_lock);
 #endif
 			*status = -EIO;
@@ -874,7 +874,7 @@ struct scsc_service *scsc_mx_service_open(struct scsc_mx *mx, enum scsc_service_
 		ret = mxman_open(mxman);
 		if (ret) {
 			kfree(service);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 			wake_unlock(&srvman->sm_wake_lock);
 #endif
 			mutex_unlock(&srvman->api_access_mutex);
@@ -899,7 +899,7 @@ struct scsc_service *scsc_mx_service_open(struct scsc_mx *mx, enum scsc_service_
 	} else
 		*status = -ENOMEM;
 
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 	wake_unlock(&srvman->sm_wake_lock);
 #endif
 	mutex_unlock(&srvman->api_access_mutex);

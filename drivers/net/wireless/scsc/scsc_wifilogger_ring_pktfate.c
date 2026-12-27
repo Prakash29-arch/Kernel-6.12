@@ -7,7 +7,7 @@
 #include "scsc_wifilogger_ring_pktfate.h"
 
 /* Uses */
-#include <stdarg.h>
+#include <linux/stdarg.h>
 #include "scsc_wifilogger_internal.h"
 
 static bool pktfate_monitor_started;
@@ -24,6 +24,7 @@ static struct scsc_wlog_ring *fate_ring_rx;
 static struct scsc_wlog_debugfs_info di_tx, di_rx;
 
 #ifdef CONFIG_SCSC_WIFILOGGER_TEST
+#include <linux/vmalloc.h>
 #include <linux/uaccess.h>
 
 static ssize_t dfs_read_fates(struct file *filp, char __user *ubuf,

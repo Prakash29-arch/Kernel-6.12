@@ -2041,7 +2041,7 @@ static void mxman_failure_work(struct work_struct *work)
 	struct scsc_mif_abs *mif = scsc_mx_get_mif_abs(mxman->mx);
 	int used = 0, r = 0;
 
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 	wake_lock(&mxman->failure_recovery_wake_lock);
 #endif
 	/* Take mutex shared with syserr recovery */
@@ -2077,7 +2077,7 @@ static void mxman_failure_work(struct work_struct *work)
 
 	if (mxman->mxman_state != MXMAN_STATE_STARTED && mxman->mxman_state != MXMAN_STATE_STARTING) {
 		SCSC_TAG_WARNING(MXMAN, "Not in started state: mxman->mxman_state=%d\n", mxman->mxman_state);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 		wake_unlock(&mxman->failure_recovery_wake_lock);
 #endif
 		mutex_unlock(&mxman->mxman_mutex);
@@ -2110,7 +2110,7 @@ static void mxman_failure_work(struct work_struct *work)
 		WARN_ON(mxman->mxman_state != MXMAN_STATE_FAILED
 			&& mxman->mxman_state != MXMAN_STATE_FROZEN);
 		SCSC_TAG_ERR(MXMAN, "Bad state=%d\n", mxman->mxman_state);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 		wake_unlock(&mxman->failure_recovery_wake_lock);
 #endif
 		mutex_unlock(&mxman->mxman_mutex);
@@ -2285,7 +2285,7 @@ static void mxman_failure_work(struct work_struct *work)
 	/* Safe to allow syserr recovery thread to run */
 	mutex_unlock(&mxman->mxman_recovery_mutex);
 
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 	wake_unlock(&mxman->failure_recovery_wake_lock);
 #endif
 }
@@ -2324,12 +2324,12 @@ static void mxman_syserr_recovery_work(struct work_struct *work)
 	struct mxman  *mxman = container_of(work, struct mxman, syserr_recovery_work);
 	struct srvman *srvman;
 
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 	wake_lock(&mxman->syserr_recovery_wake_lock);
 #endif
 	if (!mutex_trylock(&mxman->mxman_recovery_mutex)) {
 		SCSC_TAG_WARNING(MXMAN, "Syserr during full reset - ignored\n");
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 		wake_unlock(&mxman->syserr_recovery_wake_lock);
 #endif
 		return;
@@ -2339,7 +2339,7 @@ static void mxman_syserr_recovery_work(struct work_struct *work)
 
 	if (mxman->mxman_state != MXMAN_STATE_STARTED && mxman->mxman_state != MXMAN_STATE_STARTING) {
 		SCSC_TAG_WARNING(MXMAN, "Syserr reset ignored: mxman->mxman_state=%d\n", mxman->mxman_state);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 		wake_unlock(&mxman->syserr_recovery_wake_lock);
 #endif
 		mutex_unlock(&mxman->mxman_mutex);
@@ -2361,7 +2361,7 @@ static void mxman_syserr_recovery_work(struct work_struct *work)
 
 	srvman_unfreeze_sub_system(srvman, &mxman->last_syserr);
 
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 	wake_unlock(&mxman->syserr_recovery_wake_lock);
 #endif
 	mutex_unlock(&mxman->mxman_recovery_mutex);
@@ -2786,7 +2786,7 @@ void mxman_fail(struct mxman *mxman, u16 failure_source, const char *reason)
 	if (mxman->mxman_state == MXMAN_STATE_STARTED || mxman->mxman_state == MXMAN_STATE_STARTING) {
 		mxman->mxman_next_state = MXMAN_STATE_FAILED;
 		mxman->scsc_panic_code = failure_source;
-		strlcpy(mxman->failure_reason, reason, sizeof(mxman->failure_reason));
+		strscpy(mxman->failure_reason, reason, sizeof(mxman->failure_reason));
 		/* If recovery is disabled, don't let it be
 		 * re-enabled from now on. Device must reboot
 		 */
@@ -2813,7 +2813,7 @@ void mxman_fail_level8(struct mxman *mxman, u16 failure_source, const char *reas
 	if (mxman->mxman_state == MXMAN_STATE_STARTED || mxman->mxman_state == MXMAN_STATE_STARTING) {
 		mxman->mxman_next_state = MXMAN_STATE_FAILED;
 		mxman->scsc_panic_code = failure_source;
-		strlcpy(mxman->failure_reason, reason, sizeof(mxman->failure_reason));
+		strscpy(mxman->failure_reason, reason, sizeof(mxman->failure_reason));
 		/* If recovery is disabled, don't let it be
 		 * re-enabled from now on. Device must reboot
 		 */
@@ -2861,7 +2861,7 @@ void mxman_init(struct mxman *mxman, struct scsc_mx *mx)
 	mutex_init(&mxman->mxman_mutex);
 	mutex_init(&mxman->mxman_recovery_mutex);
 	init_completion(&mxman->recovery_completion);
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0))
 	wake_lock_init(&mxman->failure_recovery_wake_lock, WAKE_LOCK_SUSPEND, "mxman_recovery");
 	wake_lock_init(&mxman->syserr_recovery_wake_lock, WAKE_LOCK_SUSPEND, "mxman_syserr_recovery");
@@ -2927,7 +2927,7 @@ void mxman_deinit(struct mxman *mxman)
 #ifdef CONFIG_SCSC_WLBTD
 	wlbtd_wq_deinit(mxman);
 #endif
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 	wake_lock_destroy(&mxman->failure_recovery_wake_lock);
 	wake_lock_destroy(&mxman->syserr_recovery_wake_lock);
 #endif

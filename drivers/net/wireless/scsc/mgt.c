@@ -4,7 +4,9 @@
  *
  *****************************************************************************/
 
+#include <linux/vmalloc.h>
 #include <linux/delay.h>
+#include <linux/if_arp.h>
 #include <linux/firmware.h>
 #include <scsc/kic/slsi_kic_lib.h>
 #include <linux/fs.h>
@@ -914,7 +916,7 @@ int slsi_start(struct slsi_dev *sdev, struct net_device *dev)
 		/* Read the regulatory params for the country*/
 		if (slsi_read_regulatory_rules(sdev, &sdev->device_config.domain_info, alpha2) == 0) {
 			slsi_reset_channel_flags(sdev);
-			wiphy_apply_custom_regulatory(sdev->wiphy, sdev->device_config.domain_info.regdomain);
+			wiphy_apply_custom_regulatory_nolock(sdev->wiphy, sdev->device_config.domain_info.regdomain);
 		}
 	/* Do nothing for unifiDefaultCountry == world_domain */
 	if (!sdev->mac_changed) {
@@ -2975,8 +2977,11 @@ void slsi_vif_deactivated(struct slsi_dev *sdev, struct net_device *dev)
 		memset(ndev_vif->sta.keepalive_host_tag, 0, sizeof(ndev_vif->sta.keepalive_host_tag));
 
 		/* delete the TSPEC entries (if any) if it is a STA vif */
-		if (ndev_vif->iftype == NL80211_IFTYPE_STATION)
+		if (ndev_vif->iftype == NL80211_IFTYPE_STATION){
+			SLSI_MUTEX_LOCK(sdev->tspec_mutex);
 			cac_delete_tspec_list(sdev);
+			SLSI_MUTEX_UNLOCK(sdev->tspec_mutex);
+		}
 
 		if (ndev_vif->sta.tdls_enabled)
 			WARN(ndev_vif->sta.tdls_peer_sta_records, "vif:%d, tdls_peer_sta_records:%d", ndev_vif->ifnum, ndev_vif->sta.tdls_peer_sta_records);
@@ -3798,7 +3803,7 @@ void slsi_band_cfg_update(struct slsi_dev *sdev, int band)
 	default:
 		break;
 	}
-	wiphy_apply_custom_regulatory(sdev->wiphy, sdev->device_config.domain_info.regdomain);
+	wiphy_apply_custom_regulatory_nolock(sdev->wiphy, sdev->device_config.domain_info.regdomain);
 	slsi_update_supported_channels_regd_flags(sdev);
 }
 
@@ -6599,7 +6604,7 @@ int slsi_set_country_update_regd(struct slsi_dev *sdev, const char *alpha2_code,
 	/* Read the regulatory params for the country */
 	if (slsi_read_regulatory_rules(sdev, &sdev->device_config.domain_info, alpha2) == 0) {
 		slsi_reset_channel_flags(sdev);
-		wiphy_apply_custom_regulatory(sdev->wiphy, sdev->device_config.domain_info.regdomain);
+		wiphy_apply_custom_regulatory_nolock(sdev->wiphy, sdev->device_config.domain_info.regdomain);
 		slsi_update_supported_channels_regd_flags(sdev);
 	}
 

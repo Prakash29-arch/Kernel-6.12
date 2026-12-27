@@ -7,7 +7,7 @@
 #ifndef _SRVMAN_H
 #define _SRVMAN_H
 
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
 #include <scsc/scsc_wakelock.h>
 #else
@@ -49,7 +49,7 @@ struct srvman {
 	struct mutex     api_access_mutex;
 	struct mutex     error_state_mutex;
 	enum error_status error;
-#ifdef CONFIG_ANDROID
+#ifdef CONFIG_ANDROID_BINDER_IPC
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
 	struct scsc_wake_lock sm_wake_lock;
 #else

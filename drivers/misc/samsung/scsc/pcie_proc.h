@@ -20,7 +20,7 @@
 #define AID_WIFI        0444
 #endif
 
-#define PCIE_PDE_DATA(inode) PDE_DATA(inode)
+#define PCIE_PDE_DATA(inode) pde_data(inode)
 
 #define PCIE_PROCFS_SEQ_FILE_OPS(name)                                                      \
 	static int pcie_procfs_ ## name ## _show(struct seq_file *m, void *v);              \

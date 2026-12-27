@@ -95,7 +95,7 @@ static u32 proc_count;
 		.llseek = generic_file_llseek                               \
 	}
 
-#define MX_PDE_DATA(inode) PDE_DATA(inode)
+#define MX_PDE_DATA(inode) pde_data(inode)
 
 #define MX_CLK20_PROCFS_SET_UID_GID(_entry) \
 	do { \

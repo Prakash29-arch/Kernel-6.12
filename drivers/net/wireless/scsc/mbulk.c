@@ -3,6 +3,7 @@
  * Copyright (c) 2014 - 2017 Samsung Electronics Co., Ltd. All rights reserved
  *
  *****************************************************************************/
+#include <linux/vmalloc.h>
 #include <linux/string.h>
 #include <linux/spinlock.h>
 #include "mbulk.h"

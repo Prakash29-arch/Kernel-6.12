@@ -238,12 +238,12 @@ struct scsc_wifi_ring_buffer_entry {
 struct scsc_tlv_log {
 	u16 tag;
 	u16 length; // length of value
-	u8 value[0];
+	u8 value[];
 } __packed;
 
 struct scsc_wifi_ring_buffer_driver_connectivity_event {
 	u16 event;
-	struct scsc_tlv_log tlvs[0];
+	struct scsc_tlv_log tlvs[];
 } __packed;
 
 /**
@@ -253,12 +253,12 @@ struct scsc_wifi_ring_buffer_driver_connectivity_event {
 struct scsc_wake_lock_event {
 	int status;      // 0 taken, 1 released
 	int reason;      // reason why this wake lock is taken
-	char name[0];    // null terminated
+	char name[];    // null terminated
 } __packed;
 
 struct scsc_wifi_power_event {
 	u16 event;
-	struct scsc_tlv_log tlvs[0];
+	struct scsc_tlv_log tlvs[];
 } __packed;
 
 #define PER_PACKET_ENTRY_FLAGS_DIRECTION_TX  1	/* 0: TX, 1: RX */
@@ -277,7 +277,7 @@ struct scsc_wifi_ring_per_packet_status_entry {
 	u64 firmware_entry_timestamp;
 	u64 start_contention_timestamp;
 	u64 transmit_success_timestamp;
-	u8 data[0];
+	u8 data[];
 } __packed;
 
 typedef void (*on_driver_memory_dump)(char *buffer, int buffer_size, void *ctx);
