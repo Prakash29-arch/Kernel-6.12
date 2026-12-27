@@ -13,6 +13,7 @@
 #include "sec_cisd.h"
 
 #if IS_ENABLED(CONFIG_SEC_ABC)
+#include <linux/of.h>
 #include <linux/sti/abc_common.h>
 #endif
 

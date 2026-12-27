@@ -1479,6 +1479,23 @@ static int max1726x_get_property(struct power_supply *psy,
 		case SEC_BATTERY_CAPACITY_FULL:
 			val->intval = max1726x_read_capacity(priv, MAX1726X_FULLCAPREP_REG);
 			break;
+		case SEC_BATTERY_CAPACITY_RC0:
+		{
+			/*
+			 * The A14 CISD code asks for RC0 every 30 s. The A13's
+			 * MAX1726x has no RC0; RComp0, its learned
+			 * characterization word, is the closest equivalent.
+			 * Without this the request failed every time and CISD
+			 * stored a garbage value.
+			 */
+			unsigned int rc = 0;
+
+			if (max1726x_read_reg(priv, MAX1726X_RCOMP0_REG, &rc) < 0)
+				val->intval = -1;
+			else
+				val->intval = rc;
+			break;
+		}
 		default:
 			return -EINVAL;
 		}
@@ -1966,8 +1983,7 @@ static const struct power_supply_desc max1726x_fg_desc = {
 	.set_property	= max1726x_set_property,
 };
 
-static int max1726x_probe(struct i2c_client *client,
-				const struct i2c_device_id *id)
+static int max1726x_probe(struct i2c_client *client)
 {
 	struct max1726x_priv *priv;
 	struct power_supply_config psy_cfg = {};
@@ -2038,7 +2054,7 @@ static int max1726x_probe(struct i2c_client *client,
 		goto err_attr;
 	}
 
-#if IS_MODULE(CONFIG_BATTERY_SAMSUNG)
+#if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
 	sec_chg_set_dev_init(SC_DEV_FG);
 #endif
 
@@ -2052,13 +2068,12 @@ err_attr:
 	return ret;
 }
 
-static int max1726x_remove(struct i2c_client *client)
+static void max1726x_remove(struct i2c_client *client)
 {
 	struct max1726x_priv *priv = i2c_get_clientdata(client);
 
 	sysfs_remove_group(&priv->dev->kobj, priv->attr_grp);
 	power_supply_unregister(priv->psy_fg);
-	return 0;
 }
 
 static void max1726x_shutdown(struct i2c_client *client)

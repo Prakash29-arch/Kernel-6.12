@@ -14,13 +14,17 @@
 
 #define MODPROB_TIMEOUT 20000
 
-#if IS_MODULE(CONFIG_BATTERY_SAMSUNG)
-static struct dev_init_info gdev_init;
+#if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
+/*
+ * In 5.10 this module is loaded before the fuel gauge and the charger. Built
+ * in, they may report first, so nothing is reset here.
+ */
+static struct dev_init_info gdev_init = {
+	.dev_wait = __WAIT_QUEUE_HEAD_INITIALIZER(gdev_init.dev_wait),
+};
 
 void sec_chg_init_gdev(void)
 {
-	gdev_init.dev = 0;
-	init_waitqueue_head(&gdev_init.dev_wait);
 }
 
 int sec_chg_set_dev_init(unsigned int dev)

@@ -17,6 +17,8 @@
  *
  */
 
+#include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/fs.h>
@@ -735,7 +737,7 @@ static int spip3_probe(struct spi_device *spi)
 	nfc_logger_init();
 
 	P3_INFO_MSG("%s chip select : %d , bus number = %d\n",
-		__func__, spi->chip_select, spi->master->bus_num);
+		__func__, spi->chip_select, spi->controller->bus_num);
 
 	/*separate NFC / non NFC using GPIO*/
 	prop = of_find_property(np, "check_ese", NULL);
@@ -899,9 +901,9 @@ static int __spip3_remove(struct spi_device *spi)
 }
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
-static int spip3_remove(struct spi_device *spi)
+static void spip3_remove(struct spi_device *spi)
 {
-	return __spip3_remove(spi);
+	return;
 }
 #else
 static void spip3_remove(struct spi_device *spi)
@@ -948,12 +950,10 @@ static int p3_platform_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int p3_platform_remove(struct platform_device *pdev)
+static void p3_platform_remove(struct platform_device *pdev)
 {
 	P3_INFO_MSG("Entry : %s\n", __func__);
 	misc_deregister(&p3_misc_device);
-
-	return 0;
 }
 
 static const struct of_device_id p3_platform_match_table[] = {

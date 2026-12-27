@@ -1,24 +1,22 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * s2mpu12-regulator.c
  *
  * Copyright (c) 2022 Samsung Electronics Co., Ltd
  *              http://www.samsung.com
  *
- *  This program is free software; you can redistribute  it and/or modify it
- *  under  the terms of  the GNU General  Public License as published by the
- *  Free Software Foundation;  either version 2 of the  License, or (at your
- *  option) any later version.
- *
+ * From the Galaxy A13's 5.10 kernel. Voltage tables, register writes and their
+ * order are unchanged. SICD_DVS voltages are not written,
+ * as on the A13's 5.10 kernel: that code is only built with
+ * CONFIG_SOC_EXYNOS3830, and the A13 sets CONFIG_SOC_S5E3830.
  */
 
 #include <linux/module.h>
 #include <linux/bug.h>
 #include <linux/delay.h>
 #include <linux/err.h>
-#include <linux/gpio.h>
-#include <linux/of_gpio.h>
+#include <linux/of.h>
 #include <linux/slab.h>
-#include <linux/module.h>
 #include <linux/regmap.h>
 #include <linux/platform_device.h>
 #include <linux/regulator/driver.h>
@@ -45,11 +43,10 @@ static struct device_node *acpm_mfd_node;
 #endif
 
 static struct s2mpu12_info *static_info;
-static struct regulator_desc regulators[S2MPU12_REGULATOR_MAX];
-int s2mpu12_buck_ocp_cnt[S2MPU12_BUCK_MAX]; /* BUCK 1~5 OCP count */
-int s2mpu12_bb_ocp_cnt; /* BUCK-BOOST OCP count */
-int s2mpu12_buck_oi_cnt[S2MPU12_BUCK_MAX]; /* BUCK 1~5 OI count */
-int s2mpu12_temp_cnt[S2MPU12_TEMP_MAX]; /* 0 : 120 degree , 1 : 140 degree */
+static int s2mpu12_buck_ocp_cnt[S2MPU12_BUCK_MAX]; /* BUCK 1~5 OCP count */
+static int s2mpu12_bb_ocp_cnt; /* BUCK-BOOST OCP count */
+static int s2mpu12_buck_oi_cnt[S2MPU12_BUCK_MAX]; /* BUCK 1~5 OI count */
+static int s2mpu12_temp_cnt[S2MPU12_TEMP_MAX]; /* 0 : 120 degree , 1 : 140 degree */
 
 #if IS_ENABLED(CONFIG_DRV_SAMSUNG_PMIC)
 struct pmic_sysfs_dev {
@@ -59,6 +56,7 @@ struct pmic_sysfs_dev {
 	struct device *dev;
 };
 #endif
+
 
 struct s2mpu12_info {
 	struct regulator_dev *rdev[S2MPU12_REGULATOR_MAX];
@@ -219,10 +217,7 @@ static int s2m_set_voltage_sel_regmap(struct regulator_dev *rdev, unsigned sel)
 {
 	struct s2mpu12_info *s2mpu12 = rdev_get_drvdata(rdev);
 	int ret;
-	unsigned int voltage;
 
-	voltage = ((sel & rdev->desc->vsel_mask) * S2MPU12_LDO_STEP2) +
-		  S2MPU12_LDO_MIN1;
 	ret = s2mpu12_update_reg(s2mpu12->i2c, rdev->desc->vsel_reg,
 				  sel, rdev->desc->vsel_mask);
 	if (ret < 0)
@@ -290,7 +285,7 @@ static int s2m_set_voltage_time_sel(struct regulator_dev *rdev,
 	return 0;
 }
 
-static struct regulator_ops s2mpu12_ldo_ops = {
+static const struct regulator_ops s2mpu12_ldo_ops = {
 	.list_voltage		= regulator_list_voltage_linear,
 	.map_voltage		= regulator_map_voltage_linear,
 	.is_enabled		= s2m_is_enabled_regmap,
@@ -302,7 +297,7 @@ static struct regulator_ops s2mpu12_ldo_ops = {
 	.set_mode		= s2m_set_mode,
 };
 
-static struct regulator_ops s2mpu12_buck_ops = {
+static const struct regulator_ops s2mpu12_buck_ops = {
 	.list_voltage		= regulator_list_voltage_linear,
 	.map_voltage		= regulator_map_voltage_linear,
 	.is_enabled		= s2m_is_enabled_regmap,
@@ -450,7 +445,7 @@ static struct regulator_desc regulators[S2MPU12_REGULATOR_MAX] = {
 	BUCK_DESC("BUCK5", _BUCK(5), &_buck_ops(), _BUCK(_MIN3),
 		  _BUCK(_STEP3), _REG(_B5OUT1), _REG(_B5CTRL), _TIME(_BUCK5)),
 };
-#if IS_ENABLED(CONFIG_OF)
+
 static int s2mpu12_pmic_dt_parse_pdata(struct s2mpu12_dev *iodev,
 					struct s2mpu12_platform_data *pdata)
 {
@@ -468,39 +463,30 @@ static int s2mpu12_pmic_dt_parse_pdata(struct s2mpu12_dev *iodev,
 	if (of_get_property(pmic_np, "pmic_loop_bw", NULL))
 		pdata->loop_bw_en = true;
 
-#if IS_ENABLED(CONFIG_EXYNOS_ACPM)
-	acpm_mfd_node = pmic_np;
-#endif
-	regulators_np = of_find_node_by_name(pmic_np, "regulators");
+	/* of_find_node_by_name() would drop a reference to pmic_np */
+	regulators_np = of_get_child_by_name(pmic_np, "regulators");
 	if (!regulators_np) {
 		dev_err(iodev->dev, "could not find regulators sub-node\n");
 		return -EINVAL;
 	}
 
-	/* count the number of regulators to be supported in pmic */
-	pdata->num_regulators = 0;
-	for_each_child_of_node(regulators_np, reg_np) {
-		pdata->num_regulators++;
-	}
-
-	rdata = devm_kzalloc(iodev->dev, sizeof(*rdata) *
-			     pdata->num_regulators, GFP_KERNEL);
+	rdata = devm_kcalloc(iodev->dev, of_get_child_count(regulators_np),
+			     sizeof(*rdata), GFP_KERNEL);
 	if (!rdata) {
-		dev_err(iodev->dev,
-			"could not allocate memory for regulator data\n");
+		of_node_put(regulators_np);
 		return -ENOMEM;
 	}
 
 	pdata->regulators = rdata;
 	for_each_child_of_node(regulators_np, reg_np) {
 		for (i = 0; i < ARRAY_SIZE(regulators); i++)
-			if (!of_node_cmp(reg_np->name, regulators[i].name))
+			if (of_node_name_eq(reg_np, regulators[i].name))
 				break;
 
 		if (i == ARRAY_SIZE(regulators)) {
 			dev_warn(iodev->dev,
-			"don't know how to configure regulator %s\n",
-			reg_np->name);
+			"don't know how to configure regulator %pOFn\n",
+			reg_np);
 			continue;
 		}
 
@@ -511,16 +497,15 @@ static int s2mpu12_pmic_dt_parse_pdata(struct s2mpu12_dev *iodev,
 		rdata->reg_node = reg_np;
 		rdata++;
 	}
+	/* Only those found above; the 5.10 driver counted unknown ones too */
+	pdata->num_regulators = rdata - pdata->regulators;
+	of_node_put(regulators_np);
+#if IS_ENABLED(CONFIG_EXYNOS_ACPM)
+	acpm_mfd_node = pmic_np;
+#endif
 
 	return 0;
 }
-#else
-static int s2mpu12_pmic_dt_parse_pdata(struct s2mpu12_pmic_dev *iodev,
-					struct s2mpu12_platform_data *pdata)
-{
-	return 0;
-}
-#endif /* CONFIG_OF */
 
 #if IS_ENABLED(CONFIG_DRV_SAMSUNG_PMIC)
 static int check_base_address(uint8_t base_addr)
@@ -648,7 +633,7 @@ static struct pmic_device_attribute regulator_attr[] = {
 	PMIC_ATTR(read, S_IRUGO | S_IWUSR, s2mpu12_read_show, s2mpu12_read_store),
 };
 
-int create_s2mpu12_sysfs(struct s2mpu12_info *s2mpu12)
+static int create_s2mpu12_sysfs(struct s2mpu12_info *s2mpu12)
 {
 	struct device *dev = s2mpu12->iodev->dev;
 	struct device *sysfs_dev = NULL;
@@ -662,8 +647,14 @@ int create_s2mpu12_sysfs(struct s2mpu12_info *s2mpu12)
 		 dev_driver_string(dev), dev_name(dev));
 
 	s2mpu12->pmic_sysfs = devm_kzalloc(dev, sizeof(struct pmic_sysfs_dev), GFP_KERNEL);
+	if (!s2mpu12->pmic_sysfs)
+		return -ENOMEM;
 	s2mpu12->pmic_sysfs->dev = pmic_device_create(s2mpu12, device_name);
 	sysfs_dev = s2mpu12->pmic_sysfs->dev;
+	if (IS_ERR_OR_NULL(sysfs_dev)) {
+		s2mpu12->pmic_sysfs = NULL;
+		return -ENODEV;
+	}
 
 	/* Create sysfs entries */
 	for (i = 0; i < ARRAY_SIZE(regulator_attr); i++) {
@@ -687,7 +678,8 @@ int s2mpu12_read_pwron_status(void)
 	u8 val;
 	struct s2mpu12_info *s2mpu12 = static_info;
 
-	s2mpu12_read_reg(s2mpu12->i2c, S2MPU12_PMIC_STATUS1, &val);
+	if (!s2mpu12 || s2mpu12_read_reg(s2mpu12->i2c, S2MPU12_PMIC_STATUS1, &val))
+		return 0;
 	pr_info("%s : 0x%x\n", __func__, val);
 
 	return (val & 0x1);
@@ -775,7 +767,7 @@ static irqreturn_t s2mpu12_temp_irq(int irq, void *dev_id)
 static int s2mpu12_oi_function(struct s2mpu12_info *s2mpu12)
 {
 	struct i2c_client *i2c = s2mpu12->i2c;
-	ssize_t i = 0;
+	int i = 0;
 	u8 val = 0;
 	int ret = 0;
 
@@ -817,7 +809,7 @@ err:
 static int s2mpu12_set_interrupt(struct platform_device *pdev,
 				 struct s2mpu12_info *s2mpu12, int irq_base)
 {
-	ssize_t i = 0;
+	int i = 0;
 	int ret = 0;
 
 	/* BUCK1~5 OCP interrupt */
@@ -891,20 +883,7 @@ static int s2mpu12_set_interrupt(struct platform_device *pdev,
 err:
 	return -1;
 }
-#if 0
-static int s2mpu12_set_stable_time(struct s2mpu12_info *s2mpu12)
-{
-	int ret;
-	/* set VDD_CPUCL1 stable time */
-	ret = s2mpu12_update_reg(s2mpu12->i2c,
-				 S2MPU12_PMIC_ON_SEQ_SEL1, 0x00, 0xF0);
-	if (ret) {
-		pr_err("%s: fail to update register\n", __func__);
-		return -1;
-	}
-	return 0;
-}
-#endif
+
 static int s2mpu12_set_on_sequence(struct s2mpu12_info *s2mpu12)
 {
 	struct i2c_client *i2c = s2mpu12->i2c;
@@ -990,10 +969,10 @@ static int s2mpu12_lower_loop_BW(struct s2mpu12_info *s2mpu12, bool loop_bw_en)
 	return 0;
 }
 
-#if IS_ENABLED(CONFIG_SEC_PM_DEBUG)
 static u8 pmic_onsrc;
 static u8 pmic_offsrc;
 
+#if IS_ENABLED(CONFIG_SEC_PM_DEBUG)
 static ssize_t pwr_on_off_src_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
@@ -1060,7 +1039,6 @@ static int s2mpu12_pmic_probe(struct platform_device *pdev)
 	s2mpu12->i2c = iodev->pmic;
 
 	mutex_init(&s2mpu12->lock);
-	static_info = s2mpu12;
 
 	platform_set_drvdata(pdev, s2mpu12);
 
@@ -1074,7 +1052,7 @@ static int s2mpu12_pmic_probe(struct platform_device *pdev)
 		s2mpu12->opmode[id] =
 			regulators[id].enable_mask;
 
-		s2mpu12->rdev[i] = regulator_register(
+		s2mpu12->rdev[i] = regulator_register(&pdev->dev,
 				&regulators[id], &config);
 		if (IS_ERR(s2mpu12->rdev[i])) {
 			ret = PTR_ERR(s2mpu12->rdev[i]);
@@ -1101,15 +1079,11 @@ static int s2mpu12_pmic_probe(struct platform_device *pdev)
 		pr_err("%s: failed to set OI function\n", __func__);
 		goto err;
 	}
-#if 0
-	/* Regulator stable time setting */
-	ret = s2mpu12_set_stable_time(s2mpu12);
-	if (ret < 0)
-		goto err;
-#endif
+
 	/* Regulator on-seq. setting */
 	if (s2mpu12_set_on_sequence(s2mpu12) < 0) {
 		pr_err("%s: s2mpu12_set_on_sequence fail\n", __func__);
+		ret = -EIO;
 		goto err;
 	}
 #if IS_ENABLED(CONFIG_DRV_SAMSUNG_PMIC)
@@ -1125,18 +1099,8 @@ static int s2mpu12_pmic_probe(struct platform_device *pdev)
 	s2mpu12_update_reg(s2mpu12->i2c, S2MPU12_PMIC_SEL_VGPIO3,
 			(V_PWREN_MIF << L9_VGPIO_SEL)| (V_PWREN_CPUCL0 << L8_VGPIO_SEL) | (V_PWREN_MIF << L7_VGPIO_SEL),
 			(VGPIO_SEL_MASK << L9_VGPIO_SEL)| (VGPIO_SEL_MASK << L8_VGPIO_SEL) | (VGPIO_SEL_MASK << L7_VGPIO_SEL));
-#if IS_ENABLED(CONFIG_SOC_EXYNOS3830)
-	/* SICD_DVS voltage settings - BUCK1/2_OUT2 */
-	s2mpu12_write_reg(s2mpu12->i2c, S2MPU12_PMIC_B1OUT2, 0x20);
-	s2mpu12_write_reg(s2mpu12->i2c, S2MPU12_PMIC_B2OUT2, 0x20);
 
-#endif
-
-#if IS_ENABLED(CONFIG_SEC_PMIC_PWRKEY)
-	pmic_key_is_pwron = s2mpu12_read_pwron_status;
-#endif
-
-#if IS_ENABLED(CONFIG_SEC_PM_DEBUG)
+	/* Why the phone went off last time and what switched it on */
 	ret = s2mpu12_read_reg(s2mpu12->i2c, S2MPU12_PMIC_PWRONSRC,
 			&pmic_onsrc);
 	if (ret)
@@ -1147,15 +1111,21 @@ static int s2mpu12_pmic_probe(struct platform_device *pdev)
 	if (ret)
 		dev_err(&pdev->dev, "failed to read OFFSRC\n");
 
+	dev_info(&pdev->dev, "ONSRC:0x%02X, OFFSRC:0x%02X\n", pmic_onsrc, pmic_offsrc);
+
 	/* Clear OFFSRC register */
 	ret = s2mpu12_write_reg(s2mpu12->i2c, S2MPU12_PMIC_OFFSRC, 0);
 	if (ret)
 		dev_err(&pdev->dev, "failed to write OFFSRC\n");
-#endif /* CONFIG_SEC_PM_DEBUG */
 
 	ret = s2mpu12_lower_loop_BW(s2mpu12, pdata->loop_bw_en);
 	if (ret < 0)
 		goto err;
+
+	static_info = s2mpu12;
+#if IS_ENABLED(CONFIG_SEC_PMIC_PWRKEY)
+	pmic_key_is_pwron = s2mpu12_read_pwron_status;
+#endif
 
 	pr_info("%s s2mpu12 pmic driver Loading end\n", __func__);
 	return 0;
@@ -1177,18 +1147,19 @@ static void s2mpu12_remove_sysfs_entries(struct device *sysfs_dev)
 }
 #endif
 
-static int s2mpu12_pmic_remove(struct platform_device *pdev)
+static void s2mpu12_pmic_remove(struct platform_device *pdev)
 {
 	struct s2mpu12_info *s2mpu12 = platform_get_drvdata(pdev);
 	int i;
 
+	static_info = NULL;
+#if IS_ENABLED(CONFIG_DRV_SAMSUNG_PMIC)
+	if (s2mpu12->pmic_sysfs)
+		s2mpu12_remove_sysfs_entries(s2mpu12->pmic_sysfs->dev);
+#endif
+
 	for (i = 0; i < S2MPU12_REGULATOR_MAX; i++)
 		regulator_unregister(s2mpu12->rdev[i]);
-
-#if IS_ENABLED(CONFIG_DRV_SAMSUNG_PMIC)
-	s2mpu12_remove_sysfs_entries(s2mpu12->pmic_sysfs->dev);
-#endif
-	return 0;
 }
 
 static const struct platform_device_id s2mpu12_pmic_id[] = {
@@ -1200,7 +1171,7 @@ MODULE_DEVICE_TABLE(platform, s2mpu12_pmic_id);
 static struct platform_driver s2mpu12_pmic_driver = {
 	.driver = {
 		.name = "s2mpu12-regulator",
-		.owner = THIS_MODULE,
+		.suppress_bind_attrs = true,
 	},
 	.probe = s2mpu12_pmic_probe,
 	.remove = s2mpu12_pmic_remove,

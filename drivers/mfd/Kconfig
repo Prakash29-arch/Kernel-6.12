@@ -1334,6 +1334,16 @@ config MFD_SEC_CORE
 	  on this driver so building this as a module might require proper
 	  initial ramdisk or might not boot up as well in certain scenarios.
 
+config MFD_S2MPU12
+	bool "Samsung S2MPU12 PMIC (Galaxy A13)"
+	depends on EXYNOS_ACPM && I2C=y
+	select EXYNOS_ACPM_MFD_BUS
+	select MFD_CORE
+	help
+	  Power chip of the Exynos 850 phones, reached through the power
+	  firmware. The regulators, the real-time clock and the power key have
+	  drivers of their own.
+
 config MFD_SI476X_CORE
 	tristate "Silicon Laboratories 4761/64/68 AM/FM radio."
 	depends on I2C

@@ -49,7 +49,8 @@ static DEFINE_MUTEX(aw36518_mutex);
 /* define i2c */
 static struct i2c_client *aw36518_i2c_client;
 struct aw36518_chip_data *g_chip_data;
-extern struct class *camera_class;
+/* from the camera driver, makes the class if the camera has not started yet */
+extern struct class *is_get_camera_class(void);
 
 /******************************************************************************
  * aw36518 operations
@@ -701,6 +702,7 @@ static int aw36518_create_sysfs(struct i2c_client *client)
 {
 	int err;
 	struct device *dev = &(client->dev);
+	struct class *camera_class = is_get_camera_class();
 	struct device *flash_dev;
 
 	/* creat reg attr */
@@ -708,16 +710,16 @@ static int aw36518_create_sysfs(struct i2c_client *client)
 	if (err < 0) {
 		return err;
 	}
-	if (IS_ERR_OR_NULL(camera_class)) {
-		pr_err("%s: can't find camera_class sysfs object, didn't use rear_flash attribute\n", __func__);
-		return err;
+	if (IS_ERR(camera_class)) {
+		pr_err("%s: no camera class, the flashlight will not work\n", __func__);
+		return PTR_ERR(camera_class);
 	}
 
 	flash_dev = device_create(camera_class, NULL, 0, NULL, "flash");
 
 	if (IS_ERR(flash_dev)) {
 		pr_err("%s failed create device for rear_flash\n", __func__);
-		return err;
+		return PTR_ERR(flash_dev);
 	}
 	
 	err = device_create_file(flash_dev, &dev_attr_rear_flash);
@@ -730,7 +732,7 @@ static int aw36518_create_sysfs(struct i2c_client *client)
 }
 
 static int
-aw36518_i2c_probe(struct i2c_client *client, const struct i2c_device_id *id)
+aw36518_i2c_probe(struct i2c_client *client)
 {
 	struct aw36518_chip_data *chip;
 	int err;
@@ -782,25 +784,23 @@ aw36518_i2c_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	return 0;
 
 err_free:
+	g_chip_data = NULL;	/* the camera and rear_flash check this */
 	i2c_set_clientdata(client, NULL);
 	kfree(chip);
 err_out:
 	return err;
 }
 
-static int aw36518_i2c_remove(struct i2c_client *client)
+static void aw36518_i2c_remove(struct i2c_client *client)
 {
 	struct aw36518_chip_data *chip = i2c_get_clientdata(client);
 
 	pr_info("Remove start.\n");
 
+	g_chip_data = NULL;	/* the same memory as chip */
 	kfree(chip);
-	if(g_chip_data != NULL)
-		kfree(g_chip_data);
 
 	pr_info("Remove done.\n");
-
-	return 0;
 }
 
 static void aw36518_i2c_shutdown(struct i2c_client *client)

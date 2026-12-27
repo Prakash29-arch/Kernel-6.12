@@ -967,6 +967,14 @@ source "drivers/leds/flash/Kconfig"
 comment "RGB LED drivers"
 source "drivers/leds/rgb/Kconfig"
 
+config LEDS_AW36518
+	tristate "Awinic AW36518 camera flash (Galaxy A13)"
+	depends on I2C
+	depends on VIDEO_EXYNOS_PABLO_ISP
+	help
+	  Flash and torch LED on the back of the Galaxy A13. The camera
+	  driver and /sys/class/camera/flash switch it.
+
 comment "LED Triggers"
 source "drivers/leds/trigger/Kconfig"
 

@@ -200,6 +200,13 @@ config SUPPORT_SHIP_MODE
 	  If this is N in models,
 	  not support to ship mode.
 
+config LSI_IFPMIC
+	bool "support for lsi ifpmic"
+	help
+	  Say Y to include support for lsi ifpmic. The A13 has this on although
+	  its charger is a SYV660: the battery driver then reads the cable type
+	  from VBUS and passes the battery age step to the fuel gauge.
+
 config SUPPORT_HV_CTRL
     bool "support for controlling voltage"
     default n

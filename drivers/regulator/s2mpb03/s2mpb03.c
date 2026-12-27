@@ -19,6 +19,7 @@
  *
  */
 
+#include <linux/of.h>
 #include <linux/module.h>
 #include <linux/bug.h>
 #include <linux/delay.h>
@@ -570,8 +571,7 @@ remove_pmic_device:
 	return -1;
 }
 #endif
-static int s2mpb03_pmic_probe(struct i2c_client *i2c,
-				const struct i2c_device_id *dev_id)
+static int s2mpb03_pmic_probe(struct i2c_client *i2c)
 {
 	struct s2mpb03_dev *iodev;
 	struct s2mpb03_platform_data *pdata = i2c->dev.platform_data;
@@ -702,9 +702,9 @@ static void s2mpb03_pmic_remove(struct i2c_client *i2c)
 	__s2mpb03_pmic_remove(i2c);
 }
 #else
-static int s2mpb03_pmic_remove(struct i2c_client *i2c)
+static void s2mpb03_pmic_remove(struct i2c_client *i2c)
 {
-	return __s2mpb03_pmic_remove(i2c);
+	return;
 }
 #endif
 

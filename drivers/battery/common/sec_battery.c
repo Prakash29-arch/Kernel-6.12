@@ -9,6 +9,8 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+#include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/battery/sb_sysfs.h>
 #include <linux/battery/sb_notify.h>
 
@@ -7495,6 +7497,7 @@ __visible_for_testing int sec_bat_cable_check(struct sec_battery_info *battery,
 					battery->pdata->default_usb_input_current);
 		}
 #endif
+		fallthrough;
 	case ATTACHED_DEV_CARDOCK_MUIC:
 	case ATTACHED_DEV_DESKDOCK_VB_MUIC:
 	case ATTACHED_DEV_SMARTDOCK_TA_MUIC:
@@ -9579,7 +9582,7 @@ err_bat_free:
 	return ret;
 }
 
-static int sec_battery_remove(struct platform_device *pdev)
+static void sec_battery_remove(struct platform_device *pdev)
 {
 	struct sec_battery_info *battery = platform_get_drvdata(pdev);
 
@@ -9642,8 +9645,6 @@ static int sec_battery_remove(struct platform_device *pdev)
 	kfree(battery);
 
 	pr_info("%s: --\n", __func__);
-
-	return 0;
 }
 
 static int sec_battery_prepare(struct device *dev)

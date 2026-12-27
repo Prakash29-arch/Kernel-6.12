@@ -444,7 +444,7 @@ static void gpio_afc_kwork(struct kthread_work *work)
 #endif /* CONFIG_VIRTUAL_MUIC */
 
 	mutex_lock(&ddata->mutex);
-	__pm_stay_awake(&ddata->ws);
+	__pm_stay_awake(ddata->ws);
 
 	gpio_set_value(ddata->pdata->gpio_afc_switch, 1);
 
@@ -520,7 +520,7 @@ static void gpio_afc_kwork(struct kthread_work *work)
 #endif /* CONFIG_VIRTUAL_MUIC */
 err:
 	gpio_set_value(ddata->pdata->gpio_afc_switch, 0);
-	__pm_relax(&ddata->ws);
+	__pm_relax(ddata->ws);
 	mutex_unlock(&ddata->mutex);
 }
 
@@ -778,7 +778,7 @@ static int gpio_afc_probe(struct platform_device *pdev)
 	}
 #endif /* CONFIG_SEC_HICCUP */
 
-	wakeup_source_init(&ddata->ws, "afc_wakelock");
+	ddata->ws = wakeup_source_register(&pdev->dev, "afc_wakelock");
 	spin_lock_init(&ddata->spin_lock);
 	mutex_init(&ddata->mutex);
 	dev_set_drvdata(dev, ddata);

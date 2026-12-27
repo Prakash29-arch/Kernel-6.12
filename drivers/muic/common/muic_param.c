@@ -35,7 +35,7 @@ module_param(muic_param_afc_mode, int, 0444);
 static int muic_param_pdic_info = -1;
 module_param(muic_param_pdic_info, int, 0444);
 
-#if ((IS_MODULE(CONFIG_SEC_PARAM) || IS_ENABLED(CONFIG_SEC_MPARAM)) && !IS_ENABLED(CONFIG_MUIC_USE_MODULE_PARAM))
+#if ((IS_ENABLED(CONFIG_SEC_PARAM) || IS_ENABLED(CONFIG_SEC_MPARAM)) && !IS_ENABLED(CONFIG_MUIC_USE_MODULE_PARAM))
 extern int pmic_info;
 extern unsigned int charging_mode;
 extern int ccic_info;
@@ -45,7 +45,7 @@ static unsigned int charging_mode;
 static int ccic_info = 1;
 #endif
 
-#if IS_BUILTIN(CONFIG_MUIC_NOTIFIER)
+#if 0 /* as in the 5.10 module: !IS_BUILTIN(CONFIG_MUIC_NOTIFIER) */
 static int __init set_switch_sel(char *str)
 {
 	get_option(&str, &muic_param_pmic_info);

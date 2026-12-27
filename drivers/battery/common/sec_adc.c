@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/platform_device.h>
 #include <linux/version.h>
 #include "sec_adc.h"
 

@@ -1,25 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * s2mpu12-core.c - mfd core driver for the s2mpu12
  *
  * Copyright (C) 2022 Samsung Electronics
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
- *
+ * From the Galaxy A13's 5.10 kernel. Differences for 6.12: only the register
+ * path through the power firmware is kept (the A13 has no other), and the
+ * error paths give back everything that probe took. It cannot be unbound.
  */
-
-/* s2mpu12 uses i3c but still applies i2c functions and structures */
 
 #include <linux/module.h>
 #include <linux/slab.h>
@@ -30,16 +18,9 @@
 #include <linux/mfd/core.h>
 #include <linux/mfd/samsung/s2mpu12.h>
 #include <linux/mfd/samsung/s2mpu12-regulator.h>
-#include <linux/regulator/machine.h>
+#include <linux/of.h>
 #include <linux/rtc.h>
-#if IS_ENABLED(CONFIG_EXYNOS_ACPM)
 #include <soc/samsung/acpm_mfd.h>
-#endif
-
-#if IS_ENABLED(CONFIG_OF)
-#include <linux/of_device.h>
-#include <linux/of_gpio.h>
-#endif /* CONFIG_OF */
 
 #define I2C_ADDR_TOP	0x00
 #define I2C_ADDR_PMIC	0x01
@@ -47,11 +28,9 @@
 #define I2C_ADDR_CLOSE	0x0F
 #define S2MPU12_CHANNEL	(0)
 
-#if IS_ENABLED(CONFIG_EXYNOS_ACPM)
 static struct device_node *acpm_mfd_node;
-#endif
 
-static struct mfd_cell s2mpu12_devs[] = {
+static const struct mfd_cell s2mpu12_devs[] = {
 	{ .name = "s2mpu12-regulator", },
 	{ .name = "s2mpu12-rtc", },
 #if IS_ENABLED(CONFIG_KEYBOARD_S2MPU12)
@@ -59,7 +38,6 @@ static struct mfd_cell s2mpu12_devs[] = {
 #endif
 };
 
-#if IS_ENABLED(CONFIG_EXYNOS_ACPM)
 int s2mpu12_read_reg(struct i2c_client *i2c, u8 reg, u8 *dest)
 {
 	int ret;
@@ -124,122 +102,7 @@ int s2mpu12_update_reg(struct i2c_client *i2c, u8 reg, u8 val, u8 mask)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(s2mpu12_update_reg);
-#else
-int s2mpu12_read_reg(struct i2c_client *i2c, u8 reg, u8 *dest)
-{
-	struct s2mpu12_dev *s2mpu12 = i2c_get_clientdata(i2c);
-	int ret;
 
-	mutex_lock(&s2mpu12->i2c_lock);
-	ret = i2c_smbus_read_byte_data(i2c, reg);
-	mutex_unlock(&s2mpu12->i2c_lock);
-	if (ret < 0) {
-		pr_info("%s:%s reg(0x%x), ret(%d)\n",
-			 MFD_DEV_NAME, __func__, reg, ret);
-		return ret;
-	}
-
-	ret &= 0xff;
-	*dest = ret;
-	return 0;
-}
-EXPORT_SYMBOL_GPL(s2mpu12_read_reg);
-
-int s2mpu12_bulk_read(struct i2c_client *i2c, u8 reg, int count, u8 *buf)
-{
-	struct s2mpu12_dev *s2mpu12 = i2c_get_clientdata(i2c);
-	int ret;
-
-	mutex_lock(&s2mpu12->i2c_lock);
-	ret = i2c_smbus_read_i2c_block_data(i2c, reg, count, buf);
-	mutex_unlock(&s2mpu12->i2c_lock);
-	if (ret < 0)
-		return ret;
-
-	return 0;
-}
-EXPORT_SYMBOL_GPL(s2mpu12_bulk_read);
-
-int s2mpu12_read_word(struct i2c_client *i2c, u8 reg)
-{
-	struct s2mpu12_dev *s2mpu12 = i2c_get_clientdata(i2c);
-	int ret;
-
-	mutex_lock(&s2mpu12->i2c_lock);
-	ret = i2c_smbus_read_word_data(i2c, reg);
-	mutex_unlock(&s2mpu12->i2c_lock);
-	if (ret < 0)
-		return ret;
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(s2mpu12_read_word);
-
-int s2mpu12_write_reg(struct i2c_client *i2c, u8 reg, u8 value)
-{
-	struct s2mpu12_dev *s2mpu12 = i2c_get_clientdata(i2c);
-	int ret;
-
-	mutex_lock(&s2mpu12->i2c_lock);
-	ret = i2c_smbus_write_byte_data(i2c, reg, value);
-	mutex_unlock(&s2mpu12->i2c_lock);
-	if (ret < 0)
-		pr_info("%s:%s reg(0x%x), ret(%d)\n",
-				MFD_DEV_NAME, __func__, reg, ret);
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(s2mpu12_write_reg);
-
-int s2mpu12_bulk_write(struct i2c_client *i2c, u8 reg, int count, u8 *buf)
-{
-	struct s2mpu12_dev *s2mpu12 = i2c_get_clientdata(i2c);
-	int ret;
-
-	mutex_lock(&s2mpu12->i2c_lock);
-	ret = i2c_smbus_write_i2c_block_data(i2c, reg, count, buf);
-	mutex_unlock(&s2mpu12->i2c_lock);
-	if (ret < 0)
-		return ret;
-
-	return 0;
-}
-EXPORT_SYMBOL_GPL(s2mpu12_bulk_write);
-
-int s2mpu12_write_word(struct i2c_client *i2c, u8 reg, u16 value)
-{
-	struct s2mpu12_dev *s2mpu12 = i2c_get_clientdata(i2c);
-	int ret;
-
-	mutex_lock(&s2mpu12->i2c_lock);
-	ret = i2c_smbus_write_word_data(i2c, reg, value);
-	mutex_unlock(&s2mpu12->i2c_lock);
-	if (ret < 0)
-		return ret;
-	return 0;
-}
-EXPORT_SYMBOL_GPL(s2mpu12_write_word);
-
-int s2mpu12_update_reg(struct i2c_client *i2c, u8 reg, u8 val, u8 mask)
-{
-	struct s2mpu12_dev *s2mpu12 = i2c_get_clientdata(i2c);
-	int ret;
-	u8 old_val, new_val;
-
-	mutex_lock(&s2mpu12->i2c_lock);
-	ret = i2c_smbus_read_byte_data(i2c, reg);
-	if (ret >= 0) {
-		old_val = ret & 0xff;
-		new_val = (val & mask) | (old_val & (~mask));
-		ret = i2c_smbus_write_byte_data(i2c, reg, new_val);
-	}
-	mutex_unlock(&s2mpu12->i2c_lock);
-	return ret;
-}
-EXPORT_SYMBOL_GPL(s2mpu12_update_reg);
-#endif
-
-#if IS_ENABLED(CONFIG_OF)
 static int of_s2mpu12_dt(struct device *dev,
 			 struct s2mpu12_platform_data *pdata,
 			 struct s2mpu12_dev *s2mpu12)
@@ -252,9 +115,7 @@ static int of_s2mpu12_dt(struct device *dev,
 	if (!np)
 		return -EINVAL;
 
-#if IS_ENABLED(CONFIG_EXYNOS_ACPM)
 	acpm_mfd_node = np;
-#endif
 	status = of_get_property(np, "s2mpu12,wakeup", &strlen);
 	if (status == NULL)
 		return -EINVAL;
@@ -374,138 +235,113 @@ static int of_s2mpu12_dt(struct device *dev,
 
 	return 0;
 }
-#else
-static int of_s2mpu12_dt(struct device *dev,
-			 struct s2mpu12_platform_data *pdata)
-{
-	return 0;
-}
-#endif /* CONFIG_OF */
 
-static int s2mpu12_i2c_probe(struct i2c_client *i2c,
-			     const struct i2c_device_id *dev_id)
+static int s2mpu12_i2c_probe(struct i2c_client *i2c)
 {
+	struct s2mpu12_platform_data *pdata;
 	struct s2mpu12_dev *s2mpu12;
-	struct s2mpu12_platform_data *pdata = i2c->dev.platform_data;
-	int ret = 0;
 	u8 reg_data;
+	int ret;
 
 	pr_info("%s:%s\n", MFD_DEV_NAME, __func__);
 
+	/* acpm_mfd_node and the irq data exist once */
+	if (acpm_mfd_node)
+		return -EBUSY;
+
 	s2mpu12 = kzalloc(sizeof(struct s2mpu12_dev), GFP_KERNEL);
-	if (!s2mpu12) {
-		dev_err(&i2c->dev,
-			"%s: Failed to alloc mem for s2mpu12\n", __func__);
+	if (!s2mpu12)
 		return -ENOMEM;
+
+	pdata = devm_kzalloc(&i2c->dev, sizeof(struct s2mpu12_platform_data),
+			     GFP_KERNEL);
+	if (!pdata) {
+		ret = -ENOMEM;
+		goto err_free;
 	}
 
-	if (i2c->dev.of_node) {
-		pdata = devm_kzalloc(&i2c->dev,
-				     sizeof(struct s2mpu12_platform_data),
-				     GFP_KERNEL);
-		if (!pdata) {
-			dev_err(&i2c->dev, "Failed to allocate memory\n");
-			ret = -ENOMEM;
-			goto err;
-		}
-
-		ret = of_s2mpu12_dt(&i2c->dev, pdata, s2mpu12);
-		if (ret < 0) {
-			dev_err(&i2c->dev, "Failed to get device of_node\n");
-			goto err;
-		}
-
-		i2c->dev.platform_data = pdata;
-	} else
-		pdata = i2c->dev.platform_data;
-
+	ret = of_s2mpu12_dt(&i2c->dev, pdata, s2mpu12);
+	if (ret < 0) {
+		dev_err(&i2c->dev, "Failed to get device of_node\n");
+		goto err_node;
+	}
 
 	s2mpu12->dev = &i2c->dev;
 	s2mpu12->i2c = i2c;
-	s2mpu12->irq = i2c->irq;
 	s2mpu12->device_type = S2MPU12X;
-
-	if (pdata) {
-		s2mpu12->pdata = pdata;
-
-		pdata->irq_base = irq_alloc_descs(-1, 0, S2MPU12_IRQ_NR, -1);
-		if (pdata->irq_base < 0) {
-			pr_err("%s:%s irq_alloc_descs Fail! ret(%d)\n",
-				MFD_DEV_NAME, __func__, pdata->irq_base);
-			ret = -EINVAL;
-			goto err;
-		} else
-			s2mpu12->irq_base = pdata->irq_base;
-
-		s2mpu12->wakeup = pdata->wakeup;
-	} else {
-		ret = -EINVAL;
-		goto err;
-	}
+	s2mpu12->pdata = pdata;
+	s2mpu12->wakeup = pdata->wakeup;
 	mutex_init(&s2mpu12->i2c_lock);
 
-	i2c_set_clientdata(i2c, s2mpu12);
+	i2c->addr = I2C_ADDR_TOP;	/* forced COMMON address */
+
+	/*
+	 * First contact with the power firmware. -EPROBE_DEFER if its driver
+	 * is not there yet.
+	 */
+	ret = s2mpu12_read_reg(i2c, S2MPU12_PMIC_CHIPID, &reg_data);
+	if (ret < 0) {
+		dev_err_probe(&i2c->dev, ret, "failed to read the chip ID\n");
+		goto err_node;
+	}
+	s2mpu12->pmic_rev = reg_data;
+
+	pr_info("%s device found: rev.0x%2x\n", __func__, s2mpu12->pmic_rev);
+
+	pdata->irq_base = irq_alloc_descs(-1, 0, S2MPU12_IRQ_NR, -1);
+	if (pdata->irq_base < 0) {
+		pr_err("%s:%s irq_alloc_descs Fail! ret(%d)\n",
+			MFD_DEV_NAME, __func__, pdata->irq_base);
+		ret = pdata->irq_base;
+		goto err_node;
+	}
+	s2mpu12->irq_base = pdata->irq_base;
 
 	s2mpu12->pmic = i2c_new_dummy_device(i2c->adapter, I2C_ADDR_PMIC);
 	s2mpu12->rtc = i2c_new_dummy_device(i2c->adapter, I2C_ADDR_RTC);
 	s2mpu12->close = i2c_new_dummy_device(i2c->adapter, I2C_ADDR_CLOSE);
-	i2c->addr = I2C_ADDR_TOP;	/* forced COMMON address */
+	if (IS_ERR(s2mpu12->pmic) || IS_ERR(s2mpu12->rtc) || IS_ERR(s2mpu12->close)) {
+		dev_err(&i2c->dev, "failed to add the register banks\n");
+		ret = -ENODEV;
+		goto err_clients;
+	}
 
-	//if (pdata->use_i2c_speedy) {
-	//	dev_err(s2mpu12->dev, "use_i2c_speedy was true\n");
-	//	s2mpu12->pmic->flags |= I2C_CLIENT_SPEEDY;
-	//	s2mpu12->rtc->flags |= I2C_CLIENT_SPEEDY;
-	//}
-
+	i2c->dev.platform_data = pdata;
+	i2c_set_clientdata(i2c, s2mpu12);
 	i2c_set_clientdata(s2mpu12->pmic, s2mpu12);
 	i2c_set_clientdata(s2mpu12->rtc, s2mpu12);
 	i2c_set_clientdata(s2mpu12->close, s2mpu12);
 
-	if (s2mpu12_read_reg(i2c, S2MPU12_PMIC_CHIPID, &reg_data) < 0) {
-		dev_err(s2mpu12->dev,
-			"device not found on this channel"
-			"(this is not an error)\n");
-		ret = -ENODEV;
-		goto err_w_lock;
-	} else
-		/* print rev */
-		s2mpu12->pmic_rev = reg_data;
-
-	pr_info("%s device found: rev.0x%2x\n", __func__, s2mpu12->pmic_rev);
-
 	ret = s2mpu12_irq_init(s2mpu12);
 	if (ret < 0)
-		goto err_irq_init;
+		goto err_data;
+
+	/* The power key and clock drivers' suspend needs this set before them */
+	device_init_wakeup(s2mpu12->dev, pdata->wakeup);
 
 	ret = mfd_add_devices(s2mpu12->dev, -1, s2mpu12_devs,
 			      ARRAY_SIZE(s2mpu12_devs), NULL, 0, NULL);
 	if (ret < 0)
 		goto err_mfd;
 
-	device_init_wakeup(s2mpu12->dev, pdata->wakeup);
-
-	return ret;
+	return 0;
 
 err_mfd:
-	mfd_remove_devices(s2mpu12->dev);
-err_irq_init:
-	i2c_unregister_device(s2mpu12->i2c);
-err_w_lock:
-	mutex_destroy(&s2mpu12->i2c_lock);
-err:
+	device_init_wakeup(s2mpu12->dev, false);
+	s2mpu12_irq_exit(s2mpu12);
+err_data:
+	i2c->dev.platform_data = NULL;
+	i2c_set_clientdata(i2c, NULL);
+err_clients:
+	i2c_unregister_device(s2mpu12->close);
+	i2c_unregister_device(s2mpu12->rtc);
+	i2c_unregister_device(s2mpu12->pmic);
+	irq_free_descs(pdata->irq_base, S2MPU12_IRQ_NR);
+err_node:
+	acpm_mfd_node = NULL;
+err_free:
 	kfree(s2mpu12);
 	return ret;
-}
-
-static int s2mpu12_i2c_remove(struct i2c_client *i2c)
-{
-	struct s2mpu12_dev *s2mpu12 = i2c_get_clientdata(i2c);
-
-	mfd_remove_devices(s2mpu12->dev);
-	i2c_unregister_device(s2mpu12->i2c);
-	kfree(s2mpu12);
-
-	return 0;
 }
 
 static const struct i2c_device_id s2mpu12_i2c_id[] = {
@@ -514,14 +350,12 @@ static const struct i2c_device_id s2mpu12_i2c_id[] = {
 };
 MODULE_DEVICE_TABLE(i2c, s2mpu12_i2c_id);
 
-#if IS_ENABLED(CONFIG_OF)
-static struct of_device_id s2mpu12_i2c_dt_ids[] = {
+static const struct of_device_id s2mpu12_i2c_dt_ids[] = {
 	{ .compatible = "samsung,s2mpu12mfd" },
 	{ },
 };
-#endif /* CONFIG_OF */
+MODULE_DEVICE_TABLE(of, s2mpu12_i2c_dt_ids);
 
-#if IS_ENABLED(CONFIG_PM)
 static int s2mpu12_suspend(struct device *dev)
 {
 	struct i2c_client *i2c = container_of(dev, struct i2c_client, dev);
@@ -553,12 +387,8 @@ static int s2mpu12_resume(struct device *dev)
 
 	return 0;
 }
-#else
-#define s2mpu12_suspend	NULL
-#define s2mpu12_resume NULL
-#endif /* CONFIG_PM */
 
-const struct dev_pm_ops s2mpu12_pm = {
+static const struct dev_pm_ops s2mpu12_pm = {
 	.suspend_late = s2mpu12_suspend,
 	.resume_early = s2mpu12_resume,
 };
@@ -566,16 +396,12 @@ const struct dev_pm_ops s2mpu12_pm = {
 static struct i2c_driver s2mpu12_i2c_driver = {
 	.driver		= {
 		.name	= MFD_DEV_NAME,
-		.owner	= THIS_MODULE,
-#if IS_ENABLED(CONFIG_PM)
-		.pm	= &s2mpu12_pm,
-#endif /* CONFIG_PM */
-#if IS_ENABLED(CONFIG_OF)
+		.pm	= pm_sleep_ptr(&s2mpu12_pm),
 		.of_match_table	= s2mpu12_i2c_dt_ids,
-#endif /* CONFIG_OF */
+		/* Regulators, keys and the clock hang on it: it stays bound */
+		.suppress_bind_attrs = true,
 	},
 	.probe		= s2mpu12_i2c_probe,
-	.remove		= s2mpu12_i2c_remove,
 	.id_table	= s2mpu12_i2c_id,
 };
 
@@ -586,12 +412,6 @@ static int __init s2mpu12_i2c_init(void)
 }
 /* init early so consumer devices can complete system boot */
 subsys_initcall(s2mpu12_i2c_init);
-
-static void __exit s2mpu12_i2c_exit(void)
-{
-	i2c_del_driver(&s2mpu12_i2c_driver);
-}
-module_exit(s2mpu12_i2c_exit);
 
 MODULE_DESCRIPTION("s2mpu12 multi-function core driver");
 MODULE_AUTHOR("Samsung Electronics");

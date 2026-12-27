@@ -1601,8 +1601,7 @@ static int sy6970_fw_probe(struct sy6970_device *bq)
 	return 0;
 }
 
-static int sy6970_probe(struct i2c_client *client,
-			 const struct i2c_device_id *id)
+static int sy6970_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
 	struct sy6970_device *bq;
@@ -1707,7 +1706,7 @@ static int sy6970_probe(struct i2c_client *client,
 	/* default CHG OFF, HW request for reduce leakage current */
 	sy6970_charger_set_chg_mode(bq, SEC_BAT_CHG_MODE_CHARGING_OFF);
 
-#if IS_MODULE(CONFIG_BATTERY_SAMSUNG)
+#if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
 	sec_chg_set_dev_init(SC_DEV_MAIN_CHG);
 #endif
 
@@ -1728,7 +1727,7 @@ irq_fail:
 	return ret;
 }
 
-static int sy6970_remove(struct i2c_client *client)
+static void sy6970_remove(struct i2c_client *client)
 {
 	struct sy6970_device *bq = i2c_get_clientdata(client);
 
@@ -1741,8 +1740,6 @@ static int sy6970_remove(struct i2c_client *client)
 
 	/* reset all registers to default values */
 //	sy6970_chip_reset(bq);
-
-	return 0;
 }
 
 static void sy6970_shutdown(struct i2c_client *client)

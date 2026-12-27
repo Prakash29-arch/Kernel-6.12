@@ -20,6 +20,7 @@
 
 #define pr_fmt(fmt) "[MUIC] vt_muic: " fmt
 
+#include <linux/of.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/kernel.h>
@@ -185,7 +186,11 @@ static int vt_muic_psy_nb_func(struct notifier_block *nb, unsigned long val,
 	}
 
 #if IS_ENABLED(CONFIG_AFC_CHARGER) && IS_ENABLED(CONFIG_CHARGER_SYV660)
-	ret = power_supply_get_property(ppsy,
+	/*
+	 * bc12 does not list STATUS in its properties and the core refuses
+	 * those since 6.12, so ask the charger driver like psy_do_property().
+	 */
+	ret = ppsy->desc->get_property(ppsy,
 				POWER_SUPPLY_PROP_STATUS, &pval);
 	if (ret != 0) {
 		pr_err("failed to get psy prop, ret=%d\n", ret);
@@ -550,6 +555,7 @@ static int vt_muic_probe(struct platform_device *pdev)
 #ifdef CONFIG_MUIC_COMMON_SYSFS
 	vt_muic_fill_muic_sysfs_cb(vt_muic.muic_pdata);
 	vt_muic_fill_muic_cb(vt_muic.muic_pdata);
+
 	ret = muic_sysfs_init(vt_muic.muic_pdata);
 	if (ret) {
 		pr_err("%s: failed to create sysfs\n", __func__);
@@ -557,7 +563,7 @@ static int vt_muic_probe(struct platform_device *pdev)
 	}
 #endif
 
-#if IS_MODULE(CONFIG_MUIC_NOTIFIER)
+#if IS_ENABLED(CONFIG_MUIC_NOTIFIER)
 	if (vt_muic.muic_pdata->init_gpio_cb)
 		ret = vt_muic.muic_pdata->init_gpio_cb(get_switch_sel());
 #else
@@ -611,7 +617,7 @@ out:
 	return ret;
 }
 
-static int vt_muic_remove(struct platform_device *pdev)
+static void vt_muic_remove(struct platform_device *pdev)
 {
 	struct vt_muic_pdata *pdata = pdev->dev.platform_data;
 
@@ -637,8 +643,6 @@ static int vt_muic_remove(struct platform_device *pdev)
 		if (gpio_is_valid(pdata->usb_id_gpio))
 			gpio_free(pdata->usb_id_gpio);
 	}
-
-	return 0;
 }
 
 #if IS_ENABLED(CONFIG_OF)

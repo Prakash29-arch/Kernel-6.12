@@ -752,6 +752,12 @@ config RTC_DRV_RV8803
 	  This driver can also be built as a module. If so, the module
 	  will be called rtc-rv8803.
 
+config RTC_DRV_S2MPU12
+	bool "Samsung S2MPU12 RTC"
+	depends on MFD_S2MPU12
+	help
+	  Real-time clock of the S2MPU12.
+
 config RTC_DRV_S5M
 	tristate "Samsung S2M/S5M series"
 	depends on MFD_SEC_CORE || COMPILE_TEST

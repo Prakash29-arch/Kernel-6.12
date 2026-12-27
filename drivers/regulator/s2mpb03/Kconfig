@@ -7,4 +7,3 @@ config REGULATOR_S2MPB03
 	 This driver controls a Samsung S2MPB03 regulator
 	 via I2C bus.
 endif
-

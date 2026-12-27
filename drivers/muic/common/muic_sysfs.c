@@ -35,7 +35,7 @@
 #if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
 #include <linux/battery/sec_battery_common.h>
 #endif
-#if IS_BUILTIN(CONFIG_MUIC_NOTIFIER)
+#if 0 /* as in the 5.10 module: !IS_BUILTIN(CONFIG_MUIC_NOTIFIER) */
 #if defined(CONFIG_ARCH_QCOM)
 #include <linux/sec_param.h>
 #else
@@ -505,7 +505,7 @@ static ssize_t muic_sysfs_set_afc_disable(struct device *dev,
 
 	param_val = pdata->afc_disable ? '1' : '0';
 
-#if IS_BUILTIN(CONFIG_MUIC_NOTIFIER)
+#if 0 /* as in the 5.10 module: !IS_BUILTIN(CONFIG_MUIC_NOTIFIER) */
 #if defined(CONFIG_USB_DWC3_MSM)
 	ret = sec_set_param(param_index_afc_disable, &param_val);
 #else

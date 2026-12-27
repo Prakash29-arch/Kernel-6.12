@@ -1,47 +1,38 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * s2mpu12-irq.c - Interrupt controller support for S2MPU12
  *
  * Copyright (C) 2022 Samsung Electronics Co.Ltd
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
- *
+ * From the Galaxy A13's 5.10 kernel. The audio codec shares the interrupt
+ * line. Reading its interrupt registers clears them, so they have to be read
+ * even if no codec driver is there: the line stays active otherwise.
  */
 
 #include <linux/err.h>
 #include <linux/irq.h>
 #include <linux/interrupt.h>
-#include <linux/gpio.h>
 #include <linux/mfd/samsung/s2mpu12.h>
 #include <linux/mfd/samsung/s2mpu12-regulator.h>
 #include <linux/of_irq.h>
 #include <linux/sizes.h>
 #include <linux/io.h>
 #include <linux/workqueue.h>
-#if IS_ENABLED(CONFIG_EXYNOS_ACPM)
 #include <soc/samsung/acpm_mfd.h>
-#endif
-#if IS_ENABLED(CONFIG_SND_SOC_AUD3004X_5PIN) || IS_ENABLED(CONFIG_SND_SOC_AUD3004X_6PIN)
 #include <sound/aud3004x.h>
-#endif
 #define S2MPU12_IBI_CNT		4
-#define CODEC_IRQ_CNT	8
 
-u8 irq_reg[S2MPU12_IRQ_GROUP_NR] = {0};
-u8 irq_codec[CODEC_IRQ_CNT];
-u8 irq_codec_m[CODEC_IRQ_CNT-2];
-bool codec_irq_flag = false;
+static u8 irq_reg[S2MPU12_IRQ_GROUP_NR];
+
+/* Codec side of the shared interrupt line, read through ACPM like the PMIC */
+#define CODEC_I2C_ADDR		0x07
+#define CODEC_REG_INT1		0x01
+#define CODEC_REG_INT1_MASK	0x08
+#define CODEC_REG_STATUS	0xF0
+#define CODEC_IRQ_GROUP_NR	6
+#define CODEC_IRQ_CNT		8	/* six interrupt and two status registers */
+static u8 irq_codec[CODEC_IRQ_CNT];
+static bool codec_irq_flag;
 
 static const u8 s2mpu12_mask_reg[] = {
 	[PMIC_INT1] = S2MPU12_PMIC_INT1M,
@@ -134,7 +125,7 @@ static void s2mpu12_irq_sync_unlock(struct irq_data *data)
 	mutex_unlock(&s2mpu12->irqlock);
 }
 
-static const inline struct s2mpu12_irq_data *
+static inline const struct s2mpu12_irq_data *
 irq_to_s2mpu12_irq(struct s2mpu12_dev *s2mpu12, int irq)
 {
 	return &s2mpu12_irqs[irq - s2mpu12->irq_base];
@@ -268,14 +259,13 @@ static int s2mpu12_ibi_notifier(struct s2mpu12_dev *s2mpu12, u8 *ibi_src)
 				break;
 			}
 		}
-#if IS_ENABLED(CONFIG_SND_SOC_AUD3004X_5PIN) || IS_ENABLED(CONFIG_SND_SOC_AUD3004X_6PIN)
-		if (codec_irq_flag & aud3004x_notifier_flag()) {
+#if IS_ENABLED(CONFIG_SND_SOC_AUD3004X_5PIN)
+		if (codec_irq_flag && aud3004x_notifier_flag()) {
 			aud3004x_call_notifier(irq_codec, CODEC_IRQ_CNT);
 			codec_irq_flag = false;
-		}
-		else {
-			if (codec_irq_flag)
-				pr_err("%s: codec handler not registered!\n", __func__);
+		} else if (codec_irq_flag) {
+			pr_err_ratelimited("%s: codec handler not registered!\n",
+					   __func__);
 		}
 #endif
 		if (ret)
@@ -284,33 +274,40 @@ static int s2mpu12_ibi_notifier(struct s2mpu12_dev *s2mpu12, u8 *ibi_src)
 	return 0;
 }
 
+static void s2mpu12_read_codec_irq(struct s2mpu12_dev *s2mpu12)
+{
+	struct device_node *np = s2mpu12->dev->of_node;
+	u8 mask[CODEC_IRQ_GROUP_NR];
+	int i;
+
+	if (exynos_acpm_bulk_read(np, 0, CODEC_I2C_ADDR, CODEC_REG_INT1_MASK,
+				  CODEC_IRQ_GROUP_NR, mask) ||
+	    exynos_acpm_bulk_read(np, 0, CODEC_I2C_ADDR, CODEC_REG_INT1,
+				  CODEC_IRQ_GROUP_NR, irq_codec) ||
+	    exynos_acpm_bulk_read(np, 0, CODEC_I2C_ADDR, CODEC_REG_STATUS,
+				  CODEC_IRQ_CNT - CODEC_IRQ_GROUP_NR,
+				  &irq_codec[CODEC_IRQ_GROUP_NR])) {
+		pr_err_ratelimited("%s: fail to read codec interrupt\n", __func__);
+		return;
+	}
+
+	for (i = 0; i < CODEC_IRQ_GROUP_NR; i++) {
+		irq_codec[i] &= ~mask[i];
+		if (irq_codec[i])
+			codec_irq_flag = true;
+	}
+}
+
 static int s2mpu12_check_ibi_source(struct s2mpu12_dev *s2mpu12, u8 *ibi_src)
 {
-	int ret, i = 0;
-	int check = 0;
+	int ret;
 	u8 state = ibi_src[0];
 
 	if (state & S2MPU12_IBI0_CODEC || state & S2MPU12_IBI0_PMIC_M) {
 		ret = s2mpu12_bulk_read(s2mpu12->pmic, S2MPU12_PMIC_INT1,
 					S2MPU12_NUM_IRQ_PMIC_REGS,
 					&irq_reg[PMIC_INT1]);
-#if IS_ENABLED(CONFIG_EXYNOS_ACPM) && \
-(IS_ENABLED(CONFIG_SND_SOC_AUD3004X_5PIN) || IS_ENABLED(CONFIG_SND_SOC_AUD3004X_6PIN))
-		check = exynos_acpm_bulk_read(s2mpu12->dev->of_node, 0, 0x07,
-					      0x08, 6, &irq_codec_m[0]);
-		check = exynos_acpm_bulk_read(s2mpu12->dev->of_node, 0, 0x07,
-					      0x01, 6, &irq_codec[0]);
-		check = exynos_acpm_bulk_read(s2mpu12->dev->of_node, 0, 0x07,
-					      0xF0, 2, &irq_codec[6]);
-		for (i = 0; i < 6; i++) {
-			irq_codec[i] = irq_codec[i] & (~irq_codec_m[i]);
-		}
-
-		if (irq_codec[0] | irq_codec[1] | irq_codec[2] |
-				irq_codec[3] | irq_codec[4] | irq_codec[5]) {
-			codec_irq_flag = true;
-		}
-#endif
+		s2mpu12_read_codec_irq(s2mpu12);
 		if (ret) {
 			pr_err("%s:%s Failed to read pmic interrupt: %d\n",
 				MFD_DEV_NAME, __func__, ret);
@@ -343,6 +340,10 @@ static irqreturn_t s2mpu12_irq_thread(int irq, void *data)
 	/* Read VGPIO_RX_MONITOR */
 	s2mpu12_read_vgpio_monitor(s2mpu12, ibi_src);
 
+	/* Not ours. Tell the core, so that a stuck line gets switched off */
+	if (!(ibi_src[0] & (S2MPU12_IBI0_CODEC | S2MPU12_IBI0_PMIC_M)))
+		return IRQ_NONE;
+
 	/* Check IBI source */
 	ret = s2mpu12_check_ibi_source(s2mpu12, ibi_src);
 	if (ret)
@@ -361,7 +362,7 @@ static int s2mpu12_set_wqueue(struct s2mpu12_dev *s2mpu12)
 	s2mpu12->irq_wqueue = create_singlethread_workqueue("s2mpu12-wqueue");
 	if (!s2mpu12->irq_wqueue) {
 		pr_err("%s: fail to create workqueue\n", __func__);
-		return 1;
+		return -ENOMEM;
 	}
 
 	INIT_DELAYED_WORK(&s2mpu12->irq_work, s2mpu12_irq_work_func);
@@ -369,11 +370,15 @@ static int s2mpu12_set_wqueue(struct s2mpu12_dev *s2mpu12)
 	return 0;
 }
 
-static void s2mpu12_set_vgpio_monitor(struct s2mpu12_dev *s2mpu12)
+static int s2mpu12_set_vgpio_monitor(struct s2mpu12_dev *s2mpu12)
 {
 	s2mpu12->mem_base = ioremap(VGPIO_I3C_BASE + VGPIO_MONITOR_ADDR, SZ_32);
-	if (s2mpu12->mem_base == NULL)
-		pr_info("%s: fail to allocate memory\n", __func__);
+	if (s2mpu12->mem_base == NULL) {
+		pr_err("%s: fail to map the register\n", __func__);
+		return -ENOMEM;
+	}
+
+	return 0;
 }
 
 int s2mpu12_irq_init(struct s2mpu12_dev *s2mpu12)
@@ -381,18 +386,17 @@ int s2mpu12_irq_init(struct s2mpu12_dev *s2mpu12)
 	int i, ret, cur_irq;
 	u8 i2c_data;
 
-	if (!s2mpu12->irq_base) {
-		dev_err(s2mpu12->dev, "No interrupt base specified.\n");
-		return 0;
-	}
-
 	mutex_init(&s2mpu12->irqlock);
 
 	/* Set VGPIO monitor */
-	s2mpu12_set_vgpio_monitor(s2mpu12);
+	ret = s2mpu12_set_vgpio_monitor(s2mpu12);
+	if (ret)
+		return ret;
 
 	/* Set workqueue */
-	s2mpu12_set_wqueue(s2mpu12);
+	ret = s2mpu12_set_wqueue(s2mpu12);
+	if (ret)
+		goto err_unmap;
 
 	/* Mask individual interrupt sources */
 	for (i = 0; i < S2MPU12_IRQ_GROUP_NR; i++) {
@@ -418,11 +422,7 @@ int s2mpu12_irq_init(struct s2mpu12_dev *s2mpu12)
 		irq_set_chip_and_handler(cur_irq, &s2mpu12_irq_chip,
 					 handle_level_irq);
 		irq_set_nested_thread(cur_irq, 1);
-#if IS_ENABLED(CONFIG_ARM)
-		set_irq_flags(cur_irq, IRQF_VALID);
-#else
 		irq_set_noprobe(cur_irq);
-#endif
 	}
 
 	/* Mask s2mpu12 interrupt */
@@ -433,7 +433,7 @@ int s2mpu12_irq_init(struct s2mpu12_dev *s2mpu12)
 	if (ret) {
 		pr_err("%s: %s fail to read intsrc mask reg\n",
 		       MFD_DEV_NAME, __func__);
-		return ret;
+		goto err_wqueue;
 	}
 	i2c_data &= ~(S2MPU12_IRQSRC_PMIC);
 	s2mpu12_write_reg(s2mpu12->i2c, S2MPU12_PMIC_IRQM, i2c_data);
@@ -443,17 +443,28 @@ int s2mpu12_irq_init(struct s2mpu12_dev *s2mpu12)
 
 	/* register irq to gic */
 	s2mpu12->irq = irq_of_parse_and_map(s2mpu12->dev->of_node, 0);
+	if (!s2mpu12->irq) {
+		dev_err(s2mpu12->dev, "No interrupt in the device tree\n");
+		ret = -EINVAL;
+		goto err_wqueue;
+	}
 	ret = request_threaded_irq(s2mpu12->irq, NULL, s2mpu12_irq_thread,
 				   IRQF_ONESHOT, "s2mpu12-irq", s2mpu12);
 
 	if (ret) {
 		dev_err(s2mpu12->dev, "Failed to request IRQ %d: %d\n",
 			s2mpu12->irq, ret);
-		destroy_workqueue(s2mpu12->irq_wqueue);
-		return ret;
+		s2mpu12->irq = 0;
+		goto err_wqueue;
 	}
 
 	return 0;
+
+err_wqueue:
+	destroy_workqueue(s2mpu12->irq_wqueue);
+err_unmap:
+	iounmap(s2mpu12->mem_base);
+	return ret;
 }
 
 void s2mpu12_irq_exit(struct s2mpu12_dev *s2mpu12)
@@ -461,8 +472,7 @@ void s2mpu12_irq_exit(struct s2mpu12_dev *s2mpu12)
 	if (s2mpu12->irq)
 		free_irq(s2mpu12->irq, s2mpu12);
 
-	iounmap(s2mpu12->mem_base);
-
 	cancel_delayed_work_sync(&s2mpu12->irq_work);
 	destroy_workqueue(s2mpu12->irq_wqueue);
+	iounmap(s2mpu12->mem_base);
 }

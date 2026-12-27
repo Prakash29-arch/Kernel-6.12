@@ -39,6 +39,8 @@
  ******************************************************************************/
 
 #define pr_fmt(fmt)     "[pn547] %s: " fmt, __func__
+#include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/fs.h>
@@ -72,7 +74,7 @@
 #include "pn547.h"
 #include "cold_reset.h"
 #ifdef CONFIG_SEC_NFC_LOGGER
-#include "nfc_logger/nfc_logger.h"
+#include "../nfc_logger/nfc_logger.h"
 #endif
 
 #ifdef CONFIG_SEC_KUNIT
@@ -1491,6 +1493,13 @@ long pn547_dev_ioctl(struct file *filp,
 	int ret = 0;
 
 	/* Free pass autobahn area, not protected. Use it carefullly. START */
+	/*
+	 * The number carries the size of the argument. Some NFC services say 8
+	 * bytes (4.19 header), others 4; the argument itself is a plain value.
+	 */
+	if (_IOC_TYPE(cmd) == PN547_MAGIC && _IOC_NR(cmd) == _IOC_NR(PN547_SET_PWR))
+		cmd = PN547_SET_PWR;
+
 	switch (cmd) {
 	case P547_GET_ESE_ACCESS:
 		return (long)get_ese_lock(P61_STATE_WIRED, arg);
@@ -1600,7 +1609,6 @@ EXPORT_SYMBOL(pn547_dev_ioctl);
 
 static const struct file_operations pn547_dev_fops = {
 	.owner = THIS_MODULE,
-	.llseek = no_llseek,
 	.read = pn547_dev_read,
 	.write = pn547_dev_write,
 	.open = pn547_dev_open,
@@ -1757,8 +1765,8 @@ done:
 }
 
 #ifdef FEATURE_NFC_TEST
-static ssize_t test_show(struct class *class,
-		struct class_attribute *attr, char *buf)
+static ssize_t test_show(const struct class *class,
+		const struct class_attribute *attr, char *buf)
 {
 	int size;
 	int ret = 0;
@@ -1825,8 +1833,8 @@ end:
 	return size;
 }
 
-static ssize_t test_store(struct class *class,
-	struct class_attribute *attr, const char *buf, size_t size)
+static ssize_t test_store(const struct class *class,
+	const struct class_attribute *attr, const char *buf, size_t size)
 {
 	return size;
 }
@@ -1900,8 +1908,8 @@ static int pn547_initialize(void)
 }
 
 #if defined(CONFIG_NFC_PVDD_LATE_ENABLE)
-static ssize_t pvdd_store(struct class *class,
-	struct class_attribute *attr, const char *buf, size_t size)
+static ssize_t pvdd_store(const struct class *class,
+	const struct class_attribute *attr, const char *buf, size_t size)
 {
 	if (!pn547_dev) {
 		NFC_LOG_ERR("%s nfc drv is NULL!", __func__);
@@ -1926,8 +1934,8 @@ static ssize_t pvdd_store(struct class *class,
 static CLASS_ATTR_WO(pvdd);
 #endif
 
-static ssize_t nfc_support_show(struct class *class,
-		struct class_attribute *attr, char *buf)
+static ssize_t nfc_support_show(const struct class *class,
+		const struct class_attribute *attr, char *buf)
 {
 	NFC_LOG_INFO("\n");
 	return 0;
@@ -1935,7 +1943,7 @@ static ssize_t nfc_support_show(struct class *class,
 
 static CLASS_ATTR_RO(nfc_support);
 
-static int pn547_probe(struct i2c_client *client, const struct i2c_device_id *id)
+static int pn547_probe(struct i2c_client *client)
 {
 	int ret;
 	int err;
@@ -2116,7 +2124,7 @@ static int pn547_probe(struct i2c_client *client, const struct i2c_device_id *id
 	}
 
 #ifdef FEATURE_NFC_TEST
-	nfc_test_class = class_create(THIS_MODULE, "nfc_test");
+	nfc_test_class = class_create("nfc_test");
 	if (IS_ERR(&nfc_test_class)) {
 		NFC_LOG_ERR("failed to create nfc_test class\n");
 	} else {
@@ -2125,7 +2133,7 @@ static int pn547_probe(struct i2c_client *client, const struct i2c_device_id *id
 			NFC_LOG_ERR("failed to create attr_test file:%d\n", ret);
 	}
 #endif
-	nfc_class = class_create(THIS_MODULE, "nfc_sec");
+	nfc_class = class_create("nfc_sec");
 	if (IS_ERR(&nfc_class)) {
 		NFC_LOG_ERR("failed to create nfc class\n");
 	} else {
@@ -2197,7 +2205,7 @@ err_nfc_irq:
 	return ret;
 }
 
-static int pn547_remove(struct i2c_client *client)
+static void pn547_remove(struct i2c_client *client)
 {
 	struct pn547_dev *pn547_dev;
 
@@ -2230,7 +2238,6 @@ static int pn547_remove(struct i2c_client *client)
 	kfree(pn547_dev->r_buf);
 	kfree(pn547_dev->w_buf);
 	kfree(pn547_dev);
-	return 0;
 }
 
 #ifdef CONFIG_NFC_FEATURE_SN100U

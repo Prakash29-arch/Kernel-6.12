@@ -23,6 +23,8 @@
 
 /* duplicated #define pr_fmt(fmt)     "[sec_nfc] %s: " fmt, __func__*/
 
+#include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/wait.h>
 #include <linux/delay.h>
 
@@ -1341,7 +1343,7 @@ int sec_nfc_create_sysfs_node(void)
 	struct class *nfc_class;
 	int ret = 0;
 
-	nfc_class = class_create(THIS_MODULE, "nfc_sec");
+	nfc_class = class_create("nfc_sec");
 	if (IS_ERR(&nfc_class))
 		NFC_LOG_ERR("NFC: failed to create nfc class\n");
 	else {
@@ -1555,8 +1557,7 @@ static int __sec_nfc_remove(struct device *dev)
 #define SEC_NFC_INIT(driver)	i2c_add_driver(driver)
 #define SEC_NFC_EXIT(driver)	i2c_del_driver(driver)
 
-static int sec_nfc_probe(struct i2c_client *client,
-		const struct i2c_device_id *id)
+static int sec_nfc_probe(struct i2c_client *client)
 {
 	int ret = 0;
 
@@ -1573,9 +1574,9 @@ static int sec_nfc_probe(struct i2c_client *client,
 }
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
-static int sec_nfc_remove(struct i2c_client *client)
+static void sec_nfc_remove(struct i2c_client *client)
 {
-	return __sec_nfc_remove(&client->dev);
+	return;
 }
 #else
 static void sec_nfc_remove(struct i2c_client *client)
