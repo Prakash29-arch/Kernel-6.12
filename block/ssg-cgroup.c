@@ -8,14 +8,12 @@
 #include <linux/blkdev.h>
 #include <linux/blk-mq.h>
 
-#include "block/blk-cgroup.h"
-#include "block/blk-mq.h"
+#include "blk-cgroup.h"
+#include "blk-mq.h"
 #include "ssg.h"
 
 
-
 static struct blkcg_policy ssg_blkcg_policy;
-
 
 
 #define CPD_TO_SSG_BLKCG(_cpd) \
@@ -33,7 +31,6 @@ static struct blkcg_policy ssg_blkcg_policy;
 #define MIN_SCHED_TAGS		32
 #define MIN_AVAILABLE_RATIO	30 /* note: max_async_write_ratio is 25% */
 #define MAX_AVAILABLE_RATIO	100
-
 
 
 static struct blkcg_policy_data *ssg_blkcg_cpd_alloc(gfp_t gfp)
@@ -200,27 +197,21 @@ bool ssg_blkcg_check_boost(struct blkcg_gq *blkg)
 	return ssg_blkcg->boost_on;
 }
 
-static void __ssg_blkcg_update_shallow_depth(struct blk_mq_hw_ctx *hctx)
-{
-	struct request_queue *q = hctx->queue;
-	struct cgroup_subsys_state *pos_css;
-	struct blkcg_gq *blkg;
-
-	rcu_read_lock();
-	blkg_for_each_descendant_pre(blkg, pos_css, q->root_blkg)
-		ssg_blkg_set_shallow_depth(blkg, hctx->sched_tags);
-	rcu_read_unlock();
-}
-
 static void ssg_blkcg_update_shallow_depth(struct blkcg *blkcg)
 {
 	struct blkcg_gq *blkg;
 	struct blk_mq_hw_ctx *hctx;
 	unsigned long i;
 
-	hlist_for_each_entry(blkg, &blkcg->blkg_list, blkcg_node)
+	/* keeps the groups, and the scheduler with its tags, in place */
+	spin_lock_irq(&blkcg->lock);
+	hlist_for_each_entry(blkg, &blkcg->blkg_list, blkcg_node) {
+		if (!BLKG_TO_SSG_BLKG(blkg))
+			continue;
 		queue_for_each_hw_ctx(blkg->q, hctx, i)
-			__ssg_blkcg_update_shallow_depth(hctx);
+			ssg_blkg_set_shallow_depth(blkg, hctx->sched_tags);
+	}
+	spin_unlock_irq(&blkcg->lock);
 }
 
 static int ssg_blkcg_show_max_available_ratio(struct seq_file *sf, void *v)
@@ -294,7 +285,7 @@ static int ssg_blkcg_set_boost_on(struct cgroup_subsys_state *css,
 	return 0;
 }
 
-struct cftype ssg_blkg_files[] = {
+static struct cftype ssg_blkg_files[] = {
 	{
 		.name = "ssg.max_available_ratio",
 		.flags = CFTYPE_NOT_ON_ROOT,

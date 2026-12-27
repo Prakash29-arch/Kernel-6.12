@@ -11,13 +11,17 @@ enum {
 
 #if IS_ENABLED(CONFIG_BLK_SEC_COMMON)
 extern struct device *blk_sec_dev;
-extern struct workqueue_struct *blk_sec_common_wq;
 
 extern struct gendisk *blk_sec_internal_disk(void);
+extern void blk_sec_set_internal_disk(struct request_queue *q);
 #else
-static struct gendisk *blk_sec_internal_disk(void)
+static inline struct gendisk *blk_sec_internal_disk(void)
 {
 	return NULL;
+}
+
+static inline void blk_sec_set_internal_disk(struct request_queue *q)
+{
 }
 #endif
 

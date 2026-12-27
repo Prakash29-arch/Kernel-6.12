@@ -1856,6 +1856,10 @@ EXPORT_SYMBOL(mmc_can_discard);
 
 int mmc_can_sanitize(struct mmc_card *card)
 {
+	/* the A13 kernel does not use sanitize */
+	if (IS_ENABLED(CONFIG_MMC_DW_EXYNOS3830))
+		return 0;
+
 	if (!mmc_can_trim(card) && !mmc_can_erase(card))
 		return 0;
 	if (card->ext_csd.sec_feature_support & EXT_CSD_SEC_SANITIZE)
@@ -1965,6 +1969,10 @@ unsigned int mmc_calc_max_discard(struct mmc_card *card)
 {
 	struct mmc_host *host = card->host;
 	unsigned int max_discard, max_trim;
+
+	/* no limit in the A13's controller: the erase wait is polled */
+	if (IS_ENABLED(CONFIG_MMC_DW_EXYNOS3830) && !host->max_busy_timeout)
+		return UINT_MAX;
 
 	if (!host->max_busy_timeout)
 		return UINT_MAX;
@@ -2226,8 +2234,12 @@ void mmc_rescan(struct work_struct *work)
 	if (host->rescan_disable)
 		return;
 		
-	/* check if hw interrupt is triggered */
-	if (!host->trigger_card_event && !host->card) {
+	/*
+	 * check if hw interrupt is triggered; a soldered card (eMMC) has none
+	 * and is found by the scan at start
+	 */
+	if (mmc_card_is_removable(host) && !host->trigger_card_event &&
+	    !host->card) {
 		pr_err("%s: no detect irq, skipping mmc_rescan\n", mmc_hostname(host));
 		return;
 	}

@@ -14,7 +14,7 @@
 #include <linux/blkdev.h>
 #include <linux/blk-mq.h>
 
-#include "block/blk-cgroup.h"
+#include "blk-cgroup.h"
 #include "blk-sec.h"
 
 #define MAX_PIO_NODE_NUM	10000

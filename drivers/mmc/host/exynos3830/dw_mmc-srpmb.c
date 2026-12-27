@@ -9,6 +9,7 @@
  * (at your option) any later version.
  */
 
+#include <linux/of.h>
 #include <linux/fs.h>
 #include <linux/cdev.h>
 #include <linux/interrupt.h>
@@ -25,7 +26,7 @@
 #include <linux/suspend.h>
 #include <soc/samsung/exynos-smc.h>
 
-#include "../core/queue.h"
+#include "../../core/block.h"
 #include "dw_mmc-srpmb.h"
 
 #define MMC_SRPMB_DEVICE_PROPNAME	"samsung,mmc-srpmb"
@@ -94,171 +95,27 @@ static void update_rpmb_status_flag(struct _mmc_rpmb_ctx *ctx,
 	return;
 }
 
-static struct mmc_blk_ioc_data *mmc_blk_ioctl_copy_from_kernel(
-	struct mmc_ioc_cmd *icmd)
-{
-	struct mmc_blk_ioc_data *idata;
-	int err;
-
-	idata = kzalloc(sizeof(*idata), GFP_NOIO);
-	if (!idata) {
-		err = -ENOMEM;
-		goto out;
-	}
-
-	memcpy(&idata->ic, icmd, sizeof(idata->ic));
-
-	idata->buf_bytes = (u64) idata->ic.blksz * idata->ic.blocks;
-	if (idata->buf_bytes > MMC_IOC_MAX_BYTES) {
-		err = -EOVERFLOW;
-		goto idata_err;
-	}
-
-	if (!idata->buf_bytes) {
-		idata->buf = NULL;
-		return idata;
-	}
-
-	idata->buf = kzalloc(idata->buf_bytes, GFP_NOIO);
-	if (!idata->buf) {
-		err = -ENOMEM;
-		goto idata_err;
-	}
-
-	memcpy(idata->buf, (void *)idata->ic.data_ptr, idata->buf_bytes);
-
-	return idata;
-
-idata_err:
-	kfree(idata);
-out:
-	return ERR_PTR(err);
-}
-
-static void mmc_blk_ioctl_copy_to_kernel(struct mmc_ioc_cmd *icmd,
-				      struct mmc_blk_ioc_data *idata)
-{
-	struct mmc_ioc_cmd *ic = &idata->ic;
-
-	memcpy(icmd->response, ic->response, sizeof(ic->response));
-
-	if (!idata->ic.write_flag)
-		memcpy((void *)icmd->data_ptr, idata->buf, idata->buf_bytes);
-}
-
-static long mmc_srpmb_access_ioctl(struct mmc_blk_data *md,
-				struct mmc_rpmb_data *rpmb,
-				struct mmc_ioc_cmd *icmd)
-{
-	struct mmc_blk_ioc_data *idata;
-	struct mmc_blk_ioc_data *idatas[1];
-	struct mmc_queue *mq;
-	struct mmc_card *card;
-	struct request *req;
-	int err = 0, ioc_err = 0;
-
-	if (IS_ERR(md)) {
-		pr_err("%s: invalid mmc_blk_data structure ptr\n", __func__);
-		return PTR_ERR(md);
-	}
-
-	if (IS_ERR(rpmb)) {
-		pr_err("%s: invalid rpmb structure ptr\n", __func__);
-		return PTR_ERR(rpmb);
-	}
-
-	idata = mmc_blk_ioctl_copy_from_kernel(icmd);
-	if (IS_ERR(idata)) {
-		pr_err("%s: invalid idata ptr\n", __func__);
-		return PTR_ERR(idata);
-	}
-
-	idata->flags = 0;
-	idata->rpmb = rpmb;
-
-	card = md->queue.card;
-	if (IS_ERR(card)) {
-		err = PTR_ERR(card);
-		pr_err("%s: invalid card ptr\n", __func__);
-		goto cmd_done;
-	}
-
-	mq = &md->queue;
-	req = blk_get_request(mq->queue, idata->ic.write_flag ? REQ_OP_DRV_OUT : REQ_OP_DRV_IN, 0);
-	if (IS_ERR(req)) {
-		err = PTR_ERR(req);
-		pr_err("%s: invalid req ptr\n", __func__);
-		goto cmd_done;
-	}
-
-	idatas[0] = idata;
-	req_to_mmc_queue_req(req)->drv_op = MMC_DRV_OP_IOCTL_RPMB;
-	req_to_mmc_queue_req(req)->drv_op_data = idatas;
-	req_to_mmc_queue_req(req)->ioc_count = 1;
-	blk_execute_rq(mq->queue, NULL, req, 0);
-	ioc_err = req_to_mmc_queue_req(req)->drv_op_result;
-	mmc_blk_ioctl_copy_to_kernel(icmd, idata);
-	blk_put_request(req);
-
-cmd_done:
-	kfree(idata->buf);
-	kfree(idata);
-
-	return ioc_err ? ioc_err : err;
-}
-
 static int mmc_rpmb_access(struct _mmc_rpmb_ctx *ctx, struct _mmc_rpmb_req *req)
 {
 	int ret = 0;
 	struct device *dev = ctx->dev;
 	struct mmc_ioc_cmd icmd;
 	struct rpmb_packet packet;
-	static struct block_device *bdev = NULL;
+	struct file *bdev_file;
 	struct gendisk *gd;
-	static struct mmc_blk_data *md;
-	static struct mmc_rpmb_data *rpmb;
-	struct list_head *pos, *q;
 	u8 *result_buf = NULL;
 
 	dev_dbg(dev, "start rpmb workqueue with command(%d)\n", req->type);
 
-	if (bdev == NULL) {
-		bdev = blkdev_get_by_path(MMC_BLK_NAME, FMODE_READ, NULL);
-		if (IS_ERR(bdev)) {
-			dev_err(dev, "Fail to get block device for mmc srpmb\n");
-			ret = -ENOENT;
-			goto out;
-		}
+	if (!capable(CAP_SYS_RAWIO))
+		return -EPERM;
 
-		if ((!capable(CAP_SYS_RAWIO)) || (bdev != bdev->bd_contains)) {
-			dev_err(dev, "Invalid bdev setting for mmc srpmb\n");
-			ret = -EPERM;
-			goto out;
-		}
-
-		gd = bdev->bd_disk;
-		if (IS_ERR(gd)) {
-			dev_err(dev, "Invalid gendisk structure ptr\n");
-			ret = PTR_ERR(gd);
-			goto out;
-		}
-
-		md = gd->private_data;
-		if (IS_ERR(md)) {
-			dev_err(dev, "Invalid mmc_blk_data structure ptr\n");
-			ret = PTR_ERR(md);
-			goto out;
-		}
-
-		list_for_each_safe(pos, q, &md->rpmbs)
-			rpmb = list_entry(pos, struct mmc_rpmb_data, node);
-
-		if (IS_ERR(rpmb)) {
-			dev_err(dev, "Invalid rpmb structure ptr\n");
-			ret = PTR_ERR(rpmb);
-			goto out;
-		}
+	bdev_file = bdev_file_open_by_path(MMC_BLK_NAME, BLK_OPEN_READ, NULL, NULL);
+	if (IS_ERR(bdev_file)) {
+		dev_err(dev, "Fail to get block device for mmc srpmb\n");
+		return -ENOENT;
 	}
+	gd = file_bdev(bdev_file)->bd_disk;
 
 	__pm_stay_awake(&ctx->wakesrc);
 
@@ -272,7 +129,7 @@ static int mmc_rpmb_access(struct _mmc_rpmb_ctx *ctx, struct _mmc_rpmb_req *req)
 		icmd.opcode = MMC_WRITE_MULTIPLE_BLOCK;
 		icmd.data_ptr = (unsigned long)req->rpmb_data;
 
-		ret = mmc_srpmb_access_ioctl(md, rpmb, &icmd);
+		ret = mmc_blk_rpmb_cmd(gd, &icmd);
 		if (ret != 0) {
 			update_rpmb_status_flag(ctx, req,
 					WRITE_COUNTER_SECURITY_OUT_ERROR);
@@ -286,7 +143,7 @@ static int mmc_rpmb_access(struct _mmc_rpmb_ctx *ctx, struct _mmc_rpmb_req *req)
 		icmd.flags = MMC_RSP_R1;
 		icmd.opcode = MMC_READ_MULTIPLE_BLOCK;
 
-		ret = mmc_srpmb_access_ioctl(md, rpmb, &icmd);
+		ret = mmc_blk_rpmb_cmd(gd, &icmd);
 		if (ret != 0) {
 			update_rpmb_status_flag(ctx, req,
 					WRITE_COUNTER_SECURITY_IN_ERROR);
@@ -318,7 +175,7 @@ static int mmc_rpmb_access(struct _mmc_rpmb_ctx *ctx, struct _mmc_rpmb_req *req)
 		}
 
 		/* program data packet */
-		ret = mmc_srpmb_access_ioctl(md, rpmb, &icmd);
+		ret = mmc_blk_rpmb_cmd(gd, &icmd);
 		if (ret != 0) {
 			update_rpmb_status_flag(ctx, req, WRITE_DATA_SECURITY_OUT_ERROR);
 			dev_err(dev, "Fail to write block for program data: %d\n", ret);
@@ -339,7 +196,7 @@ static int mmc_rpmb_access(struct _mmc_rpmb_ctx *ctx, struct _mmc_rpmb_req *req)
 		swap_packet((u8 *)&packet, result_buf);
 
 		/* result read request */
-		ret = mmc_srpmb_access_ioctl(md, rpmb, &icmd);
+		ret = mmc_blk_rpmb_cmd(gd, &icmd);
 		if (ret != 0) {
 			update_rpmb_status_flag(ctx, req, WRITE_DATA_SECURITY_OUT_ERROR);
 			dev_err(dev, "Fail to write block for result: %d\n", ret);
@@ -352,7 +209,7 @@ static int mmc_rpmb_access(struct _mmc_rpmb_ctx *ctx, struct _mmc_rpmb_req *req)
 		icmd.opcode = MMC_READ_MULTIPLE_BLOCK;
 
 		/* read multiple block for response */
-		ret = mmc_srpmb_access_ioctl(md, rpmb, &icmd);
+		ret = mmc_blk_rpmb_cmd(gd, &icmd);
 		if (ret != 0) {
 			update_rpmb_status_flag(ctx, req, WRITE_DATA_SECURITY_IN_ERROR);
 			dev_err(dev, "Fail to read block for response: %d\n", ret);
@@ -389,7 +246,7 @@ static int mmc_rpmb_access(struct _mmc_rpmb_ctx *ctx, struct _mmc_rpmb_req *req)
 		kfree(result_buf);
 
 		/* read data packet */
-		ret = mmc_srpmb_access_ioctl(md, rpmb, &icmd);
+		ret = mmc_blk_rpmb_cmd(gd, &icmd);
 		if (ret != 0) {
 			update_rpmb_status_flag(ctx, req, READ_DATA_SECURITY_OUT_ERROR);
 			dev_err(dev, "Fail to write block for read data: %d\n", ret);
@@ -410,7 +267,7 @@ static int mmc_rpmb_access(struct _mmc_rpmb_ctx *ctx, struct _mmc_rpmb_req *req)
 		}
 
 		/* read multiple block for response */
-		ret = mmc_srpmb_access_ioctl(md, rpmb, &icmd);
+		ret = mmc_blk_rpmb_cmd(gd, &icmd);
 		if (ret != 0) {
 			update_rpmb_status_flag(ctx, req, READ_DATA_SECURITY_IN_ERROR);
 			dev_err(dev, "Fail to read block for response: %d\n", ret);
@@ -431,6 +288,7 @@ static int mmc_rpmb_access(struct _mmc_rpmb_ctx *ctx, struct _mmc_rpmb_req *req)
 	}
 
 	__pm_relax(&ctx->wakesrc);
+	bdev_fput(bdev_file);
 	dev_dbg(dev, "finish rpmb workqueue with command(%d)\n", req->type);
 
 	return ret;
@@ -439,8 +297,7 @@ free_out:
 	kfree(result_buf);
 unlock_out:
 	__pm_relax(&ctx->wakesrc);
-out:
-	bdev = NULL;
+	bdev_fput(bdev_file);
 	return ret;
 }
 
@@ -537,7 +394,6 @@ static int init_mmc_srpmb(struct platform_device *pdev, struct _mmc_rpmb_ctx *ct
 {
 	int ret = 0;
 	struct device *dev = &pdev->dev;
-	struct resource *res;
 
 	if (!ctx) {
 		dev_err(dev, "Invalid rpmb context address\n");
@@ -558,13 +414,7 @@ static int init_mmc_srpmb(struct platform_device *pdev, struct _mmc_rpmb_ctx *ct
 			ctx->wsm_virtaddr, (uint64_t)ctx->wsm_phyaddr);
 
 	/* get mmc srpmb irq number */
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	if (!res) {
-		dev_err(dev, "Fail to get IRQ resource\n");
-		goto get_irq_fail;
-	}
-
-	ctx->irq = res->start;
+	ctx->irq = platform_get_irq(pdev, 0);
 	if (ctx->irq <= 0) {
 		dev_err(dev, "Fail to get irq number for mmc rpmb\n");
 		goto get_irq_fail;
@@ -619,11 +469,13 @@ static int mmc_srpmb_probe(struct platform_device *pdev)
 
         /* initialize workqueue for mmc rpmb handler */
         ctx->srpmb_queue = alloc_workqueue("srpmb_wq",
-                WQ_MEM_RECLAIM | WQ_UNBOUND | WQ_HIGHPRI, 1);
+                WQ_MEM_RECLAIM | WQ_UNBOUND | __WQ_ORDERED | WQ_HIGHPRI, 1);
         if (!ctx->srpmb_queue) {
                 dev_err(dev, "Fail to alloc workqueue for mmc srpmb\n");
                 goto dma_free;
         }
+
+	spin_lock_init(&ctx->lock);
 
 	/* request irq for mmc rpmb handler */
 	ret = request_irq(ctx->irq, mmc_rpmb_interrupt,
@@ -644,12 +496,11 @@ static int mmc_srpmb_probe(struct platform_device *pdev)
 	memset(&ctx->wakesrc, 0, sizeof(ctx->wakesrc));
 	(&ctx->wakesrc)->name = "srpmb";
 	wakeup_source_add(&ctx->wakesrc);
-	spin_lock_init(&ctx->lock);
 
 	/* Smc call to transfer wsm address to secure world */
         smc_ret = exynos_smc(SMC_SRPMB_WSM, ctx->wsm_phyaddr, hwirq, 0);
         if (smc_ret){
-                dev_err(dev, "Fail to smc call to initial wsm buffer: %x\n", smc_ret);
+                dev_err(dev, "Fail to smc call to initial wsm buffer: %lx\n", smc_ret);
 		goto destroy_wakesrc;
 	}
 	return 0;
@@ -669,7 +520,7 @@ ctx_kfree:
 	return -1;
 }
 
-static int mmc_srpmb_remove(struct platform_device *pdev)
+static void mmc_srpmb_remove(struct platform_device *pdev)
 {
 	struct _mmc_rpmb_ctx *ctx = platform_get_drvdata(pdev);
 	struct device *dev = &pdev->dev;
@@ -684,7 +535,6 @@ static int mmc_srpmb_remove(struct platform_device *pdev)
 	wakesrc_destroy(&ctx->wakesrc);
 
 	kfree(ctx);
-	return 0;
 }
 
 static const struct of_device_id of_match_table[] = {

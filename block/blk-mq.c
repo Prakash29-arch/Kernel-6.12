@@ -1298,19 +1298,13 @@ static inline bool blk_mq_complete_need_ipi(struct request *rq)
 	return cpu_online(rq->mq_ctx->cpu);
 }
 
-static int blk_mq_complete_send_ipi(struct request *rq)
+static void blk_mq_complete_send_ipi(struct request *rq)
 {
 	unsigned int cpu;
-	int ret = 0;
 
 	cpu = rq->mq_ctx->cpu;
-	if (llist_add(&rq->ipi_list, &per_cpu(blk_cpu_done, cpu))) {
-		ret = smp_call_function_single_async(cpu, &per_cpu(blk_cpu_csd, cpu));
-		if (ret)
-			llist_del_first(&per_cpu(blk_cpu_done, cpu));
-	}
-
-	return ret;
+	if (llist_add(&rq->ipi_list, &per_cpu(blk_cpu_done, cpu)))
+		smp_call_function_single_async(cpu, &per_cpu(blk_cpu_csd, cpu));
 }
 
 static void blk_mq_raise_softirq(struct request *rq)
@@ -1338,9 +1332,10 @@ bool blk_mq_complete_request_remote(struct request *rq)
 	     rq->cmd_flags & REQ_POLLED)
 		return false;
 
-	if (blk_mq_complete_need_ipi(rq))
-		if (!blk_mq_complete_send_ipi(rq))
-			return true;
+	if (blk_mq_complete_need_ipi(rq)) {
+		blk_mq_complete_send_ipi(rq);
+		return true;
+	}
 
 	if (rq->q->nr_hw_queues == 1) {
 		blk_mq_raise_softirq(rq);

@@ -234,6 +234,19 @@ config BLOCK_HOLDER_DEPRECATED
 config BLK_MQ_STACKING
 	bool
 
+config BLK_SEC_COMMON
+	bool "Samsung specific module in block layer"
+	depends on MMC_BLOCK=y
+
+config BLK_SEC_STATS
+	bool "Samsung statistics module in block layer"
+	depends on MMC_BLOCK=y
+	select BLK_SEC_COMMON
+	help
+	  Which process reads and writes how much, and a uevent for Android's
+	  io_stats service when a lot of data moves, so that it can raise the
+	  lowest CPU frequency for that time (/sys/kernel/blk_sec_stats).
+
 source "block/Kconfig.iosched"
 
 endif # BLOCK

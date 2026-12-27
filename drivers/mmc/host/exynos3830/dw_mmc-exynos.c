@@ -9,6 +9,7 @@
  * (at your option) any later version.
  */
 
+#include <linux/pinctrl/consumer.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/clk.h>
@@ -31,7 +32,7 @@
 #include "dw_mmc-exynos.h"
 #ifdef CONFIG_MMC_DW_EXYNOS_FMP
 #include "dw_mmc-exynos-fmp.h"
-#include "../core/queue.h"
+#include "../../core/queue.h"
 #endif
 #if IS_ENABLED(CONFIG_SEC_MMC_FEATURE)
 #include "mmc-sec-feature.h"
@@ -1601,13 +1602,13 @@ static int dw_mci_exynos_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int dw_mci_exynos_remove(struct platform_device *pdev)
+static void dw_mci_exynos_remove(struct platform_device *pdev)
 {
 	pm_runtime_disable(&pdev->dev);
 	pm_runtime_set_suspended(&pdev->dev);
 	pm_runtime_put_noidle(&pdev->dev);
 
-	return dw_mci_pltfm_remove(pdev);
+	return;
 }
 
 static const struct dev_pm_ops dw_mci_exynos_pmops = {

@@ -8,6 +8,9 @@
  *	Storage Driver <storage.sec@samsung.com>
  */
 
+#include <linux/sched/clock.h>
+#include <linux/sti/abc_common.h>
+#include <linux/platform_device.h>
 #include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <linux/device.h>
@@ -27,7 +30,7 @@ struct device *sec_sdcard_cmd_dev;
 
 bool check_reg_vh;
 
-static int sd_sec_sdcard_uevent(struct device *dev,
+static int sd_sec_sdcard_uevent(const struct device *dev,
 				struct kobj_uevent_env *env)
 {
 	struct mmc_host *host = dev_get_drvdata(dev);
@@ -111,7 +114,7 @@ static void mmc_sd_sec_inc_status_err(struct mmc_sd_sec_status_err_info *status_
 		status_err->rpmb_cnt++;
 	if (status & HW_RST) {
 		status_err->hw_rst_cnt++;
-#if defined(CONFIG_SEC_ABC)
+#if 0 /* CONFIG_SEC_ABC is a module in 5.10, so this is left out there */
 		if ((status_err->hw_rst_cnt % 10) == 0)
 			sec_abc_send_event("MODULE=storage@WARN=mmc_hwreset_err");
 #endif

@@ -17,4 +17,10 @@ struct work_struct;
 
 void mmc_blk_mq_complete_work(struct work_struct *work);
 
+struct gendisk;
+struct mmc_ioc_cmd;
+
+/* one RPMB command with a kernel buffer in icmd->data_ptr */
+int mmc_blk_rpmb_cmd(struct gendisk *disk, struct mmc_ioc_cmd *icmd);
+
 #endif

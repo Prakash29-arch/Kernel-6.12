@@ -44,4 +44,18 @@ config BFQ_CGROUP_DEBUG
 	Enable some debugging help. Currently it exports additional stat
 	files in a cgroup which can be useful for debugging.
 
+config MQ_IOSCHED_SSG
+	bool "SamSung Generic I/O scheduler"
+	default n
+	help
+	  SamSung Generic IO scheduler.
+
+config MQ_IOSCHED_SSG_CGROUP
+	bool "Control Group for SamSung Generic I/O scheduler"
+	depends on BLK_CGROUP && MQ_IOSCHED_SSG
+	help
+	  blkio.ssg.boost_on and blkio.ssg.max_available_ratio, with which
+	  One UI's init lets the app on the screen go first and limits the
+	  requests of background apps.
+
 endmenu

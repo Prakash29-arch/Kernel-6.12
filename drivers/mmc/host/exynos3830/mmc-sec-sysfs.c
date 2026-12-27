@@ -17,7 +17,7 @@
 #include <linux/mmc/slot-gpio.h>
 
 #include "dw_mmc-exynos.h"
-#include "../core/host.h"
+#include "../../core/host.h"
 #include "mmc-sec-feature.h"
 #include "mmc-sec-sysfs.h"
 

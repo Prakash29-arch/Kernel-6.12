@@ -751,6 +751,76 @@ cmd_done:
 	return ioc_err ? ioc_err : err;
 }
 
+#ifdef CONFIG_MMC_SRPMB
+/*
+ * mmc_blk_ioctl_cmd() for the secure world's RPMB requests: the data is in
+ * kernel memory shared with it.
+ */
+int mmc_blk_rpmb_cmd(struct gendisk *disk, struct mmc_ioc_cmd *icmd)
+{
+	struct mmc_blk_data *md = mmc_blk_get(disk);
+	void *data = (void *)(unsigned long)icmd->data_ptr;
+	struct mmc_blk_ioc_data *idatas[1];
+	struct mmc_blk_ioc_data *idata;
+	struct request *req;
+	int err = 0;
+
+	if (!md)
+		return -ENODEV;
+
+	idata = kzalloc(sizeof(*idata), GFP_NOIO);
+	if (!idata) {
+		err = -ENOMEM;
+		goto put;
+	}
+
+	if (list_empty(&md->rpmbs)) {
+		err = -ENODEV;
+		goto free;
+	}
+	idata->rpmb = list_last_entry(&md->rpmbs, struct mmc_rpmb_data, node);
+
+	idata->ic = *icmd;
+	idata->buf_bytes = (u64)idata->ic.blksz * idata->ic.blocks;
+	if (idata->buf_bytes > MMC_IOC_MAX_BYTES) {
+		err = -EOVERFLOW;
+		goto free;
+	}
+	if (idata->buf_bytes) {
+		idata->buf = kmemdup(data, idata->buf_bytes, GFP_NOIO);
+		if (!idata->buf) {
+			err = -ENOMEM;
+			goto free;
+		}
+	}
+
+	req = blk_mq_alloc_request(md->queue.queue,
+		idata->ic.write_flag ? REQ_OP_DRV_OUT : REQ_OP_DRV_IN, 0);
+	if (IS_ERR(req)) {
+		err = PTR_ERR(req);
+		goto free;
+	}
+	idatas[0] = idata;
+	req_to_mmc_queue_req(req)->drv_op = MMC_DRV_OP_IOCTL_RPMB;
+	req_to_mmc_queue_req(req)->drv_op_result = -EIO;
+	req_to_mmc_queue_req(req)->drv_op_data = idatas;
+	req_to_mmc_queue_req(req)->ioc_count = 1;
+	blk_execute_rq(req, false);
+	err = req_to_mmc_queue_req(req)->drv_op_result;
+	blk_mq_free_request(req);
+
+	memcpy(icmd->response, idata->ic.response, sizeof(icmd->response));
+	if (!icmd->write_flag && idata->buf_bytes)
+		memcpy(data, idata->buf, idata->buf_bytes);
+free:
+	kfree(idata->buf);
+	kfree(idata);
+put:
+	mmc_blk_put(md);
+	return err;
+}
+#endif
+
 static int mmc_blk_ioctl_multi_cmd(struct mmc_blk_data *md,
 				   struct mmc_ioc_multi_cmd __user *user,
 				   struct mmc_rpmb_data *rpmb)
@@ -1097,7 +1167,9 @@ static int mmc_blk_reset(struct mmc_blk_data *md, struct mmc_host *host,
 		return -EEXIST;
 
 	md->reset_done |= type;
+	mmc_card_set_recovery(host->card);
 	err = mmc_hw_reset(host->card);
+	mmc_card_clr_recovery(host->card);
 	/*
 	 * A successful reset will leave the card in the main partition, but
 	 * upon failure it might not be, so set it to MMC_BLK_PART_INVALID

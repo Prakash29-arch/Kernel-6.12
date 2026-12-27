@@ -143,6 +143,7 @@ static void mmc_mq_recovery_handler(struct work_struct *work)
 	mmc_get_card(mq->card, &mq->ctx);
 
 	mq->in_recovery = true;
+	mmc_card_set_recovery(mq->card);
 
 	if (host->cqe_enabled && !host->hsq_enabled)
 		mmc_blk_cqe_recovery(mq);
@@ -150,6 +151,7 @@ static void mmc_mq_recovery_handler(struct work_struct *work)
 		mmc_blk_mq_recovery(mq);
 
 	mq->in_recovery = false;
+	mmc_card_clr_recovery(mq->card);
 
 	spin_lock_irq(&mq->lock);
 	mq->recovery_needed = false;

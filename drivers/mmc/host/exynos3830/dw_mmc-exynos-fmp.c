@@ -8,15 +8,16 @@
  * the Free Software Foundation; either version 2 of the License, or
  * (at your option) any later version.
  */
-#include <asm/unaligned.h>
+#include <linux/unaligned.h>
 #include <crypto/aes.h>
 #include <crypto/algapi.h>
 #include <soc/samsung/exynos-smc.h>
 #include <linux/of.h>
 
-#include <linux/keyslot-manager.h>
+#include <linux/blk-crypto-profile.h>
+#include <linux/module.h>
 #include <linux/mmc/core.h>
-#include "../core/queue.h"
+#include "../../core/queue.h"
 #include "dw_mmc-exynos-fmp.h"
 
 #define WORD_SIZE 4
@@ -49,7 +50,7 @@ int fmp_mmc_crypt_cfg(struct bio *bio, void *desc,
 	if (!bio || !q)
 		return 0;
 
-	if (!q->ksm || !bio_has_crypt_ctx(bio))
+	if (!q->crypto_profile || !bio_has_crypt_ctx(bio))
 		return 0;
 
 	/* Configure FMP on each segment of the request. */
@@ -98,10 +99,12 @@ int fmp_mmc_crypt_clear(struct bio *bio, void *desc,
 	if (!bio || !q)
 		return 0;
 
-	if (!q->ksm || !bio_has_crypt_ctx(bio))
+	if (!q->crypto_profile || !bio_has_crypt_ctx(bio))
 		return 0;
 
-	memset(&table->file_iv0, 0, sizeof(__le32) * 24);
+	/* clears every key and IV word up to the end of the descriptor */
+	memset((u8 *)table + offsetof(typeof(*table), file_iv0), 0,
+	       sizeof(__le32) * 24);
 
 	return 0;
 }
@@ -110,15 +113,18 @@ EXPORT_SYMBOL(fmp_mmc_crypt_clear);
 int fmp_mmc_init_crypt(struct mmc_host *mmc)
 {
 	struct device *dev = mmc_dev(mmc);
+	int err;
 
 	pr_info("%s Exynos FMP Version: %s\n", __func__, FMP_DRV_VERSION);
 
 	/* Advertise crypto capabilities to the block layer. */
-	blk_ksm_init_passthrough(&mmc->ksm);
-	mmc->ksm.max_dun_bytes_supported = AES_BLOCK_SIZE;
-	mmc->ksm.features = BLK_CRYPTO_FEATURE_STANDARD_KEYS;
-	mmc->ksm.dev = dev; // NULL?
-	mmc->ksm.crypto_modes_supported[BLK_ENCRYPTION_MODE_AES_256_XTS] =
+	err = devm_blk_crypto_profile_init(dev, &mmc->crypto_profile, 0);
+	if (err)
+		return err;
+	mmc->crypto_profile.max_dun_bytes_supported = AES_BLOCK_SIZE;
+	mmc->crypto_profile.key_types_supported = BLK_CRYPTO_KEY_TYPE_STANDARD;
+	mmc->crypto_profile.dev = dev;
+	mmc->crypto_profile.modes_supported[BLK_ENCRYPTION_MODE_AES_256_XTS] =
 		FMP_DATA_UNIT_SIZE;
 	return 0;
 }
@@ -132,7 +138,7 @@ int fmp_mmc_sec_cfg(bool init)
 	/* configure fmp */
 	ret = exynos_smc(SMC_CMD_FMP_SECURITY, 0, FMP_EMBEDDED, CFG_DESCTYPE_3);
 	if (ret)
-		pr_err("%s: Fail smc call for FMP_SECURITY. ret(%d)\n",
+		pr_err("%s: Fail smc call for FMP_SECURITY. ret(%lld)\n",
 				__func__, ret);
 
 	/* configure smu */
@@ -142,7 +148,7 @@ int fmp_mmc_sec_cfg(bool init)
 		ret = exynos_smc(SMC_CMD_FMP_SMU_RESUME, 0, FMP_EMBEDDED, 0);
 
 	if (ret)
-		pr_err("%s: Fail smc call for SMU_INIT/RESUME. ret(%d)\n",
+		pr_err("%s: Fail smc call for SMU_INIT/RESUME. ret(%lld)\n",
 				__func__, ret);
 	return ret;
 }

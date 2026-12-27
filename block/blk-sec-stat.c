@@ -45,8 +45,7 @@ extern void blk_sec_stat_traffic_update(struct request *rq,
 
 void blk_sec_stat_account_init(struct request_queue *q)
 {
-	if (!blk_sec_internal_disk())
-		pr_err("%s: Can't find internal disk info!", __func__);
+	blk_sec_set_internal_disk(q);
 }
 EXPORT_SYMBOL(blk_sec_stat_account_init);
 

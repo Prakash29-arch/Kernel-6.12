@@ -22,11 +22,11 @@
 
 #include <trace/events/block.h>
 
-#include "block/blk.h"
-#include "block/elevator.h"
-#include "block/blk-mq.h"
-#include "block/blk-mq-debugfs.h"
-#include "block/blk-mq-sched.h"
+#include "blk.h"
+#include "elevator.h"
+#include "blk-mq.h"
+#include "blk-mq-debugfs.h"
+#include "blk-mq-sched.h"
 #include "ssg.h"
 #include "blk-sec.h"
 
@@ -597,18 +597,14 @@ static bool ssg_bio_merge(struct request_queue *q, struct bio *bio,
  * add rq to rbtree and fifo
  */
 static void ssg_insert_request(struct blk_mq_hw_ctx *hctx, struct request *rq,
-			      blk_insert_t flags)
+			      blk_insert_t flags, struct list_head *free)
 {
 	struct request_queue *q = hctx->queue;
 	struct ssg_data *ssg = q->elevator->elevator_data;
 	const int rq_type = ssg_rq_type(ssg, rq);
 
-	LIST_HEAD(free);
-
-	if (blk_mq_sched_try_insert_merge(q, rq, &free)) {
-		blk_mq_free_requests(&free);
+	if (blk_mq_sched_try_insert_merge(q, rq, free))
 		return;
-	}
 
 	trace_block_rq_insert(rq);
 
@@ -639,6 +635,7 @@ static void ssg_insert_requests(struct blk_mq_hw_ctx *hctx,
 {
 	struct request_queue *q = hctx->queue;
 	struct ssg_data *ssg = q->elevator->elevator_data;
+	LIST_HEAD(free);
 
 	spin_lock(&ssg->lock);
 	while (!list_empty(list)) {
@@ -646,9 +643,11 @@ static void ssg_insert_requests(struct blk_mq_hw_ctx *hctx,
 
 		rq = list_first_entry(list, struct request, queuelist);
 		list_del_init(&rq->queuelist);
-		ssg_insert_request(hctx, rq, flags);
+		ssg_insert_request(hctx, rq, flags, &free);
 	}
 	spin_unlock(&ssg->lock);
+
+	blk_mq_free_requests(&free);
 }
 
 /*
@@ -674,6 +673,9 @@ static void ssg_prepare_request(struct request *rq)
 
 		rcu_read_lock();
 		rqi->blkg = blkg_lookup(css_to_blkcg(curr_css()), rq->q);
+		/* the group may be removed before the request is finished */
+		if (rqi->blkg && !blkg_tryget(rqi->blkg))
+			rqi->blkg = NULL;
 		ssg_blkcg_inc_rq(rqi->blkg);
 		if (ssg_blkcg_check_boost(rqi->blkg))
 			rqi->rq_type = BOOST;
@@ -709,8 +711,11 @@ static void ssg_finish_request(struct request *rq)
 	if (likely(rqi)) {
 		rqi->tgid = 0;
 		rqi->rq_type = RQ_TYPE_UNKNOWN;
-		ssg_blkcg_dec_rq(rqi->blkg);
-		rqi->blkg = NULL;
+		if (rqi->blkg) {
+			ssg_blkcg_dec_rq(rqi->blkg);
+			blkg_put(rqi->blkg);
+			rqi->blkg = NULL;
+		}
 
 		blk_sec_stat_account_io_finish(rq, &rqi->pio);
 	}
@@ -776,7 +781,7 @@ static ssize_t ssg_inflight_ms_show(struct elevator_queue *e,
 static ssize_t __FUNC(struct elevator_queue *e, const char *page, size_t count)	\
 {									\
 	struct ssg_data *ssg = e->elevator_data;			\
-	int __data;							\
+	int __data = 0;							\
 	ssg_var_store(&__data, (page));					\
 	if (__data < (MIN))						\
 		__data = (MIN);						\
@@ -892,3 +897,5 @@ module_exit(ssg_iosched_exit);
 MODULE_AUTHOR("Jisoo Oh");
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("SSG IO Scheduler");
+/* makes /sys/module/ssg appear, where Android looks for the scheduler */
+MODULE_VERSION("1.0");

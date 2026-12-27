@@ -9,8 +9,8 @@
 #include <linux/blk-mq.h>
 #include <linux/sbitmap.h>
 
-#include "block/elevator.h"
-#include "block/blk-mq.h"
+#include "elevator.h"
+#include "blk-mq.h"
 #include "ssg.h"
 
 #define IO_TYPES (REQ_OP_DISCARD + 1)

@@ -2,7 +2,7 @@
 #ifndef SSG_H
 #define SSG_H
 
-#include "block/blk-cgroup.h"
+#include "blk-cgroup.h"
 
 enum ssg_request_type {
 	/*

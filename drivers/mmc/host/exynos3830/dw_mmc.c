@@ -11,6 +11,7 @@
  * (at your option) any later version.
  */
 
+#include <linux/sched/clock.h>
 #include <linux/blkdev.h>
 #include <linux/clk.h>
 #include <linux/debugfs.h>
@@ -47,8 +48,8 @@
 
 #include "dw_mmc.h"
 #include "dw_mmc-exynos.h"
-#include "../core/queue.h"
-#include "../core/card.h"
+#include "../../core/queue.h"
+#include "../../core/card.h"
 #ifdef CONFIG_MMC_DW_EXYNOS_FMP
 #include "dw_mmc-exynos-fmp.h"
 #endif
@@ -2580,7 +2581,7 @@ static const struct mmc_host_ops dw_mci_ops = {
 	.set_ios		= dw_mci_set_ios,
 	.get_ro			= dw_mci_get_ro,
 	.get_cd			= dw_mci_get_cd,
-	.hw_reset               = dw_mci_hw_reset,
+	.card_hw_reset               = dw_mci_hw_reset,
 	.enable_sdio_irq	= dw_mci_enable_sdio_irq,
 	.ack_sdio_irq		= dw_mci_ack_sdio_irq,
 	.execute_tuning		= dw_mci_execute_tuning,
@@ -3822,7 +3823,7 @@ static int dw_mci_init_slot_caps(struct dw_mci_slot *slot)
 	return 0;
 }
 
-#if IS_ENABLED(CONFIG_MMC_CQHCI)
+#if IS_ENABLED(CONFIG_MMC_DW_EXYNOS3830)
 static void dw_mci_cmdq_interrupt_mask(struct mmc_host *mmc, bool enable)
 {
 	struct dw_mci_slot *slot = mmc_priv(mmc);
@@ -4123,10 +4124,8 @@ static int dw_mci_init_slot(struct dw_mci *host, struct platform_device *pdev)
 	dw_mci_get_cd(mmc);
 	host->cqe_on = false;
 
-	ret = mmc_add_host(mmc);
-	if (ret)
-		goto err_host_allocated;
-#if IS_ENABLED(CONFIG_MMC_CQHCI)
+	/* before the host starts to scan: the card setup looks at both */
+#if IS_ENABLED(CONFIG_MMC_DW_EXYNOS3830)
 	if (mmc->caps2 & MMC_CAP2_CQE) {
 		bool dma64 = true;
 		struct cqhci_host *cq_host;
@@ -4147,6 +4146,10 @@ static int dw_mci_init_slot(struct dw_mci *host, struct platform_device *pdev)
 	if (mmc->caps2 & MMC_CAP2_CRYPTO)
 		fmp_mmc_init_crypt(mmc);
 #endif
+
+	ret = mmc_add_host(mmc);
+	if (ret)
+		goto err_host_allocated;
 
 #if defined(CONFIG_DEBUG_FS)
 	dw_mci_init_debugfs(slot);
@@ -4690,6 +4693,10 @@ int dw_mci_probe(struct dw_mci *host, struct platform_device *pdev)
 	host->biu_clk = devm_clk_get(host->dev, "biu");
 	if (IS_ERR(host->biu_clk)) {
 		dev_dbg(host->dev, "biu clock not available\n");
+		ret = PTR_ERR(host->biu_clk);
+		if (ret == -EPROBE_DEFER)
+			return ret;
+
 	} else {
 		ret = clk_prepare_enable(host->biu_clk);
 		if (ret) {
@@ -4705,6 +4712,10 @@ int dw_mci_probe(struct dw_mci *host, struct platform_device *pdev)
 	host->ciu_clk = devm_clk_get(host->dev, "ciu");
 	if (IS_ERR(host->ciu_clk)) {
 		dev_dbg(host->dev, "ciu clock not available\n");
+		ret = PTR_ERR(host->ciu_clk);
+		if (ret == -EPROBE_DEFER)
+			goto err_clk_biu;
+
 		host->bus_hz = host->pdata->bus_hz;
 	} else {
 		ret = dw_mci_ciu_clk_en(host);
@@ -4900,7 +4911,7 @@ int dw_mci_probe(struct dw_mci *host, struct platform_device *pdev)
 	INIT_WORK(&host->card_work, dw_mci_work_routine_card);
 
 	/* For SD card power control */
-	host->sd_card_det_workqueue = alloc_workqueue("sd-card-det-wq", WQ_MEM_RECLAIM | WQ_UNBOUND | WQ_HIGHPRI, 1);
+	host->sd_card_det_workqueue = alloc_workqueue("sd-card-det-wq", WQ_MEM_RECLAIM | WQ_UNBOUND | __WQ_ORDERED | WQ_HIGHPRI, 1);
 	if (!host->sd_card_det_workqueue) {
 		ret = -ENOMEM;
 		goto err_dmaunmap;
@@ -4994,9 +5005,8 @@ err_dmaunmap:
 		reset_control_assert(host->pdata->rstc);
 
 err_clk_ciu:
-	ret = dw_mci_ciu_clk_en(host);
-
-	if (ret)
+	/* Keep the probe error: a controller without a slot must not count as started, it crashes at suspend */
+	if (dw_mci_ciu_clk_en(host))
 		dev_err(host->dev, "failed to enable ciu clock\n");
 err_clk_biu:
 	if (!IS_ERR(host->biu_clk))
@@ -5052,7 +5062,7 @@ int dw_mci_runtime_suspend(struct device *dev)
 	struct dw_mci *host = dev_get_drvdata(dev);
 	int ret = 0;
 
-	if (host->has_cqe)
+	if (host->has_cqe && host->slot)
 		return cqhci_suspend(host->slot->mmc);
 
 
@@ -5139,11 +5149,11 @@ int dw_mci_runtime_resume(struct device *dev)
 		dw_mci_setup_bus(host->slot, true);
 	}
 
-	if (host->pdata->cd_type == DW_MCI_CD_INTERNAL) {
+	if (host->slot && host->pdata->cd_type == DW_MCI_CD_INTERNAL) {
 		/* Now that slots are all setup, we can enable card detect */
 		dw_mci_enable_cd(host);
 	}
-	if (host->has_cqe)
+	if (host->has_cqe && host->slot)
 		return cqhci_resume(host->slot->mmc);
 
 
