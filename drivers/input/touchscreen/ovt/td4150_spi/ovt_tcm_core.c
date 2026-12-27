@@ -34,6 +34,8 @@
  * DOLLARS.
  */
 
+#include <linux/pinctrl/consumer.h>
+#include <linux/platform_device.h>
 #include <linux/gpio.h>
 #include <linux/kthread.h>
 #include <linux/interrupt.h>
@@ -3663,8 +3665,8 @@ static int ovt_tcm_sensor_detection(struct ovt_tcm_hcd *tcm_hcd)
 
 #if IS_ENABLED(CONFIG_SAMSUNG_TUI)
 struct ovt_tcm_hcd *stui_tcm_hcd;
-extern int stui_spi_lock(struct spi_master *spi);
-extern int stui_spi_unlock(struct spi_master *spi);
+extern int stui_spi_lock(struct spi_controller *spi);
+extern int stui_spi_unlock(struct spi_controller *spi);
 
 static int ovt_stui_tsp_enter(void)
 {
@@ -3675,7 +3677,7 @@ static int ovt_stui_tsp_enter(void)
 
 	stui_tcm_hcd->enable_irq(stui_tcm_hcd, false, NULL);
 
-	ret = stui_spi_lock(spi->master);
+	ret = stui_spi_lock(spi->controller);
 	if (ret < 0) {
 		pr_err("[STUI] stui_spi_lock failed : %d\n", ret);
 		stui_tcm_hcd->enable_irq(stui_tcm_hcd, true, NULL);
@@ -3692,7 +3694,7 @@ static int ovt_stui_tsp_exit(void)
 
 	input_dbg(true, stui_tcm_hcd->pdev->dev.parent, ">> %s\n", __func__);
 
-	ret = stui_spi_unlock(spi->master);
+	ret = stui_spi_unlock(spi->controller);
 	if (ret < 0)
 		pr_err("[STUI] stui_spi_unlock failed : %d\n", ret);
 
@@ -4025,7 +4027,7 @@ err_alloc_mem:
 	return retval;
 }
 
-static int ovt_tcm_remove(struct platform_device *pdev)
+static void ovt_tcm_remove(struct platform_device *pdev)
 {
 	struct ovt_tcm_module_handler *mod_handler;
 	struct ovt_tcm_module_handler *tmp_handler;
@@ -4110,15 +4112,11 @@ static int ovt_tcm_remove(struct platform_device *pdev)
 	sec_fn_remove(tcm_hcd);
 
 	kfree(tcm_hcd);
-
-	return 0;
 }
 
 static void ovt_tcm_shutdown(struct platform_device *pdev)
 {
-	int retval;
-
-	retval = ovt_tcm_remove(pdev);
+	ovt_tcm_remove(pdev);
 }
 
 #if IS_ENABLED(CONFIG_PM)

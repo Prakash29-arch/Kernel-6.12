@@ -9,6 +9,7 @@
  */
 #define pr_fmt(fmt) "[VIB] " fmt
 
+#include <linux/of.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/device.h>
@@ -308,7 +309,7 @@ static int vib_info_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, ddata);
 	dev_set_drvdata(dev, ddata);
 
-	ddata->vib_info_class = class_create(THIS_MODULE, "vib_info_class");
+	ddata->vib_info_class = class_create("vib_info_class");
 	if (IS_ERR(ddata->vib_info_class)) {
 		ret = PTR_ERR(ddata->vib_info_class);
 		goto err1;
@@ -338,7 +339,7 @@ err1:
 	return ret;
 }
 
-static int vib_info_remove(struct platform_device *pdev)
+static void vib_info_remove(struct platform_device *pdev)
 {
 	struct vib_info_driver_data *ddata = dev_get_drvdata(&pdev->dev);
 	struct vib_info_platform_data *pdata;
@@ -352,7 +353,6 @@ static int vib_info_remove(struct platform_device *pdev)
 		kfree(pdata->haptic_intensities);
 		kfree(pdata->intensities);
 	}
-	return 0;
 }
 
 #ifdef CONFIG_OF

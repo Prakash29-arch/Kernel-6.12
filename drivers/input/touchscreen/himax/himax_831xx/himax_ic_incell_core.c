@@ -1202,7 +1202,7 @@ static bool himax_mcu_check_chip_version(void)
 		I("%s:Read driver IC ID = %X,%X,%X\n", __func__, tmp_data[3], tmp_data[2], tmp_data[1]);
 
 		if ((tmp_data[3] == 0x83) && (tmp_data[2] == 0x10) && (tmp_data[1] == 0x2a)) {
-			strlcpy(private_ts->chip_name, HX_83102A_SERIES_PWON, 30);
+			strscpy(private_ts->chip_name, HX_83102A_SERIES_PWON, 30);
 			ret_data = true;
 			goto END;
 		} else {
@@ -1345,7 +1345,7 @@ END:
 static bool himax_mcu_read_event_stack(uint8_t *buf, uint8_t length)
 {
 	uint8_t cmd[DATA_LEN_4];
-	struct timespec t_start, t_end, t_delta;
+	struct timespec64 t_start, t_end, t_delta;
 	int len = length;
 	int i2c_speed = 0;
 
@@ -1357,12 +1357,12 @@ static bool himax_mcu_read_event_stack(uint8_t *buf, uint8_t length)
 		return 0;
 	}
 	if (private_ts->debug_log_level & BIT(2))
-		getnstimeofday(&t_start);
+		ktime_get_real_ts64(&t_start);
 
 	himax_bus_read(pfw_op->addr_event_addr[0], buf, length, HIMAX_I2C_RETRY_TIMES);
 
 	if (private_ts->debug_log_level & BIT(2)) {
-		getnstimeofday(&t_end);
+		ktime_get_real_ts64(&t_end);
 		t_delta.tv_nsec = (t_end.tv_sec * 1000000000 + t_end.tv_nsec) - (t_start.tv_sec * 1000000000 + t_start.tv_nsec); /*ns*/
 		i2c_speed =	(len * 9 * 1000000 / (int)t_delta.tv_nsec) * 13 / 10;
 		private_ts->bus_speed = (int)i2c_speed;

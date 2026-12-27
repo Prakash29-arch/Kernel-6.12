@@ -15,6 +15,8 @@
  * more details.
  *
  */
+#include <linux/pinctrl/consumer.h>
+#include <linux/of.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
@@ -22,7 +24,7 @@
 #include <linux/gpio.h>
 #include <linux/proc_fs.h>
 #include <linux/input/mt.h>
-#include <linux/of_gpio.h>
+#include <linux/of_gpio_legacy.h>
 #include <linux/of_irq.h>
 
 #include "nt36xxx.h"
@@ -362,8 +364,8 @@ void nvt_irq_enable(bool enable)
 }
 
 #if IS_ENABLED(CONFIG_SAMSUNG_TUI)
-extern int stui_spi_lock(struct spi_master *spi);
-extern int stui_spi_unlock(struct spi_master *spi);
+extern int stui_spi_lock(struct spi_controller *spi);
+extern int stui_spi_unlock(struct spi_controller *spi);
 
 static int nvt_stui_tsp_enter(void)
 {
@@ -372,7 +374,7 @@ static int nvt_stui_tsp_enter(void)
 
 	nvt_irq_enable(false);
 
-	ret = stui_spi_lock(ts->client->master);
+	ret = stui_spi_lock(ts->client->controller);
 	if (ret < 0) {
 		pr_err("[STUI] stui_spi_lock failed : %d\n", ret);
 		nvt_irq_enable(true);
@@ -387,7 +389,7 @@ static int nvt_stui_tsp_exit(void)
 	int ret = 0;
 	input_info(true, &ts->client->dev, ">> %s\n", __func__);
 
-	ret = stui_spi_unlock(ts->client->master);
+	ret = stui_spi_unlock(ts->client->controller);
 	if (ret < 0)
 		pr_err("[STUI] stui_spi_unlock failed : %d\n", ret);
 
@@ -1201,6 +1203,7 @@ static const struct proc_ops nvt_flash_fops = {
 	.proc_open = nvt_flash_open,
 	.proc_release = nvt_flash_close,
 	.proc_read = nvt_flash_read,
+	.proc_lseek = default_llseek,
 };
 #else
 const struct file_operations nvt_flash_fops = {
@@ -3028,7 +3031,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	nvt_regulator_init(ts);
 
 	//---prepare for spi parameter---
-	if (ts->client->master->flags & SPI_MASTER_HALF_DUPLEX) {
+	if (ts->client->controller->flags & SPI_CONTROLLER_HALF_DUPLEX) {
 		input_err(true, &client->dev,"Full duplex not supported by master\n");
 		ret = -EIO;
 		goto err_ckeck_full_duplex;
@@ -3380,7 +3383,7 @@ Description:
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
-static int32_t nvt_ts_remove(struct spi_device *client)
+static void nvt_ts_remove(struct spi_device *client)
 {
 	input_info(true, &client->dev, "%s : Removing driver...\n", __func__);
 
@@ -3466,8 +3469,6 @@ static int32_t nvt_ts_remove(struct spi_device *client)
 		kfree(ts);
 		ts = NULL;
 	}
-
-	return 0;
 }
 
 static void nvt_ts_shutdown(struct spi_device *client)
@@ -3605,7 +3606,7 @@ int nvt_ts_lcd_power_ctrl(bool on)
 	return 0;
 }
 
-bool nvt_ts_lcd_power_check()
+bool nvt_ts_lcd_power_check(void)
 {
 	int enabled_count = 0, regulator_count = 0;
 
@@ -3910,11 +3911,7 @@ static const struct spi_device_id nvt_ts_id[] = {
 
 #if IS_ENABLED(CONFIG_OF)
 static struct of_device_id nvt_match_table[] = {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
-	{ .compatible = "nvt_ts_spi",},
-#else
 	{ .compatible = "novatek,NVT-ts-spi",},
-#endif
 	{ },
 };
 #endif

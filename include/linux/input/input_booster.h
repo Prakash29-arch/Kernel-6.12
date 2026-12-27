@@ -44,7 +44,7 @@
 
 //+++++++++++++++++++++++++++++++++++++++++++++++  STRUCT & VARIABLE FOR SYSFS  +++++++++++++++++++++++++++++++++++++++++++++++//
 #define SYSFS_CLASS(_ATTR_, _ARGU_, _COUNT_) \
-		ssize_t input_booster_sysfs_class_show_##_ATTR_(struct class *dev, struct class_attribute *attr, char *buf) \
+		ssize_t input_booster_sysfs_class_show_##_ATTR_(const struct class *dev, const struct class_attribute *attr, char *buf) \
 		{ \
 			ssize_t ret; \
 			unsigned int enable_event; \
@@ -60,7 +60,7 @@
 			pr_booster("[Input Booster8] %s buf : %s\n", __func__, buf); \
 			return ret; \
 		} \
-		ssize_t input_booster_sysfs_class_store_##_ATTR_(struct class *dev, struct class_attribute *attr, const char *buf, size_t count) \
+		ssize_t input_booster_sysfs_class_store_##_ATTR_(const struct class *dev, const struct class_attribute *attr, const char *buf, size_t count) \
 		{ \
 			unsigned int enable_event[1] = {0}; \
 			unsigned int debug_level[1] = {0}; \
@@ -75,7 +75,7 @@
 			send_ev_enable = sendevent[0]; \
 			debug_flag = debug_level[0]; \
 			if (IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_MODE)) \
-				u_ib_mode = ib_mode_state[0]; \
+				u_ib_mode = ib_mode_state[0] >= NUM_OF_IB_MODE ? u_ib_mode : ib_mode_state[0]; \
 			enable_event_booster = enable_event[0]; \
 			pr_booster("[Input Booster8] %s buf : %s\n", __func__, buf); \
 			if (sscanf _ARGU_ != _COUNT_) { \
@@ -256,6 +256,7 @@ struct t_ib_target {
 	int uniq_id;
 	long value;
 	struct list_head list;
+	struct rcu_head rcu;
 };
 
 struct t_ib_res_info {
@@ -273,16 +274,14 @@ struct t_ib_device_tree {
 	struct t_ib_res_info *res;
 };
 
-#if IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_MODE)
-struct t_ib_boost_mode {
-	const char *label;
-	int type;
-	struct t_ib_device_tree *dt;
-	int dt_count;
-	unsigned int dt_mask;
-	int type_to_idx_table[MAX_DEVICE_TYPE_NUM];
+/* written by Android to /sys/class/input_booster/ib_mode_state */
+enum ib_mode {
+	IB_MODE_DEFAULT = 0,
+	IB_MODE_DISABLE,
+	IB_MODE_SIP,
+	IB_MODE_GAME,
+	NUM_OF_IB_MODE
 };
-#endif
 
 struct t_ddr_info {
 	long mHz;
@@ -299,11 +298,7 @@ unsigned int create_uniq_id(int type, int code, int slot);
 void input_booster_init(void);
 void input_booster_exit(void);
 
-#if IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_MODE)
-void init_sysfs_device(struct class *sysfs_class, struct device* pdev, struct t_ib_device_tree *ib_dt);
-#else
 void init_sysfs_device(struct class *sysfs_class, struct t_ib_device_tree *ib_dt);
-#endif
 
 #if IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_QC) || \
 	IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_SLSI) || \

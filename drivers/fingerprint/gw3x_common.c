@@ -918,7 +918,7 @@ static int gw3x_probe_common(struct device *dev, struct gf_device *gf_dev)
 	}
 
 	/* create class */
-	gf_dev->class = class_create(THIS_MODULE, GF_CLASS_NAME);
+	gf_dev->class = class_create(GF_CLASS_NAME);
 	if (IS_ERR(gf_dev->class)) {
 		pr_err("Failed to create class.\n");
 		retval = -ENODEV;
@@ -1171,13 +1171,12 @@ static int gw3x_remove_common(struct device *dev)
 }
 
 #ifdef ENABLE_SENSORS_FPRINT_SECURE
-static int gw3x_remove(struct platform_device *pdev)
+static void gw3x_remove(struct platform_device *pdev)
 {
 	struct gf_device *gf_dev = platform_get_drvdata(pdev);
 
 	gw3x_remove_common(&pdev->dev);
 	gf_dev = NULL;
-	return 0;
 }
 
 #else
@@ -1196,7 +1195,7 @@ static void gw3x_remove(struct spi_device *spi)
 	gf_dev = NULL;
 }
 #else
-static int gw3x_remove(struct spi_device *spi)
+static void gw3x_remove(struct spi_device *spi)
 {
 	struct gf_device *gf_dev = spi_get_drvdata(spi);
 
@@ -1208,7 +1207,6 @@ static int gw3x_remove(struct spi_device *spi)
 	gf_dev->spi = NULL;
 	spin_unlock_irq(&gf_dev->spi_lock);
 	gf_dev = NULL;
-	return 0;
 }
 #endif
 #endif

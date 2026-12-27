@@ -15,6 +15,7 @@
 
 #include "himax_common.h"
 #include "himax_platform_SPI.h"
+#include <linux/of.h>
 #include <linux/spi/spi.h>
 
 
@@ -341,7 +342,7 @@ int himax_parse_dt(struct himax_ts_data *ts,
 	pdata->support_ear_detect = of_property_read_bool(dt, "himax,support_ear_detect_mode");
 	pdata->prox_lp_scan_enabled = of_property_read_bool(dt, "himax,prox_lp_scan_enabled");
 
-	input_info(true, ts->dev, "%s : supprot: %s\n",
+	input_info(true, ts->dev, "%s : supprot: %s%s%s%s%s%s\n",
 				__func__, pdata->support_aot ? " AOT" : "",
 				pdata->enable_sysinput_enabled ? " SE" : "",
 				pdata->support_dex ? "DEX" : "",
@@ -1224,7 +1225,7 @@ int himax_chip_common_probe(struct spi_device *spi)
 
 	input_info(true, &spi->dev, "%s:Enter\n", __func__);
 
-	if (spi->master->flags & SPI_MASTER_HALF_DUPLEX) {
+	if (spi->controller->flags & SPI_CONTROLLER_HALF_DUPLEX) {
 		dev_err(&spi->dev,
 				"%s: Full duplex not supported by host\n", __func__);
 		return -EIO;
@@ -1247,7 +1248,6 @@ int himax_chip_common_probe(struct spi_device *spi)
 	private_ts = ts;
 	spi->bits_per_word = 8;
 	spi->mode = SPI_MODE_3;
-	spi->chip_select = 0;
 
 	ts->spi = spi;
 	mutex_init(&(ts->spi_lock));
@@ -1299,7 +1299,7 @@ err_alloc_gbuffer_failed:
 	return ret;
 }
 
-int himax_chip_common_remove(struct spi_device *spi)
+void himax_chip_common_remove(struct spi_device *spi)
 {
 	struct himax_ts_data *ts = spi_get_drvdata(spi);
 
@@ -1330,8 +1330,6 @@ int himax_chip_common_remove(struct spi_device *spi)
 	kfree(gBuffer);
 
 	KI("%s: completed.\n", __func__);
-
-	return 0;
 }
 
 static int himax_pm_suspend(struct device *dev)

@@ -13,6 +13,7 @@
  *  GNU General Public License for more details.
  */
 
+#include <linux/pinctrl/consumer.h>
 #include "himax_inspection.h"
 #include "himax_modular.h"
 
@@ -414,12 +415,12 @@ static int himax_self_test_proc_open(struct inode *inode, struct file *file)
 	return seq_open(file, &himax_self_test_seq_ops);
 };
 
-static const struct file_operations himax_proc_self_test_ops = {
-	.owner = THIS_MODULE,
-	.open = himax_self_test_proc_open,
-	.read = seq_read,
-	.write = himax_self_test_write,
-	.release = seq_release,
+static const struct proc_ops himax_proc_self_test_ops = {
+	.proc_open = himax_self_test_proc_open,
+	.proc_read = seq_read,
+	.proc_lseek = default_llseek,
+	.proc_write = himax_self_test_write,
+	.proc_release = seq_release,
 };
 
 #ifdef HX_HIGH_SENSE
@@ -472,10 +473,10 @@ static ssize_t himax_HSEN_write(struct file *file, const char *buff,
 	return len;
 }
 
-static const struct file_operations himax_proc_HSEN_ops = {
-	.owner = THIS_MODULE,
-	.read = himax_HSEN_read,
-	.write = himax_HSEN_write,
+static const struct proc_ops himax_proc_HSEN_ops = {
+	.proc_read = himax_HSEN_read,
+	.proc_lseek = default_llseek,
+	.proc_write = himax_HSEN_write,
 };
 #endif
 
@@ -530,10 +531,10 @@ static ssize_t himax_SMWP_write(struct file *file, const char *buff,
 	return len;
 }
 
-static const struct file_operations himax_proc_SMWP_ops = {
-	.owner = THIS_MODULE,
-	.read = himax_SMWP_read,
-	.write = himax_SMWP_write,
+static const struct proc_ops himax_proc_SMWP_ops = {
+	.proc_read = himax_SMWP_read,
+	.proc_lseek = default_llseek,
+	.proc_write = himax_SMWP_write,
 };
 
 static ssize_t himax_GESTURE_read(struct file *file, char *buf,
@@ -597,10 +598,10 @@ static ssize_t himax_GESTURE_write(struct file *file, const char *buff,
 	return len;
 }
 
-static const struct file_operations himax_proc_Gesture_ops = {
-	.owner = THIS_MODULE,
-	.read = himax_GESTURE_read,
-	.write = himax_GESTURE_write,
+static const struct proc_ops himax_proc_Gesture_ops = {
+	.proc_read = himax_GESTURE_read,
+	.proc_lseek = default_llseek,
+	.proc_write = himax_GESTURE_write,
 };
 
 #ifdef HX_P_SENSOR
@@ -656,10 +657,10 @@ static ssize_t himax_psensor_write(struct file *file, const char *buff,
 	return len;
 }
 
-static const struct file_operations himax_proc_psensor_ops = {
-	.owner = THIS_MODULE,
-	.read = himax_psensor_read,
-	.write = himax_psensor_write,
+static const struct proc_ops himax_proc_psensor_ops = {
+	.proc_read = himax_psensor_read,
+	.proc_lseek = default_llseek,
+	.proc_write = himax_psensor_write,
 };
 #endif
 #endif

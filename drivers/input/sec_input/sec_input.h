@@ -12,7 +12,7 @@
 #include <kunit/test.h>
 #include <kunit/mock.h>
 #endif
-#include <asm/unaligned.h>
+#include <linux/unaligned.h>
 #include <linux/completion.h>
 #include <linux/ctype.h>
 #include <linux/delay.h>

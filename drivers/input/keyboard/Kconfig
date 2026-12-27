@@ -550,6 +550,12 @@ config KEYBOARD_PMIC8XXX
 	  To compile this driver as a module, choose M here: the module will
 	  be called pmic8xxx-keypad.
 
+config KEYBOARD_S2MPU12
+	bool "Samsung S2MPU12 power key"
+	depends on MFD_S2MPU12
+	help
+	  Power key on the S2MPU12.
+
 config KEYBOARD_SAMSUNG
 	tristate "Samsung keypad support"
 	depends on HAS_IOMEM && HAVE_CLK

@@ -19,6 +19,8 @@
 #endif
 
 #ifdef SUPPORT_FW_SIGNED
+#include <linux/fs.h>
+#include <linux/vmalloc.h>
 #include <linux/spu-verify.h>
 #endif
 
@@ -210,7 +212,6 @@ static int hx_test_data_pop_out(char *rslt_buf, char *filepath)
 {
 	struct file *raw_file = NULL;
 //	struct filename *vts_name = NULL;
-	mm_segment_t fs;
 	loff_t pos = 0;
 	int ret_val = NO_ERR;
 
@@ -237,15 +238,11 @@ static int hx_test_data_pop_out(char *rslt_buf, char *filepath)
 		}
 	}
 
-	fs = get_fs();
-//	set_fs(get_ds());
-	set_fs(KERNEL_DS);
-	vfs_write(raw_file, rslt_buf,
+	kernel_write(raw_file, rslt_buf,
 		 g_1kind_raw_size * HX_CRITERIA_ITEM * sizeof(char), &pos);
 
 	filp_close(raw_file, NULL);
 
-	set_fs(fs);
 
 SAVE_DATA_ERR:
 	I("%s: End!\n", __func__);
@@ -1873,7 +1870,7 @@ static int himax_parse_test_file(const struct firmware *file_entry)
 	while (g_hx_head_str[i]) {
 		/*compose header string of .dri file*/
 		for (j = 0; j < 2; j++) {
-			strlcpy(str[j], "[", sizeof(str[j]));
+			strscpy(str[j], "[", sizeof(str[j]));
 			strlcat(str[j], g_hx_head_str[i], sizeof(str[j]));
 			strlcat(str[j], str_tail[j], sizeof(str[j]));
 			/*I("%s string[%d] : %s\n", __func__, j, str[j]);*/
@@ -2913,7 +2910,7 @@ static int himax_fw_update_from_storage(bool signing, const char *file_path)
 
 	release_firmware(firmware);
 
-	input_err(true, private_ts->dev, "%s: ret\n", __func__, ret);
+	input_err(true, private_ts->dev, "%s: ret %d\n", __func__, ret);
 
 	g_core_fp.fp_reload_disable(0);
 	g_core_fp.fp_read_FW_ver();
@@ -5922,7 +5919,7 @@ static ssize_t read_support_feature(struct device *dev,
 	if (ts->pdata->prox_lp_scan_enabled)
 		feature |= INPUT_FEATURE_ENABLE_PROX_LP_SCAN_ENABLED;
 
-	input_info(true, ts->dev, "%s: %d%s%s\n",
+	input_info(true, ts->dev, "%s: %d%s%s%s\n",
 			__func__, feature,
 			feature & INPUT_FEATURE_ENABLE_SETTINGS_AOT ? " aot" : "",
 			feature & INPUT_FEATURE_ENABLE_SYSINPUT_ENABLED ? " SE" : "",

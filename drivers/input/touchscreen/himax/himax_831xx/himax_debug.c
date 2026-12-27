@@ -78,7 +78,7 @@ uint8_t sel_type = 0x0D;
 char buf_tmp[BUF_SIZE] = {0};
 uint8_t *reg_read_data;
 
-struct timespec timeStart, timeEnd, timeDelta;
+struct timespec64 timeStart, timeEnd, timeDelta;
 int g_switch_mode;
 /*
  *	Segment : Himax PROC Debug Function
@@ -185,9 +185,9 @@ static ssize_t himax_vendor_read(struct file *file, char *buf,
 	return ret;
 }
 
-static const struct file_operations himax_proc_vendor_ops = {
-	.owner = THIS_MODULE,
-	.read = himax_vendor_read,
+static const struct proc_ops himax_proc_vendor_ops = {
+	.proc_read = himax_vendor_read,
+	.proc_lseek = default_llseek,
 };
 
 static ssize_t himax_attn_read(char *buf, size_t len)
@@ -777,12 +777,12 @@ void himax_log_touch_event(struct himax_ts_data *ts, int start)
 void himax_log_touch_int_devation(int touched)
 {
 	if (touched == HX_FINGER_ON) {
-		getnstimeofday(&timeStart);
+		ktime_get_real_ts64(&timeStart);
 		/* I(" Irq start time = %ld.%06ld s\n",
 		 * timeStart.tv_sec, timeStart.tv_nsec/1000);
 		 */
 	} else if (touched == HX_FINGER_LEAVE) {
-		getnstimeofday(&timeEnd);
+		ktime_get_real_ts64(&timeEnd);
 		timeDelta.tv_nsec =
 		  (timeEnd.tv_sec * 1000000000 + timeEnd.tv_nsec) -
 		  (timeStart.tv_sec * 1000000000 + timeStart.tv_nsec);
@@ -1368,11 +1368,11 @@ static int himax_diag_stack_open(struct inode *inode, struct file *file)
 	return seq_open(file, &himax_diag_stack_ops);
 };
 
-static const struct file_operations himax_proc_stack_ops = {
-	.owner = THIS_MODULE,
-	.open = himax_diag_stack_open,
-	.read = seq_read,
-	.release = seq_release,
+static const struct proc_ops himax_proc_stack_ops = {
+	.proc_open = himax_diag_stack_open,
+	.proc_read = seq_read,
+	.proc_lseek = default_llseek,
+	.proc_release = seq_release,
 };
 
 static int himax_sram_read(struct seq_file *s, void *v, uint8_t rs)
@@ -1423,11 +1423,11 @@ static int himax_diag_iir_open(struct inode *inode, struct file *file)
 	return seq_open(file, &himax_diag_iir_ops);
 };
 
-static const struct file_operations himax_proc_iir_ops = {
-	.owner = THIS_MODULE,
-	.open = himax_diag_iir_open,
-	.read = seq_read,
-	.release = seq_release,
+static const struct proc_ops himax_proc_iir_ops = {
+	.proc_open = himax_diag_iir_open,
+	.proc_read = seq_read,
+	.proc_lseek = default_llseek,
+	.proc_release = seq_release,
 };
 
 static int himax_diag_dc_read(struct seq_file *s, void *v)
@@ -1446,11 +1446,11 @@ static int himax_diag_dc_open(struct inode *inode, struct file *file)
 	return seq_open(file, &himax_diag_dc_ops);
 };
 
-static const struct file_operations himax_proc_dc_ops = {
-	.owner = THIS_MODULE,
-	.open = himax_diag_dc_open,
-	.read = seq_read,
-	.release = seq_release,
+static const struct proc_ops himax_proc_dc_ops = {
+	.proc_open = himax_diag_dc_open,
+	.proc_read = seq_read,
+	.proc_lseek = default_llseek,
+	.proc_release = seq_release,
 };
 
 static int himax_diag_bank_read(struct seq_file *s, void *v)
@@ -1469,11 +1469,11 @@ static int himax_diag_bank_open(struct inode *inode, struct file *file)
 	return seq_open(file, &himax_diag_bank_ops);
 };
 
-static const struct file_operations himax_proc_bank_ops = {
-	.owner = THIS_MODULE,
-	.open = himax_diag_bank_open,
-	.read = seq_read,
-	.release = seq_release,
+static const struct proc_ops himax_proc_bank_ops = {
+	.proc_open = himax_diag_bank_open,
+	.proc_read = seq_read,
+	.proc_lseek = default_llseek,
+	.proc_release = seq_release,
 };
 
 static ssize_t himax_reset_write(char *buf, size_t len)
@@ -1744,11 +1744,11 @@ static int himax_flash_dump_proc_open(struct inode *inode, struct file *file)
 	return seq_open(file, &himax_flash_dump_seq_ops);
 };
 
-static const struct file_operations himax_proc_flash_ops = {
-	.owner = THIS_MODULE,
-	.open = himax_flash_dump_proc_open,
-	.read = seq_read,
-	.write = himax_proc_flash_write,
+static const struct proc_ops himax_proc_flash_ops = {
+	.proc_open = himax_flash_dump_proc_open,
+	.proc_read = seq_read,
+	.proc_lseek = default_llseek,
+	.proc_write = himax_proc_flash_write,
 };
 
 void himax_ts_flash_func(void)
@@ -2493,10 +2493,10 @@ ENDFUCTION:
 	return len;
 }
 
-static const struct file_operations himax_proc_debug_ops = {
-	.owner = THIS_MODULE,
-	.read = himax_debug_read,
-	.write = himax_debug_write,
+static const struct proc_ops himax_proc_debug_ops = {
+	.proc_read = himax_debug_read,
+	.proc_lseek = default_llseek,
+	.proc_write = himax_debug_write,
 };
 
 static void himax_himax_data_init(void)

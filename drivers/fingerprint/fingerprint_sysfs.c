@@ -37,7 +37,7 @@ int fingerprint_register(struct device *dev, void *drvdata,
 	int ret = 0;
 
 	if (!fingerprint_class) {
-		fingerprint_class = class_create(THIS_MODULE, "fingerprint");
+		fingerprint_class = class_create("fingerprint");
 		if (IS_ERR(fingerprint_class))
 			return PTR_ERR(fingerprint_class);
 	}
@@ -78,7 +78,7 @@ EXPORT_SYMBOL_GPL(destroy_fingerprint_class);
 static int __init fingerprint_class_init(void)
 {
 	pr_info("%s\n", __func__);
-	fingerprint_class = class_create(THIS_MODULE, "fingerprint");
+	fingerprint_class = class_create("fingerprint");
 
 	if (IS_ERR(fingerprint_class)) {
 		pr_err("%s, create fingerprint_class is failed.(err=%d)\n",

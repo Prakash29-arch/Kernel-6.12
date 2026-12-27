@@ -26,7 +26,7 @@
 #include <linux/workqueue.h>
 #include <linux/gpio.h>
 #include <linux/of_platform.h>
-#include <linux/of_gpio.h>
+#include <linux/of.h>
 #include <linux/of_irq.h>
 #include <linux/spinlock.h>
 #include <linux/sysfs.h>
@@ -82,7 +82,7 @@ struct power_keys_drvdata {
 	u32 press_cnt;
 	bool resume_state;
 #endif
-	struct power_button_data button_data[0];
+	struct power_button_data button_data[];
 };
 
 /*
@@ -593,6 +593,12 @@ static irqreturn_t power_keys_falling_irq_handler(int irq, void *dev_id)
 	/* TO DO: consider the flexibiliy */
 	struct power_button_data *bdata = &ddata->button_data[0];
 
+	/*
+	 * Both edges can come out of one interrupt of the power chip. Let the
+	 * press go out first, or a short press would be lost.
+	 */
+	flush_delayed_work(&bdata->key_work);
+
 	bdata->key_pressed = false;
 	bdata->isr_status = true;
 	power_key_last_state = 0;
@@ -667,7 +673,7 @@ static struct power_keys_platform_data *power_keys_get_devtree_pdata(
 		goto err_out;
 	}
 
-	key_node = of_find_node_by_name(p_node, "s2mpu12-keys");
+	key_node = of_get_child_by_name(p_node, "s2mpu12-keys");
 	if (!key_node) {
 		dev_err(dev, "could not find s2mpu12-keys sub-node\n");
 		error = -ENOENT;
@@ -725,7 +731,7 @@ err_out:
 
 
 
-static struct of_device_id power_keys_of_match[] = {
+static const struct of_device_id power_keys_of_match[] = {
 	{ .compatible = "s2mpu12-power-keys", },
 	{ },
 };
@@ -743,12 +749,10 @@ power_keys_get_devtree_pdata(struct s2mpu12_dev *mfd_dev)
 
 static void power_remove_key(struct power_button_data *bdata)
 {
-	free_irq(bdata->irq, bdata);
-	if (bdata->timer_debounce)
-		del_timer_sync(&bdata->timer);
+	/* No timer, GPIO or interrupt of its own: PWRON interrupts are devm ones */
 	cancel_delayed_work_sync(&bdata->key_work);
-	if (gpio_is_valid(bdata->button->gpio))
-		gpio_free(bdata->button->gpio);
+	if (bdata->irq_wqueue)
+		destroy_workqueue(bdata->irq_wqueue);
 }
 
 static int power_keys_probe(struct platform_device *pdev)
@@ -788,12 +792,13 @@ static int power_keys_probe(struct platform_device *pdev)
 	input->id.version	= 0x0100;
 
 	/* allocate driver data */
-	ddata = kzalloc(sizeof(*ddata) +
+	ddata = devm_kzalloc(dev, sizeof(*ddata) +
 			pdata->nbuttons * sizeof(struct power_button_data),
 			GFP_KERNEL);
 	if (!ddata) {
 		dev_err(dev, "failed to allocate ddata.\n");
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto fail1;
 	}
 
 	ddata->dev	= dev;
@@ -823,7 +828,8 @@ static int power_keys_probe(struct platform_device *pdev)
 		bdata->irq_wqueue = create_singlethread_workqueue("s2mpu12-key-wqueue");
 		if (!bdata->irq_wqueue) {
 			pr_err("%s: fail to create workqueue\n", __func__);
-			goto fail1;
+			ret = -ENOMEM;
+			goto fail2;
 		}
 		INIT_DELAYED_WORK(&bdata->key_work, s2mpu12_keys_work_func);
 
@@ -838,7 +844,7 @@ static int power_keys_probe(struct platform_device *pdev)
 	if (ret < 0) {
 		dev_err(dev, "%s() fail to request pwron-r in IRQ: %d: %d\n",
 				__func__, ddata->irq_pwronr, ret);
-		goto fail1;
+		goto fail2;
 	}
 
 	ret = devm_request_threaded_irq(&pdev->dev, ddata->irq_pwronf, NULL,
@@ -846,7 +852,7 @@ static int power_keys_probe(struct platform_device *pdev)
 	if (ret < 0) {
 		dev_err(dev, "%s() fail to request pwron-f in IRQ: %d: %d\n",
 				__func__, ddata->irq_pwronf, ret);
-		goto fail1;
+		goto fail2;
 	}
 
 	ret = sysfs_create_group(&dev->kobj, &power_keys_attr_group);
@@ -869,14 +875,15 @@ static int power_keys_probe(struct platform_device *pdev)
 	}
 #endif
 
+	/* before the console opens the key, its first report needs this */
+	device_init_wakeup(dev, wakeup);
+
 	ret = input_register_device(input);
 	if (ret) {
 		dev_err(dev, "Unable to register input device, error: %d\n",
 			ret);
 		goto fail3;
 	}
-
-	device_init_wakeup(dev, wakeup);
 
 #if IS_ENABLED(CONFIG_SLEEP_MONITOR)
 	ddata->resume_state = true;
@@ -891,13 +898,11 @@ static int power_keys_probe(struct platform_device *pdev)
 	return 0;
 
  fail3:
+	device_init_wakeup(dev, 0);
 	sysfs_remove_group(&dev->kobj, &power_keys_attr_group);
  fail2:
 	while (--i >= 0) {
 		struct power_button_data *bdata = &ddata->button_data[i];
-
-		if (bdata->workqueue)
-			destroy_workqueue(bdata->workqueue);
 
 		power_remove_key(bdata);
 	}
@@ -905,7 +910,6 @@ static int power_keys_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, NULL);
  fail1:
 	input_free_device(input);
-	kfree(ddata);
 	/* If we have no platform data, we allocated pdata dynamically. */
 	if (!dev_get_platdata(dev))
 		kfree(pdata);
@@ -913,7 +917,7 @@ static int power_keys_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int power_keys_remove(struct platform_device *pdev)
+static void power_keys_remove(struct platform_device *pdev)
 {
 	struct power_keys_drvdata *ddata = platform_get_drvdata(pdev);
 	struct input_dev *input = ddata->input;
@@ -926,11 +930,12 @@ static int power_keys_remove(struct platform_device *pdev)
 
 	device_init_wakeup(&pdev->dev, 0);
 
+	/* devm frees them after the work queue is gone */
+	disable_irq(ddata->irq_pwronr);
+	disable_irq(ddata->irq_pwronf);
+
 	for (i = 0; i < ddata->pdata->nbuttons; i++) {
 		struct power_button_data *bdata = &ddata->button_data[i];
-
-		if (bdata->workqueue)
-			destroy_workqueue(bdata->workqueue);
 
 		power_remove_key(bdata);
 	}
@@ -941,9 +946,6 @@ static int power_keys_remove(struct platform_device *pdev)
 	if (!dev_get_platdata(&pdev->dev))
 		kfree(ddata->pdata);
 
-	kfree(ddata);
-
-	return 0;
 }
 
 #if IS_ENABLED(CONFIG_PM_SLEEP)
@@ -1013,7 +1015,6 @@ static struct platform_driver power_keys_device_driver = {
 	.remove		= power_keys_remove,
 	.driver		= {
 		.name	= "s2mpu12-power-keys",
-		.owner	= THIS_MODULE,
 		.pm	= &power_keys_pm_ops,
 		.of_match_table = of_match_ptr(power_keys_of_match),
 	}

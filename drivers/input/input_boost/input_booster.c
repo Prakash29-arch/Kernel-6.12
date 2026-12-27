@@ -1,4 +1,5 @@
 #define ITAG " [Input Booster] "
+#include <linux/of.h>
 #include <linux/input/input_booster.h>
 
 #include <linux/random.h>
@@ -20,7 +21,7 @@ struct workqueue_struct *ib_handle_highwq;
 
 int total_ib_cnt;
 int ib_init_succeed;
-int u_ib_mode;
+unsigned int u_ib_mode;
 
 int level_value = IB_MAX;
 
@@ -50,11 +51,74 @@ int trigger_cnt;
 int send_ev_enable;
 
 struct t_ib_info* find_release_ib(int dev_type, int key_id);
-struct t_ib_info* create_ib_instance(struct t_ib_trigger* p_IbTrigger, int uniqId);
+struct t_ib_info* create_ib_instance(struct t_ib_trigger* p_IbTrigger, int uniqId,
+	struct t_ib_device_tree *ib_dt);
 bool is_validate_uniqid(unsigned int uniq_id);
 struct t_ib_target* find_update_target(int uniq_id, int res_id);
 long get_qos_value(int res_id);
 void remove_ib_instance(struct t_ib_info* ib);
+
+/*
+ * The A18's booster modes. Android tells what the screen is used for: with the
+ * keyboard open a touch only gets a short CPU boost, in games several fingers
+ * get none (the game mode has its own), and touch boosts can be off altogether.
+ * The A18 has this in its device tree; the A13's table comes from the phone's
+ * own dtbo, which only knows the default mode, so the values stand here.
+ */
+#define IB_TYPE_TOUCH		2
+#define IB_TYPE_MULTITOUCH	3
+#define IB_RES_CPU		1	/* CLUSTER1 */
+#define IB_SIP_CPU_FREQ		1152000
+#define IB_SIP_HEAD_TIME	170
+
+static struct t_ib_device_tree ib_sip_touch = {
+	.label = "sip_touch",
+	.type = IB_TYPE_TOUCH,
+	.head_time = IB_SIP_HEAD_TIME,
+};
+
+/* returns the boost for an event, NULL: none in this mode */
+static struct t_ib_device_tree *ib_mode_dt(int dev_type)
+{
+	if (IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_MODE)) {
+		switch (READ_ONCE(u_ib_mode)) {
+		case IB_MODE_DISABLE:
+			if (dev_type == IB_TYPE_TOUCH)
+				return NULL;
+			break;
+		case IB_MODE_SIP:
+			if (dev_type == IB_TYPE_TOUCH && ib_sip_touch.res)
+				return &ib_sip_touch;
+			break;
+		case IB_MODE_GAME:
+			if (dev_type == IB_TYPE_MULTITOUCH)
+				return NULL;
+			break;
+		}
+	}
+
+	return &ib_device_trees[dev_type];
+}
+
+static void ib_mode_init(void)
+{
+	struct t_ib_res_info *res;
+	int i;
+
+	if (!IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_MODE) ||
+	    max_resource_count <= IB_RES_CPU)
+		return;
+
+	res = kcalloc(max_resource_count, sizeof(*res), GFP_KERNEL);
+	if (!res)
+		return;
+
+	for (i = 0; i < max_resource_count; i++)
+		res[i].res_id = i;
+	res[IB_RES_CPU].label = "CPU";
+	res[IB_RES_CPU].head_value = IB_SIP_CPU_FREQ;
+	ib_sip_touch.res = res;
+}
 
 void trigger_input_booster(struct work_struct *work)
 {
@@ -72,6 +136,13 @@ void trigger_input_booster(struct work_struct *work)
 
 	// Input booster On/Off handling
 	if (p_IbTrigger->event_type == BOOSTER_ON) {
+		/* read once, the mode can change meanwhile */
+		struct t_ib_device_tree *ib_dt = ib_mode_dt(p_IbTrigger->dev_type);
+
+		if (ib_dt == NULL) {
+			mutex_unlock(&trigger_ib_lock);
+			return;
+		}
 
 		if (find_release_ib(p_IbTrigger->dev_type, p_IbTrigger->key_id) != NULL) {
 			pr_err(ITAG" IB Trigger :: ib already exist. Key(%d)", p_IbTrigger->key_id);
@@ -89,9 +160,9 @@ void trigger_input_booster(struct work_struct *work)
 		} while (!is_validate_uniqid(uniq_id));
 
 		// Make ib instance with all needed factor.
-		ib = create_ib_instance(p_IbTrigger, uniq_id);
+		ib = create_ib_instance(p_IbTrigger, uniq_id, ib_dt);
 
-		pr_info(ITAG" IB Trigger Press :: IB Uniq Id(%d)", uniq_id);
+		pr_debug(ITAG" IB Trigger Press :: IB Uniq Id(%d)", uniq_id);
 
 		if (ib == NULL) {
 			mutex_unlock(&trigger_ib_lock);
@@ -104,7 +175,7 @@ void trigger_input_booster(struct work_struct *work)
 		// When create ib instance, insert resource info in qos list with value 0.
 		for (res_type = 0; res_type < allowed_res_count; res_type++) {
 			if (allowed_resources[res_type] > max_resource_count) {
-				pr_err(ITAG" allow res num exceeds over max res count",
+				pr_err(ITAG" allow res num %d exceeds over max res count",
 					allowed_resources[res_type]);
 				continue;
 			}
@@ -136,7 +207,7 @@ void trigger_input_booster(struct work_struct *work)
 
 		mutex_lock(&mem_lock);
 		if (ib == NULL) {
-			pr_err(ITAG" IB is null on release");
+			pr_debug(ITAG" IB is null on release");
 			mutex_unlock(&mem_lock);
 			mutex_unlock(&sip_rel_lock);
 			mutex_unlock(&trigger_ib_lock);
@@ -145,7 +216,7 @@ void trigger_input_booster(struct work_struct *work)
 		mutex_unlock(&mem_lock);
 
 		mutex_lock(&ib->lock);
-		pr_info(ITAG" IB Trigger Release :: Uniq ID(%d)", ib->uniq_id);
+		pr_debug(ITAG" IB Trigger Release :: Uniq ID(%d)", ib->uniq_id);
 		ib->rel_flag = FLAG_ON;
 		if(ib->ib_dt->tail_time == 0) {
 			pr_booster(" IB tail time is 0");
@@ -175,11 +246,13 @@ void trigger_input_booster(struct work_struct *work)
 
 }
 
-struct t_ib_info* create_ib_instance(struct t_ib_trigger* p_IbTrigger, int uniqId)
+struct t_ib_info* create_ib_instance(struct t_ib_trigger* p_IbTrigger, int uniqId,
+	struct t_ib_device_tree *ib_dt)
 {
-	struct t_ib_info* ib = kmalloc(sizeof(struct t_ib_info), GFP_KERNEL);
 	int dev_type = p_IbTrigger->dev_type;
+	struct t_ib_info* ib;
 
+	ib = kmalloc(sizeof(struct t_ib_info), GFP_KERNEL);
 	if (ib == NULL)
 		return NULL;
 
@@ -189,7 +262,7 @@ struct t_ib_info* create_ib_instance(struct t_ib_trigger* p_IbTrigger, int uniqI
 	ib->rel_flag = FLAG_OFF;
 	ib->isHeadFinished = 0;
 
-	ib->ib_dt = &ib_device_trees[dev_type];
+	ib->ib_dt = ib_dt;
 
 	INIT_WORK(&ib->ib_state_work[IB_HEAD], press_state_func);
 	INIT_DELAYED_WORK(&ib->ib_timeout_work[IB_HEAD], press_timeout_func);
@@ -265,7 +338,7 @@ void press_state_func(struct work_struct* work)
 
 	struct t_ib_info* target_ib = container_of(work, struct t_ib_info, ib_state_work[IB_HEAD]);
 
-	pr_info(ITAG" Press State Func :::: Unique_Id(%d)", target_ib->uniq_id);
+	pr_debug(ITAG" Press State Func :::: Unique_Id(%d)", target_ib->uniq_id);
 
 	// Get_Res_List(head) and update head value.
 	for (res_type = 0; res_type < allowed_res_count; res_type++) {
@@ -306,7 +379,7 @@ void press_timeout_func(struct work_struct* work)
 	if (!target_ib)
 		return;
 
-	pr_info(ITAG" Press Timeout Func :::: Unique_Id(%d) Tail_Time(%d)",
+	pr_debug(ITAG" Press Timeout Func :::: Unique_Id(%d) Tail_Time(%d)",
 		target_ib->uniq_id, target_ib->ib_dt->tail_time);
 
 	int res_type;
@@ -325,6 +398,9 @@ void press_timeout_func(struct work_struct* work)
 		for (res_type = 0; res_type < allowed_res_count; res_type++) {
 			res = target_ib->ib_dt->res[allowed_resources[res_type]];
 
+			if (res.head_value == 0)
+				continue;
+
 			tv = find_update_target(target_ib->uniq_id, res.res_id);
 			if (tv == NULL) {
 				pr_err(ITAG" Press Timeout Func :::: %d's TV No Exist(%d)",
@@ -335,8 +411,7 @@ void press_timeout_func(struct work_struct* work)
 			spin_lock(&write_qos_lock);
 			list_del_rcu(&(tv->list));
 			spin_unlock(&write_qos_lock);
-			synchronize_rcu();
-			kfree(tv);
+			kfree_rcu(tv, rcu);
 			tv = NULL;
 
 			rcu_read_lock();
@@ -383,7 +458,7 @@ void release_state_func(struct work_struct* work)
 
 	target_ib->isHeadFinished = 1;
 
-	pr_info(ITAG" Release State Func :::: Unique_Id(%d) Rel_Flag(%d)",
+	pr_debug(ITAG" Release State Func :::: Unique_Id(%d) Rel_Flag(%d)",
 		target_ib->uniq_id, target_ib->rel_flag);
 
 	for (res_type = 0; res_type < allowed_res_count; res_type++) {
@@ -436,10 +511,13 @@ void release_timeout_func(struct work_struct* work)
 	if(!target_ib)
 		return;
 
-	pr_info(ITAG" Release Timeout Func :::: Unique_Id(%d)", target_ib->uniq_id);
+	pr_debug(ITAG" Release Timeout Func :::: Unique_Id(%d)", target_ib->uniq_id);
 	mutex_lock(&sip_rel_lock);
 	for (res_type = 0; res_type < allowed_res_count; res_type++) {
 		res = target_ib->ib_dt->res[allowed_resources[res_type]];
+
+		if (res.head_value == 0)
+			continue;
 
 		tv = find_update_target(target_ib->uniq_id, res.res_id);
 		if (tv == NULL) {
@@ -454,8 +532,7 @@ void release_timeout_func(struct work_struct* work)
 		spin_lock(&write_qos_lock);
 		list_del_rcu(&(tv->list));
 		spin_unlock(&write_qos_lock);
-		synchronize_rcu();
-		kfree(tv);
+		kfree_rcu(tv, rcu);
 		tv = NULL;
 
 		rcu_read_lock();
@@ -542,7 +619,7 @@ void remove_ib_instance(struct t_ib_info* target_ib)
 		list_del_rcu(&(target_ib->list));
 		spin_unlock(&write_ib_lock);
 		synchronize_rcu();
-		pr_info(ITAG" Del Ib Instance's Id : %d", target_ib->uniq_id);
+		pr_debug(ITAG" Del Ib Instance's Id : %d", target_ib->uniq_id);
 		mutex_lock(&mem_lock);
 		if (target_ib != NULL) {
 			kfree(target_ib);
@@ -567,6 +644,9 @@ void ib_auto_test(int type, int code, int val)
 //+++++++++++++++++++++++++++++++++++++++++++++++  STRUCT & VARIABLE FOR SYSFS  +++++++++++++++++++++++++++++++++++++++++++++++//
 SYSFS_CLASS(enable_event, (buf, "%u\n", enable_event), 1)
 SYSFS_CLASS(debug_level, (buf, "%u\n", debug_level), 1)
+#if IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_MODE)
+SYSFS_CLASS(ib_mode_state, (buf, "%u\n", ib_mode_state), 1)
+#endif
 SYSFS_CLASS(sendevent, (buf, "%d\n", sendevent), 3)
 HEAD_TAIL_SYSFS_DEVICE(head)
 HEAD_TAIL_SYSFS_DEVICE(tail)
@@ -620,7 +700,7 @@ int parse_dtsi_str(struct device_node *np, const char *target_node, void *target
 	else
 		str_target_arr_ptr = (char *)target_arr;
 
-	prop_size = strlcpy(prop_str, full_str, sizeof(char)*100);
+	prop_size = strscpy(prop_str, full_str, sizeof(char)*100);
 	prop_pointer = prop_str;
 	token = strsep(&prop_pointer, ",");
 
@@ -795,7 +875,7 @@ void input_booster_init(void)
 
 	for (i = 0; i < result; i++) {
 		if (allowed_resources[i] >= max_resource_count) {
-			pr_err(ITAG" allow res index exceeds over max res count",
+			pr_err(ITAG" allow res index %d exceeds over max res count",
 				allowed_resources[i]);
 			goto out;
 		}
@@ -821,6 +901,8 @@ void input_booster_init(void)
 		pr_err(ITAG" release value parse fail :: overceed max value");
 		goto out;
 	}
+
+	ib_mode_init();
 
 	struct device_node* cnp;
 
@@ -909,7 +991,7 @@ out:
 		struct class* sysfs_class;
 		int ret;
 		int ib_type;
-		sysfs_class = class_create(THIS_MODULE, "input_booster");
+		sysfs_class = class_create("input_booster");
 
 		if (IS_ERR(sysfs_class)) {
 			pr_err(ITAG" Failed to create class\n");
@@ -918,6 +1000,9 @@ out:
 		if (ib_init_succeed) {
 			INIT_SYSFS_CLASS(enable_event)
 			INIT_SYSFS_CLASS(debug_level)
+#if IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_MODE)
+			INIT_SYSFS_CLASS(ib_mode_state)
+#endif
 			INIT_SYSFS_CLASS(sendevent)
 
 			for (ib_type = 0; ib_type < ndevice_in_dt; ib_type++) {

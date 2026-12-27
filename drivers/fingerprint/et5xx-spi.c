@@ -14,6 +14,7 @@
 #include "fingerprint.h"
 #include "et5xx.h"
 
+#include <linux/of.h>
 #include <linux/kernel.h>
 #include <linux/fs.h>
 #include <linux/init.h>
@@ -27,7 +28,7 @@
 #include <linux/cdev.h>
 #include <linux/miscdevice.h>
 #include <linux/gpio.h>
-#include <linux/of_gpio.h>
+#include <linux/of_gpio_legacy.h>
 #include <linux/sysfs.h>
 #include <linux/pinctrl/consumer.h>
 #include "../pinctrl/core.h"
@@ -175,6 +176,22 @@ static void et5xx_pin_control(struct et5xx_data *etspi,
 	}
 }
 
+/* counts only this driver's own use: at boot the supply may be on without it */
+static int et5xx_set_supply(struct et5xx_data *etspi, bool on)
+{
+	int rc;
+
+	if (etspi->ldo_enabled == on)
+		return 0;
+
+	rc = on ? regulator_enable(etspi->regulator_3p3) :
+		  regulator_disable(etspi->regulator_3p3);
+	if (!rc)
+		etspi->ldo_enabled = on;
+
+	return rc;
+}
+
 static void et5xx_power_set(struct et5xx_data *etspi, int status)
 {
 	int rc = 0;
@@ -196,24 +213,10 @@ static void et5xx_power_set(struct et5xx_data *etspi, int status)
 		}
 	} else if (etspi->regulator_3p3 != NULL) {
 		pr_info("regulator, status %d\n", status);
-		if (status == 1) {
-			if (regulator_is_enabled(etspi->regulator_3p3) == 0) {
-				rc = regulator_enable(etspi->regulator_3p3);
-				if (rc)
-					pr_err("regulator enable failed, rc=%d\n", rc);
-				else
-					etspi->ldo_enabled = 1;
-			} else
-				pr_info("regulator is already enabled\n");
-		} else if (status == 0) {
-			if (regulator_is_enabled(etspi->regulator_3p3)) {
-				rc = regulator_disable(etspi->regulator_3p3);
-				if (rc)
-					pr_err("regulator disable failed, rc=%d\n", rc);
-				else
-					etspi->ldo_enabled = 0;
-			} else
-				pr_info("regulator is already disabled\n");
+		if (status == 0 || status == 1) {
+			rc = et5xx_set_supply(etspi, status);
+			if (rc)
+				pr_err("can't switch the supply to %d, rc=%d\n", status, rc);
 		} else {
 			pr_err("can't support this value. %d\n", status);
 		}
@@ -614,6 +617,20 @@ static int et5xx_open(struct inode *inode, struct file *filp)
 	return retval;
 }
 
+/*
+ * The fingerprint service normally frees the interrupt and cuts the power by
+ * ioctl. If it dies it cannot, and the next one starts with a powered sensor.
+ */
+static void et5xx_quiesce(struct et5xx_data *etspi)
+{
+	if (etspi->drdy_irq_flag != DRDY_IRQ_DISABLE)
+		et5xx_Interrupt_Free(etspi);
+
+	mutex_lock(&etspi->buf_lock);
+	et5xx_power_control(etspi, 0);
+	mutex_unlock(&etspi->buf_lock);
+}
+
 static int et5xx_release(struct inode *inode, struct file *filp)
 {
 	struct et5xx_data *etspi;
@@ -629,6 +646,8 @@ static int et5xx_release(struct inode *inode, struct file *filp)
 #ifndef ENABLE_SENSORS_FPRINT_SECURE
 		int	dofree;
 #endif
+
+		et5xx_quiesce(etspi);
 
 		kfree(etspi->buf);
 		etspi->buf = NULL;
@@ -756,6 +775,20 @@ void et5xx_platformUninit(struct et5xx_data *etspi)
 	}
 }
 
+/*
+ * The PMIC may start after this driver. regulator_get() would then hand out a
+ * dummy supply and the sensor would stay without power, so wait for the real one.
+ */
+static struct regulator *et5xx_get_supply(struct device *dev, const char *name)
+{
+	struct regulator *supply = regulator_get_optional(dev, name);
+
+	if (supply == ERR_PTR(-ENODEV))
+		supply = ERR_PTR(-EPROBE_DEFER);
+
+	return supply;
+}
+
 static int et5xx_parse_dt(struct device *dev, struct et5xx_data *etspi)
 {
 	struct device_node *np = dev->of_node;
@@ -795,12 +828,12 @@ static int et5xx_parse_dt(struct device *dev, struct et5xx_data *etspi)
 		pr_info("not use btp_regulator\n");
 		etspi->btp_vdd = NULL;
 	} else {
-		etspi->regulator_3p3 = regulator_get(dev, etspi->btp_vdd);
-		if (IS_ERR(etspi->regulator_3p3) ||
-				(etspi->regulator_3p3) == NULL) {
-			pr_info("fail to get regulator_3p3\n");
+		etspi->regulator_3p3 = et5xx_get_supply(dev, etspi->btp_vdd);
+		if (IS_ERR(etspi->regulator_3p3)) {
+			retval = dev_err_probe(dev, PTR_ERR(etspi->regulator_3p3),
+					"no supply %s\n", etspi->btp_vdd);
 			etspi->regulator_3p3 = NULL;
-			return -EINVAL;
+			return retval;
 		}
 		pr_info("btp_regulator ok\n");
 	}
@@ -865,7 +898,6 @@ static const struct file_operations et5xx_fops = {
 	.compat_ioctl = et5xx_compat_ioctl,
 	.open = et5xx_open,
 	.release = et5xx_release,
-	.llseek = no_llseek,
 	.poll = et5xx_fps_interrupt_poll
 };
 
@@ -1032,6 +1064,17 @@ static ssize_t resetcnt_store(struct device *dev,
 	return size;
 }
 
+/*
+ * The fingerprint service in the A14's vendor partition reads "position", which
+ * its own sensor driver (gw3x) has. 1 is the side key on both phones.
+ */
+static ssize_t position_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%d\n", 1);
+}
+
+static DEVICE_ATTR_RO(position);
 static DEVICE_ATTR_RO(bfs_values);
 static DEVICE_ATTR_RO(type_check);
 static DEVICE_ATTR_RO(vendor);
@@ -1047,6 +1090,7 @@ static struct device_attribute *fp_attrs[] = {
 	&dev_attr_name,
 	&dev_attr_adm,
 	&dev_attr_intcnt,
+	&dev_attr_position,
 	&dev_attr_resetcnt,
 	NULL,
 };
@@ -1299,13 +1343,12 @@ static int et5xx_remove_common(struct device *dev)
 }
 
 #ifndef ENABLE_SENSORS_FPRINT_SECURE
-static int et5xx_remove(struct spi_device *spi) {
+static void et5xx_remove(struct spi_device *spi) {
 	et5xx_remove_common(&spi->dev);
 #else
-static int et5xx_remove(struct platform_device *pdev) {
+static void et5xx_remove(struct platform_device *pdev) {
 	et5xx_remove_common(&pdev->dev);
 #endif
-	return 0;
 }
 
 static int et5xx_pm_suspend(struct device *dev)
@@ -1370,7 +1413,7 @@ static int __init et5xx_init(void)
 		return retval;
 	}
 
-	et5xx_class = class_create(THIS_MODULE, "egis_fingerprint");
+	et5xx_class = class_create("egis_fingerprint");
 	if (IS_ERR(et5xx_class)) {
 		pr_err("class_create error.\n");
 		unregister_chrdev(ET5XX_MAJOR, et5xx_spi_driver.driver.name);

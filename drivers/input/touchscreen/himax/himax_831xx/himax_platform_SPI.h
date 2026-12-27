@@ -174,7 +174,7 @@ extern uint8_t himax_int_gpio_read(int pinnum);
 
 extern int himax_gpio_power_config(struct himax_i2c_platform_data *pdata);
 void himax_gpio_power_deconfig(struct himax_i2c_platform_data *pdata);
-int himax_chip_common_remove(struct spi_device *spi);
+void himax_chip_common_remove(struct spi_device *spi);
 
 #if !IS_ENABLED(CONFIG_DISPLAY_SAMSUNG)
 extern unsigned int lcdtype;

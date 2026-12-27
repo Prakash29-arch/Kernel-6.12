@@ -34,6 +34,7 @@
  * DOLLARS.
  */
 
+#include <linux/vmalloc.h>
 #include <linux/gpio.h>
 #include <linux/crc32.h>
 #include <linux/firmware.h>

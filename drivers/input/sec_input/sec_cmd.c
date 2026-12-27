@@ -743,7 +743,7 @@ int sec_cmd_init(struct sec_cmd_data *data, struct sec_cmd *cmds,
 #if IS_ENABLED(CONFIG_DRV_SAMSUNG)
 	data->fac_dev = sec_device_create(data, dev_name);
 #else
-	tsp_sec_class = class_create(THIS_MODULE, "tsp_sec");
+	tsp_sec_class = class_create("tsp_sec");
 	if (unlikely(IS_ERR(tsp_sec_class))) {
 		pr_err("%s %s: Failed to create class(sec) %ld\n", SECLOG, __func__, PTR_ERR(tsp_sec_class));
 		return PTR_ERR(tsp_sec_class);

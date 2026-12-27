@@ -16,6 +16,7 @@
  *
  */
 
+#include <linux/fs.h>
 #include <linux/firmware.h>
 #include <linux/gpio.h>
 #include <linux/vmalloc.h>

@@ -1892,7 +1892,8 @@ static int input_dev_suspend(struct device *dev)
 	 * Keys that are pressed now are unlikely to be
 	 * still pressed when we resume.
 	 */
-	if (input_dev_release_keys(input_dev))
+	if (!IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER) && /* as in Samsung's 5.10 */
+	    input_dev_release_keys(input_dev))
 		input_handle_event(input_dev, EV_SYN, SYN_REPORT, 1);
 
 	/* Turn off LEDs and sounds, if any are active. */

@@ -8,6 +8,7 @@
  * (at your option) any later version.
  */
 #define pr_fmt(fmt) "[VIB] dc_vib: " fmt
+#include <linux/of.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
@@ -20,55 +21,40 @@
 #define __visible_for_testing static
 #endif
 
+/* "running" pairs the votes. Who else holds the supply does not matter. */
 __visible_for_testing int dc_vib_on(struct dc_vib_drvdata *ddata)
 {
-	int ret = 0;
-	int is_enabled = 0;
+	int ret;
 
 	if (!ddata)
 		return -EINVAL;
 	if (ddata->running)
 		return 0;
 	if (ddata->pdata->regulator) {
-		is_enabled = regulator_is_enabled(ddata->pdata->regulator);
-		pr_info("%s: regulator on, is_enabled(%d)\n",
-				__func__, is_enabled);
-		if (!is_enabled)
-			ret = regulator_enable(ddata->pdata->regulator);
-		if (ret)
-			pr_err("%s: regulator_enable err %d\n", __func__, ret);
+		ret = regulator_enable(ddata->pdata->regulator);
+		if (ret) {
+			pr_err("%s: no supply, %d\n", __func__, ret);
+			return ret;
+		}
 	}
-	if (gpio_is_valid(ddata->pdata->gpio_en)) {
-		pr_info("%s: gpio on\n", __func__);
+	if (gpio_is_valid(ddata->pdata->gpio_en))
 		gpio_direction_output(ddata->pdata->gpio_en, 1);
-	}
 	ddata->running = true;
+	pr_info("%s\n", __func__);
 	return 0;
 }
-
 __visible_for_testing int dc_vib_off(struct dc_vib_drvdata *ddata)
 {
-	int ret = 0;
-	int is_enabled = 0;
-
 	if (!ddata)
 		return -EINVAL;
 	if (!ddata->running)
 		return 0;
-	if (gpio_is_valid(ddata->pdata->gpio_en)) {
-		pr_info("%s: gpio off\n", __func__);
-		gpio_direction_output(ddata->pdata->gpio_en, 0);
-	}
-	if (ddata->pdata->regulator) {
-		is_enabled = regulator_is_enabled(ddata->pdata->regulator);
-		pr_info("%s: regulator off, is_enabled(%d)\n",
-				__func__, is_enabled);
-		if (is_enabled)
-			ret = regulator_disable(ddata->pdata->regulator);
-		if (ret)
-			pr_err("%s: regulator_disable err %d\n", __func__, ret);
-	}
 	ddata->running = false;
+	if (gpio_is_valid(ddata->pdata->gpio_en))
+		gpio_direction_output(ddata->pdata->gpio_en, 0);
+	if (ddata->pdata->regulator)
+		regulator_disable(ddata->pdata->regulator);
+	pr_info("%s\n", __func__);
 	return 0;
 }
 
@@ -202,7 +188,7 @@ err_pdata:
 	return ret;
 }
 
-static int dc_vib_remove(struct platform_device *pdev)
+static void dc_vib_remove(struct platform_device *pdev)
 {
 	struct dc_vib_drvdata *ddata = platform_get_drvdata(pdev);
 
@@ -210,7 +196,6 @@ static int dc_vib_remove(struct platform_device *pdev)
 	if (ddata->pdata->regulator) {
 		regulator_put(ddata->pdata->regulator);
 	}
-	return 0;
 }
 
 #if defined(CONFIG_OF)

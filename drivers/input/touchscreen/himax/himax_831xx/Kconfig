@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Himax HX83112F: touch part of the BOE panel that some Galaxy A13 have.
+# Only what this phone uses can be switched, the source knows more chips.
+#
+menuconfig TOUCHSCREEN_HIMAX_CHIPSET
+	bool "Himax HX83112F touch panel (Galaxy A13, BOE)"
+	depends on SPI
+	help
+	  Touch driver for A13 phones with the Himax display chip. Phones
+	  with another panel do not have the device tree node and ignore it.
+
+if TOUCHSCREEN_HIMAX_CHIPSET
+
+config TOUCHSCREEN_HIMAX_COMMON
+	tristate "Touch driver"
+	select TOUCHSCREEN_HIMAX_SPI
+	select TOUCHSCREEN_HIMAX_ZERO_FLASH
+	select TOUCHSCREEN_HIMAX_INCELL_CORE
+	select TOUCHSCREEN_HIMAX_IC_HX83112
+
+config TOUCHSCREEN_HIMAX_SPI
+	bool
+
+# The chip has no flash of its own, the driver loads the firmware at every start
+config TOUCHSCREEN_HIMAX_ZERO_FLASH
+	bool
+
+config TOUCHSCREEN_HIMAX_INCELL_CORE
+	bool
+
+config TOUCHSCREEN_HIMAX_IC_HX83112
+	bool
+
+config TOUCHSCREEN_HIMAX_DEBUG
+	bool "Files in /proc/android_touch"
+	depends on TOUCHSCREEN_HIMAX_COMMON
+
+config TOUCHSCREEN_HIMAX_INSPECT
+	bool "Samsung's commands in /sys/class/sec/tsp"
+	depends on TOUCHSCREEN_HIMAX_COMMON
+	help
+	  Android uses them for ear detection, glove mode and double tap.
+
+endif

@@ -9,6 +9,8 @@
  *
  */
 
+#include <linux/pinctrl/consumer.h>
+#include <linux/of_gpio_legacy.h>
 #include "sec_input.h"
 
 #if !IS_ENABLED(CONFIG_SEC_KUNIT)
@@ -1763,7 +1765,7 @@ __visible_for_testing ssize_t sec_input_enabled_store(struct device *dev,
 	struct input_dev *input_dev = to_input_dev(dev);
 	struct sec_ts_plat_data *pdata = input_dev->dev.parent->platform_data;
 
-	ret = strtobool(buf, &enable);
+	ret = kstrtobool(buf, &enable);
 	if (ret)
 		return ret;
 

@@ -25,6 +25,35 @@
 #include <linux/device.h>
 #include <linux/cdev.h>
 #include "input-compat.h"
+#if IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER)
+#include <linux/notifier.h>
+#include <linux/input/input_booster.h>
+
+struct workqueue_struct *ib_unbound_highwq;
+static DEFINE_SPINLOCK(ib_idx_lock);
+struct ib_event_work *ib_evt_work;
+int ib_work_cnt;
+
+static BLOCKING_NOTIFIER_HEAD(ib_notifier_list);
+
+int ib_notifier_register(struct notifier_block *nb)
+{
+	return blocking_notifier_chain_register(&ib_notifier_list, nb);
+}
+EXPORT_SYMBOL(ib_notifier_register);
+
+int ib_notifier_unregister(struct notifier_block *nb)
+{
+	return blocking_notifier_chain_unregister(&ib_notifier_list, nb);
+}
+EXPORT_SYMBOL(ib_notifier_unregister);
+
+int ib_notifier_call_chain(unsigned long val, void *v)
+{
+	return blocking_notifier_call_chain(&ib_notifier_list, val, v);
+}
+EXPORT_SYMBOL_GPL(ib_notifier_call_chain);
+#endif
 
 struct evdev {
 	int open;
@@ -290,6 +319,41 @@ static void evdev_pass_values(struct evdev_client *client,
 			EPOLLIN | EPOLLOUT | EPOLLRDNORM | EPOLLWRNORM);
 }
 
+#if IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER)
+static void evdev_ib_trigger(struct work_struct *work)
+{
+	struct ib_event_work *ib_work = container_of(work, struct ib_event_work, evdev_work);
+	struct ib_event_data ib_data;
+
+	ib_data.evt_cnt = ib_work->evt_cnt;
+	ib_data.vals = ib_work->vals;
+	ib_notifier_call_chain(IB_EVENT_TOUCH_BOOSTER, &(ib_data));
+}
+
+/* Called with interrupts off, under the event_lock of one input device */
+static void evdev_ib_queue(const struct input_value *vals, unsigned int count)
+{
+	int cur_ib_idx;
+
+	spin_lock(&ib_idx_lock);
+	cur_ib_idx = ib_work_cnt++;
+	if (ib_work_cnt >= MAX_IB_COUNT) {
+		pr_info("[Input Booster] Ib_Work_Cnt(%d), Event_Cnt(%d)", ib_work_cnt, count);
+		ib_work_cnt = 0;
+	}
+
+	if (ib_evt_work != NULL) {
+		count = min_t(unsigned int, count, MAX_EVENT_COUNT);
+		ib_evt_work[cur_ib_idx].evt_cnt = count;
+		memcpy(ib_evt_work[cur_ib_idx].vals, vals, sizeof(struct input_value) * count);
+		queue_work(ib_unbound_highwq, &(ib_evt_work[cur_ib_idx].evdev_work));
+	}
+	spin_unlock(&ib_idx_lock);
+}
+#else
+static inline void evdev_ib_queue(const struct input_value *vals, unsigned int count) { }
+#endif
+
 /*
  * Pass incoming events to all connected clients.
  */
@@ -299,6 +363,8 @@ static unsigned int evdev_events(struct input_handle *handle,
 	struct evdev *evdev = handle->private;
 	struct evdev_client *client;
 	ktime_t *ev_time = input_get_timestamp(handle->dev);
+
+	evdev_ib_queue(vals, count);
 
 	rcu_read_lock();
 
@@ -1433,6 +1499,22 @@ static struct input_handler evdev_handler = {
 
 static int __init evdev_init(void)
 {
+#if IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER)
+	struct ib_event_work *works;
+	int i;
+
+	ib_unbound_highwq =
+		alloc_ordered_workqueue("ib_unbound_highwq", WQ_HIGHPRI);
+	works = kvcalloc(MAX_IB_COUNT, sizeof(*works), GFP_KERNEL);
+	if (works && ib_unbound_highwq) {
+		for (i = 0; i < MAX_IB_COUNT; i++)
+			INIT_WORK(&works[i].evdev_work, evdev_ib_trigger);
+		ib_evt_work = works;
+	} else {
+		kvfree(works);
+	}
+#endif
+
 	return input_register_handler(&evdev_handler);
 }
 

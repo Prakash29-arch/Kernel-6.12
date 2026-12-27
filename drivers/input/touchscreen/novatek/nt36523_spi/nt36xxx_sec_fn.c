@@ -1987,7 +1987,7 @@ static void check_connection(void *device_data)
 	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
 	struct nvt_ts_data *ts = container_of(sec, struct nvt_ts_data, sec);
 	char buff[SEC_CMD_STR_LEN] = { 0 };
-	int ret;
+	int ret = 0;
 
 	sec_cmd_set_default_result(sec);
 
@@ -2002,13 +2002,21 @@ static void check_connection(void *device_data)
 		goto out;
 	}
 
-	//---Download MP FW---
-	nvt_ts_fw_update_from_mp_bin(ts, true);
+	/*
+	 * One UI asks this each time the screen turns on, and the open test loads
+	 * two firmwares for it, during which touch is dead. A panel whose firmware
+	 * answers is connected; only do the test when it does not.
+	 */
+	nvt_get_fw_info();
+	if (!ts->fw_ver) {
+		//---Download MP FW---
+		nvt_ts_fw_update_from_mp_bin(ts, true);
 
-	ret = nvt_ts_open_test(ts);
+		ret = nvt_ts_open_test(ts);
 
-	//---Download Normal FW---
-	nvt_ts_fw_update_from_mp_bin(ts, false);
+		//---Download Normal FW---
+		nvt_ts_fw_update_from_mp_bin(ts, false);
+	}
 
 	mutex_unlock(&ts->lock);
 
@@ -2219,6 +2227,16 @@ static void ear_detect_enable(void *device_data)
 		goto out;
 	} else {
 		ts->ear_detect_mode = sec->cmd_param[0];
+	}
+
+	/*
+	 * A call that ends at the ear leaves "near" behind. The input core drops
+	 * equal values, so the next call would never see its first "near".
+	 */
+	if (!ts->ear_detect_mode && ts->hover_event) {
+		ts->hover_event = 0;
+		input_report_abs(ts->input_dev_proximity, ABS_MT_CUSTOM, 0);
+		input_sync(ts->input_dev_proximity);
 	}
 
 	if (ts->power_status == POWER_OFF_STATUS || ts->power_status == LP_MODE_EXIT) {
