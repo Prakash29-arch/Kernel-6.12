@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/vmalloc.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -295,6 +296,22 @@ bool is_need_use_standard_cal(uint32_t rom_id)
 	return finfo->use_standard_cal;
 }
 
+/* camID and the sizes come from the camera service: check them before use */
+static bool is_caminfo_camid_ok(const caminfo_romdata_sec2lsi *caminfo)
+{
+	if (caminfo->camID < ARRAY_SIZE(sec2lsi_conversion_done))
+		return true;
+
+	err("no camera %u", caminfo->camID);
+	return false;
+}
+
+static bool is_caminfo_in_cal_buf(int start, u32 size)
+{
+	/* a part that this camera does not have is skipped later */
+	return start <= 0 || (start < IS_MAX_CAL_SIZE && size <= IS_MAX_CAL_SIZE - start);
+}
+
 static int is_vender_caminfo_sec2lsi_cmd_get_module_info(void __user *user_data)
 {
 	int ret = 0;
@@ -305,6 +322,11 @@ static int is_vender_caminfo_sec2lsi_cmd_get_module_info(void __user *user_data)
 
 	if (copy_from_user((void *)&caminfo, user_data, sizeof(caminfo_romdata_sec2lsi))) {
 		err("%s : failed to copy data from user", __func__);
+		ret = -EINVAL;
+		goto EXIT;
+	}
+
+	if (!is_caminfo_camid_ok(&caminfo)) {
 		ret = -EINVAL;
 		goto EXIT;
 	}
@@ -381,6 +403,11 @@ static int is_vender_caminfo_sec2lsi_cmd_get_buff(void __user *user_data)
 		goto EXIT;
 	}
 
+	if (!is_caminfo_camid_ok(&caminfo)) {
+		ret = -EINVAL;
+		goto EXIT;
+	}
+
 	rom_id = is_vendor_get_rom_id_from_position(caminfo.camID);
 
 	info("%s in for ROM[%d]", __func__, caminfo.camID);
@@ -422,10 +449,21 @@ static int is_vender_caminfo_sec2lsi_cmd_get_buff(void __user *user_data)
 			memcpy(standard_cal_data, &finfo->backup_standard_cal_data, sizeof(struct rom_standard_cal_data));
 #endif
 		if (standard_cal_data->rom_awb_sec2lsi_start_addr >= 0) {
+			/* the service reserved this much for both parts together */
+			u64 room = (u64)caminfo.awb_size + caminfo.lsc_size;
+
 			caminfo.awb_size = standard_cal_data->rom_awb_end_addr
 				- standard_cal_data->rom_awb_start_addr + 1;
 			caminfo.lsc_size = standard_cal_data->rom_shading_end_addr
 				- standard_cal_data->rom_shading_start_addr + 1;
+
+			if ((u64)caminfo.awb_size + caminfo.lsc_size > room) {
+				err("%s: ROM[%d] needs %u bytes, the service has room for %llu",
+					__func__, caminfo.camID,
+					caminfo.awb_size + caminfo.lsc_size, room);
+				ret = -ENOSPC;
+				goto EXIT;
+			}
 		}
 
 		if (standard_cal_data->rom_awb_start_addr > 0) {
@@ -487,6 +525,11 @@ static int is_vender_caminfo_sec2lsi_cmd_set_buff(void __user *user_data)
 	awb_length = lsc_length = 0;
 	if (copy_from_user((void *)&caminfo, user_data, sizeof(caminfo_romdata_sec2lsi))) {
 		err("%s : failed to copy data from user", __func__);
+		ret = -EINVAL;
+		goto EXIT;
+	}
+
+	if (!is_caminfo_camid_ok(&caminfo)) {
 		ret = -EINVAL;
 		goto EXIT;
 	}
@@ -562,6 +605,14 @@ static int is_vender_caminfo_sec2lsi_cmd_set_buff(void __user *user_data)
 				cal_buf[buf_idx + i] = tmp & 0xFF;
 				tmp = tmp >> 8;
 			}
+		}
+
+		if (!is_caminfo_in_cal_buf(standard_cal_data->rom_awb_start_addr, caminfo.awb_size) ||
+		    !is_caminfo_in_cal_buf(standard_cal_data->rom_shading_start_addr, caminfo.lsc_size)) {
+			err("%s: ROM[%d] data does not fit (%u, %u)", __func__,
+				caminfo.camID, caminfo.awb_size, caminfo.lsc_size);
+			ret = -EINVAL;
+			goto EXIT;
 		}
 
 		if (standard_cal_data->rom_awb_start_addr > 0) {
@@ -745,7 +796,7 @@ struct miscdevice is_vender_caminfo_driver =
 	.fops = &is_vender_caminfo_fops,
 };
 
-#ifndef MODULE
+#ifndef PABLO_MODULE_INIT
 static int is_vender_caminfo_init(void)
 {
 	info("%s\n", __func__);

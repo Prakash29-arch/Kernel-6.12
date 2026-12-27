@@ -681,7 +681,7 @@ static int pafstat_s_stream(struct v4l2_subdev *subdev, int enable)
 }
 
 static int pafstat_s_format(struct v4l2_subdev *subdev,
-	struct v4l2_subdev_pad_config *cfg,
+	struct v4l2_subdev_state *cfg,
 	struct v4l2_subdev_format *fmt)
 {
 	int ret = 0;
@@ -776,7 +776,7 @@ int is_pafstat_reset_recovery(struct v4l2_subdev *subdev, u32 reset_mode, int pd
 {
 	int ret = 0;
 	struct is_pafstat *pafstat;
-	struct v4l2_subdev_pad_config *cfg = NULL;
+	struct v4l2_subdev_state *cfg = NULL;
 	struct v4l2_subdev_format *fmt = NULL;
 
 	pafstat = v4l2_get_subdevdata(subdev);
@@ -926,7 +926,7 @@ static int __init pafstat_probe(struct platform_device *pdev)
 	v4l2_subdev_init(pafstat->subdev, &subdev_ops);
 
 	v4l2_set_subdevdata(pafstat->subdev, pafstat);
-	snprintf(pafstat->subdev->name, V4L2_SUBDEV_NAME_SIZE, "pafstat-subdev.%d", pafstat->id);
+	snprintf(pafstat->subdev->name, sizeof(pafstat->subdev->name), "pafstat-subdev.%d", pafstat->id);
 
 	pafstat->pafstat_ops = &pafstat_ops;
 

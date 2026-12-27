@@ -631,7 +631,7 @@ static int is_sensor_ctl_set_totalgain(struct is_device_sensor *device,
 
 	if (expo.val == 0 || adj_again.val == 0 || adj_dgain.val == 0) {
 		dbg_sensor(1, "[%s] skip set_totalgain (%d, %d, %d)\n",
-				__func__, expo, adj_again.val, adj_dgain.val);
+				__func__, expo.val, adj_again.val, adj_dgain.val);
 		return ret;
 	}
 

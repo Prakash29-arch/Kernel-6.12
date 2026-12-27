@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -1827,8 +1828,7 @@ static struct is_cis_ops cis_ops = {
 	.cis_set_factory_control = sensor_3p9_cis_set_factory_control,
 };
 
-static int cis_3p9_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+static int cis_3p9_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	bool use_pdaf = false;
@@ -1941,7 +1941,7 @@ static int cis_3p9_probe(struct i2c_client *client,
 	v4l2_i2c_subdev_init(subdev_cis, client, &subdev_ops);
 	v4l2_set_subdevdata(subdev_cis, cis);
 	v4l2_set_subdev_hostdata(subdev_cis, device);
-	snprintf(subdev_cis->name, V4L2_SUBDEV_NAME_SIZE, "cis-subdev.%d", cis->id);
+	snprintf(subdev_cis->name, sizeof(subdev_cis->name), "cis-subdev.%d", cis->id);
 
 	sensor_cis_parse_dt(dev, cis->subdev);
 

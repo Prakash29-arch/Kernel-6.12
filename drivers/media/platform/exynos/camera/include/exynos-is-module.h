@@ -82,6 +82,7 @@ struct exynos_sensor_module_match {
 
 struct is_module_regulator {
 	struct regulator *regulator;
+	struct device_node *supply;	/* the rail behind it, while it is on */
 	char *name;
 	struct list_head list;
 };

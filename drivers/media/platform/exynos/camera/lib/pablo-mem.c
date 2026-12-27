@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/samsung-dma-buf.h>
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/kernel.h>
@@ -183,7 +184,7 @@ static inline ulong is_vb2_dma_sg_plane_kmap(
 		return 0;
 	}
 
-	vbuf->kva[adj_plane] = (ulong)dma_buf_vmap(dbuf) + buf->offset;
+	vbuf->kva[adj_plane] = (ulong)samsung_dma_buf_vmap(dbuf) + buf->offset;
 	if (!vbuf->kva[adj_plane]) {
 		dma_buf_end_cpu_access(dbuf, buf->dma_dir);
 		dma_buf_put(dbuf);
@@ -221,7 +222,7 @@ static inline void is_vb2_dma_sg_plane_kunmap(
 	if (vbuf->kva[adj_plane]) {
 		dbuf = vbuf->dbuf[adj_plane];
 
-		dma_buf_vunmap(dbuf, (void *)vbuf->kva[adj_plane]);
+		samsung_dma_buf_vunmap(dbuf, (void *)vbuf->kva[adj_plane]);
 		dma_buf_end_cpu_access(dbuf, 0);
 		dma_buf_put(dbuf);
 
@@ -242,7 +243,7 @@ static long is_vb2_dma_sg_remap_attr(struct is_vb2_buf *vbuf, int attr)
 
 	for (plane = 0; plane < vb->num_planes; ++plane) {
 		buf = vb->planes[plane].mem_priv;
-		vbuf->sgt[plane] = dma_buf_map_attachment(buf->db_attach, buf->dma_dir);
+		vbuf->sgt[plane] = dma_buf_map_attachment_unlocked(buf->db_attach, buf->dma_dir);
 
 		if (IS_ERR(vbuf->sgt[plane])) {
 			ret = PTR_ERR(vbuf->sgt[plane]);
@@ -268,14 +269,14 @@ static long is_vb2_dma_sg_remap_attr(struct is_vb2_buf *vbuf, int attr)
 	return 0;
 
 err_map_remap:
-	dma_buf_unmap_attachment(buf->db_attach, vbuf->sgt[plane], buf->dma_dir);
+	dma_buf_unmap_attachment_unlocked(buf->db_attach, vbuf->sgt[plane], buf->dma_dir);
 	vbuf->dva[plane] = 0;
 
 err_get_sgt:
 	while (plane-- > 0) {
 		buf = vb->planes[plane].mem_priv;
 
-		dma_buf_unmap_attachment(buf->db_attach, vbuf->sgt[plane], buf->dma_dir);
+		dma_buf_unmap_attachment_unlocked(buf->db_attach, vbuf->sgt[plane], buf->dma_dir);
 		vbuf->dva[plane] = 0;
 	}
 
@@ -291,7 +292,7 @@ void is_vb2_dma_sg_unremap_attr(struct is_vb2_buf *vbuf, int attr)
 	for (plane = 0; plane < vb->num_planes; ++plane) {
 		buf = vb->planes[plane].mem_priv;
 
-		dma_buf_unmap_attachment(buf->db_attach, vbuf->sgt[plane], buf->dma_dir);
+		dma_buf_unmap_attachment_unlocked(buf->db_attach, vbuf->sgt[plane], buf->dma_dir);
 		vbuf->dva[plane] = 0;
 	}
 
@@ -354,7 +355,7 @@ static long is_dbufcon_prepare(struct is_vb2_buf *vbuf, struct device *dev)
 				goto err_attach_dbuf;
 			}
 
-			vbuf->sgt[i] = dma_buf_map_attachment(vbuf->atch[i],
+			vbuf->sgt[i] = dma_buf_map_attachment_unlocked(vbuf->atch[i],
 							DMA_BIDIRECTIONAL);
 			if (IS_ERR(vbuf->sgt[i])) {
 				err("failed to get dmabuf's sgt: %d", b);
@@ -384,7 +385,7 @@ err_attach_dbuf:
 err_get_dbuf:
 	while (b-- > 0) {
 		i = (b * num_i_planes) + p;
-		dma_buf_unmap_attachment(vbuf->atch[i], vbuf->sgt[i],
+		dma_buf_unmap_attachment_unlocked(vbuf->atch[i], vbuf->sgt[i],
 				DMA_BIDIRECTIONAL);
 		dma_buf_detach(vbuf->dbuf[i], vbuf->atch[i]);
 		dma_buf_put(vbuf->dbuf[i]);
@@ -407,7 +408,7 @@ err_get_dbufcon:
 		dma_buf_put(dbufcon);
 
 		for (b = 0, i = p; b < count; b++, i = (b * num_i_planes) + p) {
-			dma_buf_unmap_attachment(vbuf->atch[i], vbuf->sgt[i],
+			dma_buf_unmap_attachment_unlocked(vbuf->atch[i], vbuf->sgt[i],
 					DMA_BIDIRECTIONAL);
 			dma_buf_detach(vbuf->dbuf[i], vbuf->atch[i]);
 			dma_buf_put(vbuf->dbuf[i]);
@@ -428,7 +429,7 @@ static void is_dbufcon_finish(struct is_vb2_buf *vbuf)
 		* (vb->num_planes - NUM_OF_META_PLANE);
 
 	for (i = 0; i < num_i_planes; i++) {
-		dma_buf_unmap_attachment(vbuf->atch[i], vbuf->sgt[i],
+		dma_buf_unmap_attachment_unlocked(vbuf->atch[i], vbuf->sgt[i],
 				DMA_BIDIRECTIONAL);
 		dma_buf_detach(vbuf->dbuf[i], vbuf->atch[i]);
 		dma_buf_put(vbuf->dbuf[i]);
@@ -450,7 +451,7 @@ static long is_dbufcon_map(struct is_vb2_buf *vbuf)
 		* (vb->num_planes - NUM_OF_META_PLANE);
 
 	for (i = 0; i < num_i_planes; i++) {
-		vbuf->sgt[i] = dma_buf_map_attachment(vbuf->atch[i], DMA_BIDIRECTIONAL);
+		vbuf->sgt[i] = dma_buf_map_attachment_unlocked(vbuf->atch[i], DMA_BIDIRECTIONAL);
 		if (IS_ERR(vbuf->sgt[i])) {
 			ret = PTR_ERR(vbuf->atch[i]);
 			pr_err("Error getting dmabuf scatterlist\n");
@@ -472,7 +473,7 @@ err_map_dbuf:
 	vbuf->dva[i] = 0;
 
 	while (i-- > 0) {
-		dma_buf_unmap_attachment(vbuf->atch[i], vbuf->sgt[i],
+		dma_buf_unmap_attachment_unlocked(vbuf->atch[i], vbuf->sgt[i],
 				DMA_BIDIRECTIONAL);
 		vbuf->dva[i] = 0;
 	}
@@ -488,7 +489,7 @@ static void is_dbufcon_unmap(struct is_vb2_buf *vbuf)
 		* (vb->num_planes - NUM_OF_META_PLANE);
 
 	for (i = 0; i < num_i_planes; i++) {
-		dma_buf_unmap_attachment(vbuf->atch[i], vbuf->sgt[i],
+		dma_buf_unmap_attachment_unlocked(vbuf->atch[i], vbuf->sgt[i],
 				DMA_BIDIRECTIONAL);
 		vbuf->dva[i] = 0;
 	}
@@ -571,7 +572,7 @@ skip_dbufcon_release:
 		}
 
 
-		vbuf->kva[p] = (ulong) dma_buf_vmap(vbuf->dbuf[p]);
+		vbuf->kva[p] = (ulong) samsung_dma_buf_vmap(vbuf->dbuf[p]);
 		if (IS_ERR_OR_NULL((void *) vbuf->kva[p])) {
 			err("[P%d]Failed to get kva %ld",
 				p, vbuf->kva[p]);
@@ -594,7 +595,7 @@ err_kmap:
 err_get_dbuf:
 	for (b = 0, p = adj_plane; b < count; b++, p += num_planes) {
 		if (!IS_ERR_OR_NULL((void *) vbuf->kva[p])) {
-			dma_buf_vunmap(vbuf->dbuf[p], (void *)vbuf->kva[p]);
+			samsung_dma_buf_vunmap(vbuf->dbuf[p], (void *)vbuf->kva[p]);
 			vbuf->kva[p] = 0;
 		}
 
@@ -637,7 +638,7 @@ static void is_dbufcon_kunmap(struct is_vb2_buf *vbuf, u32 plane)
 
 	for (b = 0, p = adj_plane; b < num_merged; b++, p += num_planes) {
 		if (!IS_ERR_OR_NULL((void *) vbuf->kva[p])) {
-			dma_buf_vunmap(vbuf->dbuf[p], (void *)vbuf->kva[p]);
+			samsung_dma_buf_vunmap(vbuf->dbuf[p], (void *)vbuf->kva[p]);
 			vbuf->kva[p] = 0;
 		}
 
@@ -755,7 +756,7 @@ void is_subbuf_prepare(struct is_sub_dma_buf *buf, struct v4l2_plane *plane,
 			}
 
 			do {
-				buf->sgt[i] = dma_buf_map_attachment(buf->atch[i],
+				buf->sgt[i] = dma_buf_map_attachment_unlocked(buf->atch[i],
 					DMA_BIDIRECTIONAL);
 				if (IS_ERR(buf->sgt[i])) {
 					err("[V%d][P%d]Failed to get sgt. ret %d (retry:%ld)",
@@ -791,7 +792,7 @@ err_get_dbufcon:
 
 	while (p-- > 0) {
 		for (b = 0, i = p; b < cnt; b++, i = (b * num_p) + p) {
-			dma_buf_unmap_attachment(buf->atch[i], buf->sgt[i],
+			dma_buf_unmap_attachment_unlocked(buf->atch[i], buf->sgt[i],
 					DMA_BIDIRECTIONAL);
 			dma_buf_detach(buf->dbuf[i], buf->atch[i]);
 			dma_buf_put(buf->dbuf[i]);
@@ -831,7 +832,7 @@ long is_subbuf_dvmap(struct is_sub_dma_buf *buf)
 
 err_map_dbuf:
 	while (p-- > 0) {
-		dma_buf_unmap_attachment(buf->atch[p], buf->sgt[p],
+		dma_buf_unmap_attachment_unlocked(buf->atch[p], buf->sgt[p],
 				DMA_BIDIRECTIONAL);
 		buf->dva[p] = 0;
 	}
@@ -846,7 +847,7 @@ ulong is_subbuf_kvmap(struct is_sub_dma_buf *buf)
 	u32 p;
 
 	for (p = 0; p < num_planes; p++) {
-		buf->kva[p] = (ulong)dma_buf_vmap(buf->dbuf[p]);
+		buf->kva[p] = (ulong)samsung_dma_buf_vmap(buf->dbuf[p]);
 		if (IS_ERR_OR_NULL((void *)buf->kva[p])) {
 			err("[N%d][P%d]Failed to get kva",
 				buf->vid, p);
@@ -861,7 +862,7 @@ ulong is_subbuf_kvmap(struct is_sub_dma_buf *buf)
 
 err_vmap:
 	while (p-- > 0) {
-		dma_buf_vunmap(buf->dbuf[p], (void *)buf->kva[p]);
+		samsung_dma_buf_vunmap(buf->dbuf[p], (void *)buf->kva[p]);
 		buf->kva[p] = 0;
 	}
 
@@ -875,7 +876,7 @@ void is_subbuf_kunmap(struct is_sub_dma_buf *buf)
 
 	for (p = 0; p < num_planes; p++) {
 		if (buf->kva[p]) {
-			dma_buf_vunmap(buf->dbuf[p], (void *)buf->kva[p]);
+			samsung_dma_buf_vunmap(buf->dbuf[p], (void *)buf->kva[p]);
 			buf->kva[p] = 0;
 		}
 	}
@@ -889,7 +890,7 @@ void is_subbuf_finish(struct is_sub_dma_buf *buf)
 	u32 p;
 
 	for (p = 0; p < num_planes; p++) {
-		dma_buf_unmap_attachment(buf->atch[p], buf->sgt[p],
+		dma_buf_unmap_attachment_unlocked(buf->atch[p], buf->sgt[p],
 				DMA_BIDIRECTIONAL);
 		dma_buf_detach(buf->dbuf[p], buf->atch[p]);
 		dma_buf_put(buf->dbuf[p]);
@@ -934,9 +935,9 @@ const struct is_vb2_buf_ops is_vb2_buf_ops_dma_sg = {
 static void pablo_dma_buf_free(struct is_priv_buf *pbuf)
 {
 	if (pbuf->kva)
-		dma_buf_vunmap(pbuf->dma_buf, pbuf->kva);
+		samsung_dma_buf_vunmap(pbuf->dma_buf, pbuf->kva);
 
-	dma_buf_unmap_attachment(pbuf->attachment, pbuf->sgt,
+	dma_buf_unmap_attachment_unlocked(pbuf->attachment, pbuf->sgt,
 				DMA_BIDIRECTIONAL);
 	dma_buf_detach(pbuf->dma_buf, pbuf->attachment);
 	dma_buf_put(pbuf->dma_buf);
@@ -953,7 +954,7 @@ static ulong pablo_dma_buf_kvaddr(struct is_priv_buf *pbuf)
 		return 0;
 
 	if (!pbuf->kva)
-		pbuf->kva = dma_buf_vmap(pbuf->dma_buf);
+		pbuf->kva = samsung_dma_buf_vmap(pbuf->dma_buf);
 
 	return (ulong)pbuf->kva;
 }
@@ -984,7 +985,7 @@ static void pablo_mem_sync(struct is_priv_buf *pbuf, off_t offset, size_t size,
 	size_t actual_size;
 
 	struct device dummy_dev;
-	dma_addr_t *paddr;
+	phys_addr_t paddr = 0;
 
 	if (!pbuf->kva)
 		return;
@@ -1005,7 +1006,7 @@ static void pablo_mem_sync(struct is_priv_buf *pbuf, off_t offset, size_t size,
 
 	if (secure) {
 		device_initialize(&dummy_dev);
-		paddr = (dma_addr_t *)sg_phys(pbuf->sgt->sgl);
+		paddr = sg_phys(pbuf->sgt->sgl);
 	}
 
 	for_each_sg(pbuf->sgt->sgl, sg, pbuf->sgt->orig_nents, i) {
@@ -1175,7 +1176,7 @@ static struct is_priv_buf *is_ion_alloc(void *ctx,
 		goto err_attach;
 	}
 
-	buf->sgt = dma_buf_map_attachment(
+	buf->sgt = dma_buf_map_attachment_unlocked(
 				buf->attachment, DMA_BIDIRECTIONAL);
 	if (IS_ERR(buf->sgt)) {
 		ret = PTR_ERR(buf->sgt);
@@ -1202,7 +1203,7 @@ static struct is_priv_buf *is_ion_alloc(void *ctx,
 	return buf;
 
 err_ion_map_io:
-	dma_buf_unmap_attachment(buf->attachment, buf->sgt,
+	dma_buf_unmap_attachment_unlocked(buf->attachment, buf->sgt,
 				DMA_BIDIRECTIONAL);
 err_map_dmabuf:
 	dma_buf_detach(buf->dma_buf, buf->attachment);
@@ -1359,7 +1360,7 @@ static struct is_priv_buf *pablo_dmabuf_heap_alloc(void *ctx,
 		goto err_attach;
 	}
 
-	buf->sgt = dma_buf_map_attachment(
+	buf->sgt = dma_buf_map_attachment_unlocked(
 				buf->attachment, DMA_BIDIRECTIONAL);
 	if (IS_ERR(buf->sgt)) {
 		ret = PTR_ERR(buf->sgt);
@@ -1386,7 +1387,7 @@ static struct is_priv_buf *pablo_dmabuf_heap_alloc(void *ctx,
 	return buf;
 
 err_ion_map_io:
-	dma_buf_unmap_attachment(buf->attachment, buf->sgt,
+	dma_buf_unmap_attachment_unlocked(buf->attachment, buf->sgt,
 				DMA_BIDIRECTIONAL);
 err_map_dmabuf:
 	dma_buf_detach(buf->dma_buf, buf->attachment);

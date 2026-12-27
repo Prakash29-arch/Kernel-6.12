@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -602,7 +603,7 @@ int sensor_jn1_cis_mode_change(struct v4l2_subdev *subdev, u32 mode)
 		return ret;
 	}
 
-	if (mode > sensor_jn1_max_setfile_num) {
+	if (mode >= sensor_jn1_max_setfile_num) {
 		err("invalid mode(%d)!!", mode);
 		return -EINVAL;
 	}
@@ -1791,7 +1792,7 @@ void sensor_jn1_cis_data_calc(struct v4l2_subdev *subdev, u32 mode)
 	FIMC_BUG_VOID(!cis);
 	FIMC_BUG_VOID(!cis->cis_data);
 
-	if (mode > sensor_jn1_max_setfile_num) {
+	if (mode >= sensor_jn1_max_setfile_num) {
 		err("invalid mode(%d)!!", mode);
 		return;
 	}
@@ -1884,8 +1885,7 @@ static struct is_cis_ops cis_ops = {
 	.cis_data_calculation = sensor_jn1_cis_data_calc,
 };
 
-static int cis_jn1_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+static int cis_jn1_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct is_core *core = NULL;
@@ -1905,7 +1905,10 @@ static int cis_jn1_probe(struct i2c_client *client,
 #endif
 
 	FIMC_BUG(!client);
-	FIMC_BUG(!is_dev);
+	/* wait for the camera core instead of stopping here */
+	if (!is_core_ready())
+		return -EPROBE_DEFER;
+
 
 	core = (struct is_core *)dev_get_drvdata(is_dev);
 	if (!core) {
@@ -2028,7 +2031,7 @@ static int cis_jn1_probe(struct i2c_client *client,
 	v4l2_i2c_subdev_init(subdev_cis, client, &subdev_ops);
 	v4l2_set_subdevdata(subdev_cis, cis);
 	v4l2_set_subdev_hostdata(subdev_cis, device);
-	snprintf(subdev_cis->name, V4L2_SUBDEV_NAME_SIZE, "cis-subdev.%d", cis->id);
+	snprintf(subdev_cis->name, sizeof(subdev_cis->name), "cis-subdev.%d", cis->id);
 
 	probe_info("%s done\n", __func__);
 
@@ -2060,7 +2063,7 @@ static struct i2c_driver sensor_cis_jn1_driver = {
 	.id_table = sensor_cis_jn1_idt
 };
 
-#ifdef MODULE
+#ifdef PABLO_MODULE_INIT
 builtin_i2c_driver(sensor_cis_jn1_driver);
 #else
 static int __init sensor_cis_jn1_init(void)

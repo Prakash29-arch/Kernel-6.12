@@ -8,6 +8,9 @@
  * published by the Free Software Foundation.
  */
 
+#include <asm/cacheflush.h>
+#include <linux/platform_device.h>
+#include <linux/vmalloc.h>
 #include <linux/random.h>
 #include <linux/firmware.h>
 #include <linux/mm.h>
@@ -337,7 +340,7 @@ static void mblk_init(struct lib_mem_block *mblk, struct is_priv_buf *pb,
 	mblk->dva_base = CALL_BUFOP(pb, dvaddr, pb);
 	mblk->pb = pb;
 	mblk->end = 0;
-	strlcpy(mblk->name, name, sizeof(mblk->name));
+	strscpy(mblk->name, name, sizeof(mblk->name));
 	mblk->type = type;
 	info_lib("memory block %s - kva: 0x%lx, dva: %pad, size: %zu\n",
 			mblk->name, mblk->kva_base,
@@ -1869,7 +1872,7 @@ void is_flush_ddk_thread(void)
 			if (ret) {
 				err_lib("kthread_stop fail (%d): state(%ld), exit_code(%d), exit_state(%d)",
 					ret,
-					lib->task_taaisp[i].task->state,
+					(long)READ_ONCE(lib->task_taaisp[i].task->__state),
 					lib->task_taaisp[i].task->exit_code,
 					lib->task_taaisp[i].task->exit_state);
 			}
@@ -1883,7 +1886,7 @@ void is_flush_ddk_thread(void)
 
 void is_lib_flush_task_handler(int priority)
 {
-	struct is_lib_support *lib = &gPtr_lib_support;
+	struct is_lib_support *lib __maybe_unused = &gPtr_lib_support;
 	int task_index = priority - TASK_PRIORITY_BASE - 1;
 
 	dbg_lib(3, "%s: task_index(%d), priority(%d)\n", __func__, task_index, priority);
@@ -2287,7 +2290,7 @@ void set_os_system_funcs(os_system_func_t *funcs)
 
 	funcs[24] = (os_system_func_t)is_svc_spin_lock_save;
 	funcs[25] = (os_system_func_t)is_svc_spin_unlock_restore;
-	funcs[26] = (os_system_func_t)get_random_int;
+	funcs[26] = (os_system_func_t)get_random_u32;
 	funcs[27] = (os_system_func_t)is_add_task;
 
 	funcs[28] = (os_system_func_t)is_get_usec;
@@ -2418,6 +2421,13 @@ void set_os_system_funcs_for_rta(os_system_func_t *funcs)
 	funcs[91] = (os_system_func_t)is_get_binary_version;
 }
 #endif
+
+/* code is loaded through the data side: make it visible to instruction fetches */
+static void is_lib_sync_cache(void *addr, size_t size)
+{
+	dcache_clean_inval_poc((unsigned long)addr, (unsigned long)addr + size);
+	flush_icache_range((unsigned long)addr, (unsigned long)addr + size);
+}
 
 #if !IS_ENABLED(CONFIG_DISABLE_CAMERA_MEM_ATTR)
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 3, 0))
@@ -2643,9 +2653,7 @@ int __nocfi is_load_ddk_bin(int loadType)
 			was_loaded_by(&bin) ? "built-in" : "user-provided");
 		if (bin.size <= bin_size) {
 			memcpy((void *)lib_addr, bin.data, bin.size);
-#if !defined(MODULE)
-			__flush_dcache_area((void *)lib_addr, bin.size);
-#endif
+			is_lib_sync_cache((void *)lib_addr, bin.size);
 		} else {
 			err_lib("DDK bin size is bigger than memory area. %zd[%zd]",
 				bin.size, bin_size);
@@ -2683,20 +2691,14 @@ int __nocfi is_load_ddk_bin(int loadType)
 			memcpy((void *)lib_addr + CAMERA_BINARY_VRA_DATA_OFFSET + CDH_SIZE,
 				bin.data + CAMERA_BINARY_VRA_DATA_OFFSET + CDH_SIZE,
 				CAMERA_BINARY_VRA_DATA_SIZE);
-#if !defined(MODULE)
-			__flush_dcache_area((void *)lib_addr + CAMERA_BINARY_VRA_DATA_OFFSET + CDH_SIZE,
-								CAMERA_BINARY_VRA_DATA_SIZE);
-#endif
+			is_lib_sync_cache((void *)lib_addr + CAMERA_BINARY_VRA_DATA_OFFSET + CDH_SIZE, CAMERA_BINARY_VRA_DATA_SIZE);
 			info_lib("binary info 3[%s] - type: D, from: %s\n",
 				bin_type,
 				was_loaded_by(&bin) ? "built-in" : "user-provided");
 			memcpy((void *)lib_addr + CAMERA_BINARY_DDK_DATA_OFFSET + CDH_SIZE,
 				bin.data + CAMERA_BINARY_DDK_DATA_OFFSET + CDH_SIZE,
 				(bin.size - CAMERA_BINARY_DDK_DATA_OFFSET - CDH_SIZE));
-#if !defined(MODULE)
-			__flush_dcache_area((void *)lib_addr + CAMERA_BINARY_DDK_DATA_OFFSET + CDH_SIZE,
-								bin.size - CAMERA_BINARY_DDK_DATA_OFFSET - CDH_SIZE);
-#endif
+			is_lib_sync_cache((void *)lib_addr + CAMERA_BINARY_DDK_DATA_OFFSET + CDH_SIZE, bin.size - CAMERA_BINARY_DDK_DATA_OFFSET - CDH_SIZE);
 		} else {
 			err_lib("DDK bin size is bigger than memory area. %zd[%zd]",
 				bin.size, bin_size);
@@ -2794,9 +2796,7 @@ int __nocfi is_load_vra_bin(int loadType)
 			(unsigned int)bin.size, (unsigned int)VRA_LIB_SIZE);
 		goto fail;
 	}
-#if !defined(MODULE)
-	__flush_dcache_area((void *)lib_vra, bin.size);
-#endif
+	is_lib_sync_cache((void *)lib_vra, bin.size);
 	flush_icache_range(lib_vra, bin.size);
 
 	release_binary(&bin);
@@ -2879,9 +2879,7 @@ int __nocfi is_load_rta_bin(int loadType)
 			was_loaded_by(&bin) ? "built-in" : "user-provided");
 		if (bin.size <= RTA_LIB_SIZE) {
 			memcpy((void *)lib_rta, bin.data, bin.size);
-#if !defined(MODULE)
-			__flush_dcache_area((void *)lib_rta, bin.size);
-#endif
+			is_lib_sync_cache((void *)lib_rta, bin.size);
 		} else {
 			err_lib("RTA bin size is bigger than memory area. %d[%d]",
 				(unsigned int)bin.size, (unsigned int)RTA_LIB_SIZE);
@@ -2910,10 +2908,7 @@ int __nocfi is_load_rta_bin(int loadType)
 			memcpy((void *)lib_rta + CAMERA_BINARY_RTA_DATA_OFFSET,
 				bin.data + CAMERA_BINARY_RTA_DATA_OFFSET,
 				bin.size - CAMERA_BINARY_RTA_DATA_OFFSET);
-#if !defined(MODULE)
-			__flush_dcache_area((void *)lib_rta + CAMERA_BINARY_RTA_DATA_OFFSET,
-								bin.size - CAMERA_BINARY_RTA_DATA_OFFSET);
-#endif
+			is_lib_sync_cache((void *)lib_rta + CAMERA_BINARY_RTA_DATA_OFFSET, bin.size - CAMERA_BINARY_RTA_DATA_OFFSET);
 		} else {
 			err_lib("RTA bin size is bigger than memory area. %d[%d]",
 				(unsigned int)bin.size, (unsigned int)RTA_LIB_SIZE);

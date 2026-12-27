@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -44,7 +45,6 @@
 #include "is-vender-specific.h"
 #if defined(CONFIG_VENDER_MCD_V2)
 #include "is-vender-rom-config.h"
-extern const struct is_vender_rom_addr *vender_rom_addr[SENSOR_POSITION_MAX];
 #endif
 
 #define SENSOR_NAME "GC02M2"
@@ -1914,7 +1914,6 @@ int sensor_gc02m2_cis_wait_streamon(struct v4l2_subdev *subdev)
 	struct is_cis *cis;
 	struct i2c_client *client;
 	cis_shared_data *cis_data;
-	u8 sensor_fcount_msb = 0, sensor_fcount_lsb = 0;
 	u16 cur_frame_count = 0;
 	u16 next_frame_count = 0;
 
@@ -1997,8 +1996,7 @@ static struct is_cis_ops cis_ops = {
 	.cis_set_totalgain = sensor_gc02m2_cis_set_totalgain,
 };
 
-int cis_gc02m2_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+int cis_gc02m2_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct is_core *core = NULL;
@@ -2179,7 +2177,7 @@ int cis_gc02m2_probe(struct i2c_client *client,
 	v4l2_i2c_subdev_init(subdev_cis, client, &subdev_ops);
 	v4l2_set_subdevdata(subdev_cis, cis);
 	v4l2_set_subdev_hostdata(subdev_cis, device);
-	snprintf(subdev_cis->name, V4L2_SUBDEV_NAME_SIZE, "cis-subdev.%d", cis->id);
+	snprintf(subdev_cis->name, sizeof(subdev_cis->name), "cis-subdev.%d", cis->id);
 
 	probe_info("%s done\n", __func__);
 

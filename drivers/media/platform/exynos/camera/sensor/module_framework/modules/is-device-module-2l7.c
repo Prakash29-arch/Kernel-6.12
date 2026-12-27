@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -469,7 +470,7 @@ static int __init sensor_module_2l7_probe(struct platform_device *pdev)
 
 	v4l2_set_subdevdata(subdev_module, module);
 	v4l2_set_subdev_hostdata(subdev_module, device);
-	snprintf(subdev_module->name, V4L2_SUBDEV_NAME_SIZE, "sensor-subdev.%d", module->sensor_id);
+	snprintf(subdev_module->name, sizeof(subdev_module->name), "sensor-subdev.%d", module->sensor_id);
 
 	probe_info("%s done\n", __func__);
 

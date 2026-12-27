@@ -14,6 +14,8 @@
 #include "is-vender-specific.h"
 #include "is-interface-library.h"
 
+#include <linux/fs.h>
+#include <linux/vmalloc.h>
 #include <linux/i2c.h>
 #include "is-device-eeprom.h"
 

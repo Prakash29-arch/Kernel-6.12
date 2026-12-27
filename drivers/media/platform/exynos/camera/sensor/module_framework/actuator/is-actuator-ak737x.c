@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/time.h>
 #include <linux/slab.h>
@@ -574,8 +575,7 @@ static struct is_actuator_ops actuator_ops = {
 	.soft_landing_on_recording = sensor_ak737x_soft_landing_on_recording,
 };
 
-int sensor_ak737x_actuator_probe(struct i2c_client *client,
-		const struct i2c_device_id *id)
+int sensor_ak737x_actuator_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct is_core *core = NULL;
@@ -688,18 +688,16 @@ int sensor_ak737x_actuator_probe(struct i2c_client *client,
 	v4l2_set_subdevdata(subdev_actuator, actuator);
 	v4l2_set_subdev_hostdata(subdev_actuator, device);
 
-	snprintf(subdev_actuator->name, V4L2_SUBDEV_NAME_SIZE, "actuator-subdev.%d", actuator->id);
+	snprintf(subdev_actuator->name, sizeof(subdev_actuator->name), "actuator-subdev.%d", actuator->id);
 
 p_err:
 	probe_info("%s done\n", __func__);
 	return ret;
 }
 
-static int sensor_ak737x_actuator_remove(struct i2c_client *client)
+static void sensor_ak737x_actuator_remove(struct i2c_client *client)
 {
 	int ret = 0;
-
-	return ret;
 }
 
 static const struct of_device_id exynos_is_ak737x_match[] = {

@@ -1,3 +1,4 @@
+#include <linux/vmalloc.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/init.h>
@@ -788,7 +789,6 @@ static const struct file_operations is_tuning_fops = {
 	.write		= is_tuning_write,
 	.open		= is_tuning_open,
 	.release	= is_tuning_close,
-	.llseek		= no_llseek,
 };
 
 struct miscdevice is_tuning_device = {

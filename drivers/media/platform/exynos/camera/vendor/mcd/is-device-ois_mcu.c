@@ -3499,8 +3499,7 @@ extern int ois_reset_register(struct ois_sensor_interface *ois);
 extern void ois_reset_unregister(void);
 #endif
 
-int is_mcu_probe(struct i2c_client *client,
-		const struct i2c_device_id *id)
+int is_mcu_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct is_core *core;
@@ -3747,7 +3746,7 @@ p_err:
 	return ret;
 }
 
-static int mcu_remove(struct i2c_client *client)
+static void mcu_remove(struct i2c_client *client)
 {
 	int ret = 0;
 
@@ -3755,8 +3754,6 @@ static int mcu_remove(struct i2c_client *client)
 	ois_fw_update_unregister();
 	ois_reset_unregister();
 #endif
-
-	return ret;
 }
 
 static const struct of_device_id exynos_is_mcu_match[] = {

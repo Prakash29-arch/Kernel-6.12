@@ -1,4 +1,4 @@
-obj-$(CONFIG_CAMERA_ACT_SELECT) += is-helper-actuator-i2c.o
+# is-helper-actuator-i2c.c is a copy of functions in ../../is-helper-i2c.c, only needed for modules
 obj-$(CONFIG_CAMERA_ACT_AK7348_OBJ) += is-actuator-ak7348.o
 obj-$(CONFIG_CAMERA_ACT_AK7345_OBJ) += is-actuator-ak7345.o
 obj-$(CONFIG_CAMERA_ACT_AK7371_OBJ) += is-actuator-ak7371.o

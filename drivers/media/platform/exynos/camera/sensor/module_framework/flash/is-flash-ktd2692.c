@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/gpio.h>
 #include <linux/slab.h>
 #include <linux/module.h>
@@ -268,7 +269,7 @@ static int __init flash_ktd2692_probe(struct device *dev, struct i2c_client *cli
 
 	v4l2_set_subdevdata(subdev_flash, flash);
 	v4l2_set_subdev_hostdata(subdev_flash, device);
-	snprintf(subdev_flash->name, V4L2_SUBDEV_NAME_SIZE, "flash-subdev.%d", flash->id);
+	snprintf(subdev_flash->name, sizeof(subdev_flash->name), "flash-subdev.%d", flash->id);
 
 p_err:
 	return ret;

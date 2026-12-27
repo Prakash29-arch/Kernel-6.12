@@ -288,7 +288,6 @@ static int is_orbxc_video_querycap(struct file *file, void *fh,
 	cap->capabilities |= V4L2_CAP_STREAMING
 			| V4L2_CAP_VIDEO_CAPTURE
 			| V4L2_CAP_VIDEO_CAPTURE_MPLANE;
-	cap->device_caps |= cap->capabilities;
 
 	return 0;
 }

@@ -2317,7 +2317,7 @@ static int pdp_probe(struct platform_device *pdev)
 
 	v4l2_subdev_init(pdp->subdev, &subdev_ops);
 	v4l2_set_subdevdata(pdp->subdev, pdp);
-	snprintf(pdp->subdev->name, V4L2_SUBDEV_NAME_SIZE, "pdp-subdev.%d", pdp->id);
+	snprintf(pdp->subdev->name, sizeof(pdp->subdev->name), "pdp-subdev.%d", pdp->id);
 
 	pdp->pdp_ops = &pdp_ops;
 
@@ -2416,7 +2416,7 @@ struct platform_driver sensor_paf_pdp_platform_driver = {
 	}
 };
 
-#ifndef MODULE
+#ifndef PABLO_MODULE_INIT
 static int __init sensor_paf_pdp_init(void)
 {
 	int ret;

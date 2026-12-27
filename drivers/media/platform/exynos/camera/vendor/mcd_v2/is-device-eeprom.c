@@ -1,4 +1,5 @@
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -43,18 +44,17 @@
  * published by the Free Software Foundation.
  */
 
-static int sensor_eeprom_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+static int sensor_eeprom_probe(struct i2c_client *client)
 {
+	const struct i2c_device_id *id = i2c_client_get_device_id(client);
 	struct is_core *core;
-	static bool probe_retried = false;
 	struct is_device_eeprom *eeprom;
 	struct is_vender_specific *specific;
 	struct device *is_dev;
 
 	is_dev = is_get_is_dev();
 
-	if (!is_dev)
+	if (!is_core_ready())
 		goto probe_defer;
 
 	core = is_get_is_core();
@@ -102,21 +102,14 @@ static int sensor_eeprom_probe(struct i2c_client *client,
 	return 0;
 
 probe_defer:
-	if (probe_retried) {
-		probe_err("probe has already been retried!!");
-	}
-
-	probe_retried = true;
-	probe_err("core device is not yet probed");
+	/* built in, this happens many times until the camera core is up */
+	probe_info("core device is not yet probed\n");
 	return -EPROBE_DEFER;
 
 }
 
-static int sensor_eeprom_remove(struct i2c_client *client)
+static void sensor_eeprom_remove(struct i2c_client *client)
 {
-	int ret = 0;
-
-	return ret;
 }
 
 #ifdef CONFIG_OF
@@ -162,7 +155,7 @@ static struct i2c_driver sensor_eeprom_driver = {
 	.id_table = sensor_eeprom_idt
 };
 
-#ifdef MODULE
+#ifdef PABLO_MODULE_INIT
 builtin_i2c_driver(sensor_eeprom_driver);
 #else
 static int __init sensor_eeprom_init(void)

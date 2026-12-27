@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/fs.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/module.h>

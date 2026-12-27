@@ -76,6 +76,12 @@ config SECURE_CAMERA_USE
         default n
         help
           Use secure camera.
+config CAMERA_AAV_V13
+        bool "This camera is aav_v13 project"
+        depends on VENDER_MCD_V2
+        default n
+        help
+          This camera is aav_v13 project (Galaxy A13).
 config CAMERA_AAV_V14
         bool "This camera is aav_v14 project"
         depends on VENDER_MCD_V2

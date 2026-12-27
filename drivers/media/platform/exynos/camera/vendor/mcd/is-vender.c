@@ -18,6 +18,8 @@
 #include "is-dt.h"
 #include "is-sysfs.h"
 
+#include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/device.h>
 #include <linux/vmalloc.h>
 #include <linux/fs.h>

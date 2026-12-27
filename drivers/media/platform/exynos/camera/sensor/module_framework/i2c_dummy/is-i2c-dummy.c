@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/time.h>
 #include <linux/slab.h>
@@ -24,8 +25,7 @@
 
 #define DUMMY_NAME	"I2C_DUMMY"
 
-static int sensor_i2c_dummy_probe(struct i2c_client *client,
-		const struct i2c_device_id *id)
+static int sensor_i2c_dummy_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct is_core *core = NULL;
@@ -34,7 +34,10 @@ static int sensor_i2c_dummy_probe(struct i2c_client *client,
 	struct device *dev;
 	struct device_node *dnode;
 
-	FIMC_BUG(!is_dev);
+	/* wait for the camera core instead of stopping here */
+	if (!is_core_ready())
+		return -EPROBE_DEFER;
+
 	FIMC_BUG(!client);
 
 	core = (struct is_core *)dev_get_drvdata(is_dev);
@@ -108,7 +111,7 @@ struct i2c_driver sensor_i2c_dummy_driver = {
 	.id_table = sensor_i2c_dummy_idt,
 };
 
-#ifndef MODULE
+#ifndef PABLO_MODULE_INIT
 static int __init sensor_i2c_dummy_init(void)
 {
 	int ret;

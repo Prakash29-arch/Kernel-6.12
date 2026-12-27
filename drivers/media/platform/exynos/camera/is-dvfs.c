@@ -13,7 +13,7 @@
 #include <linux/slab.h>
 #if defined(CONFIG_SCHED_EHMP)
 #include <linux/ehmp.h>
-#elif defined(CONFIG_SCHED_EMS)
+#elif 0 /* CONFIG_SCHED_EMS is a module in 5.10, so this is left out there */
 #include <linux/ems.h>
 #endif
 #include "is-core.h"
@@ -734,7 +734,7 @@ int is_set_dvfs(struct is_core *core, struct is_device_ischain *device, u32 scen
 				dvfs_ctrl->cur_hmp_bst = 0;
 			}
 		}
-#elif defined(CONFIG_SCHED_EHMP) || defined(CONFIG_SCHED_EMS)
+#elif defined(CONFIG_SCHED_EHMP) /* CONFIG_SCHED_EMS is a module in 5.10 */
 		/* for migration to big core */
 		if (hpg_qos > 4) {
 			if (!dvfs_ctrl->cur_hmp_bst) {

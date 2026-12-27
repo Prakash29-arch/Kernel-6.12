@@ -355,12 +355,33 @@ struct is_fpsimd_state {
 #if defined(ENABLE_FPSIMD_FOR_USER)
 extern void is_fpsimd_save_state(struct is_fpsimd_state *state);
 extern void is_fpsimd_load_state(struct is_fpsimd_state *state);
+
+/* what is_fpsimd_enter() did, for is_fpsimd_exit(); lives on the caller's stack */
+struct is_fpsimd_ctx {
+	enum {
+		IS_FPSIMD_TASK,		/* kernel_neon_begin() */
+		IS_FPSIMD_INNER,	/* the registers were ours already */
+		IS_FPSIMD_SAVED,	/* interrupts off: saved in state */
+	} how;
+	struct is_fpsimd_state	state;
+};
+
+void is_fpsimd_enter(struct is_fpsimd_ctx *ctx);
+void is_fpsimd_exit(struct is_fpsimd_ctx *ctx);
+
+/* get and put open and close a block, so they must be used in the same one */
+#define is_fpsimd_get_func()					\
+	do {							\
+		struct is_fpsimd_ctx __fp_ctx;			\
+		is_fpsimd_enter(&__fp_ctx)
+#define is_fpsimd_put_func()					\
+		is_fpsimd_exit(&__fp_ctx);			\
+	} while (0)
+#define is_fpsimd_get_task()	is_fpsimd_get_func()
+#define is_fpsimd_put_task()	is_fpsimd_put_func()
+
 void is_fpsimd_get_isr(void);
 void is_fpsimd_put_isr(void);
-void is_fpsimd_get_func(void);
-void is_fpsimd_put_func(void);
-void is_fpsimd_get_task(void);
-void is_fpsimd_put_task(void);
 void is_fpsimd_set_task_using(struct task_struct *t);
 void is_fpsimd_probe(void);
 #endif

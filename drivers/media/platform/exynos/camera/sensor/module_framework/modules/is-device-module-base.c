@@ -9,6 +9,8 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -691,6 +693,7 @@ int sensor_module_s_ctrl(struct v4l2_subdev *subdev, struct v4l2_control *ctrl)
 		}
 		break;
 	}
+	fallthrough;
 	case V4L2_CID_SENSOR_SET_DIGITAL_GAIN:
 		/* long_digital_gain and short_digital_gain is same value */
 		ae_val.val = ae_val.short_val = ctrl->value;
@@ -1211,7 +1214,7 @@ err_peri_s_stream:
 }
 
 int sensor_module_s_format(struct v4l2_subdev *subdev,
-	struct v4l2_subdev_pad_config *cfg,
+	struct v4l2_subdev_state *cfg,
 	struct v4l2_subdev_format *fmt)
 {
 	int ret = 0;
@@ -1410,7 +1413,7 @@ static int sensor_module_probe(struct platform_device *pdev)
 	u32 match_result = 0;
 	is_moudle_callback module_callback = NULL;
 
-	if (is_dev == NULL) {
+	if (!is_core_ready()) {
 		warn("is_dev is not yet probed(sensor_module)");
 		return -EPROBE_DEFER;
 	}
@@ -1555,7 +1558,7 @@ static int sensor_module_probe(struct platform_device *pdev)
 
 	v4l2_set_subdevdata(subdev_module, module);
 	v4l2_set_subdev_hostdata(subdev_module, device);
-	snprintf(subdev_module->name, V4L2_SUBDEV_NAME_SIZE, "sensor-subdev.%s", module->sensor_name);
+	snprintf(subdev_module->name, sizeof(subdev_module->name), "sensor-subdev.%s", module->sensor_name);
 
 	if (device->pdata->i2c_dummy_enable) {
 		probe_info("%s: try to use match seq", __func__);
@@ -1622,7 +1625,7 @@ struct platform_driver sensor_module_driver = {
 	}
 };
 
-#ifndef MODULE
+#ifndef PABLO_MODULE_INIT
 static int __init is_sensor_module_init(void)
 {
 	int ret;

@@ -10,7 +10,10 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/samsung-iommu-fault.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/module.h>
+#include <soc/samsung/bts.h>
 #include <linux/delay.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
@@ -121,7 +124,7 @@ module_param(debug_dvfs, int, 0644);
 int debug_mem;
 module_param(debug_mem, int, 0644);
 
-#ifdef MODULE
+#ifdef PABLO_MODULE_INIT
 extern struct platform_driver is_sensor_driver;
 extern struct spi_driver is_spi_driver;
 extern struct platform_driver sensor_module_driver;
@@ -145,6 +148,19 @@ struct is_core *is_get_is_core(void)
 	return (struct is_core *)dev_get_drvdata(is_dev);
 }
 EXPORT_SYMBOL_GPL(is_get_is_core);
+
+static bool is_core_probed;
+
+/*
+ * is_dev is set at the start of is_probe(). The sensor, lens, flash and
+ * calibration memory drivers need what is_probe() sets up after that. As modules
+ * they were loaded later, built in they have to ask.
+ */
+bool is_core_ready(void)
+{
+	return smp_load_acquire(&is_core_probed);
+}
+EXPORT_SYMBOL_GPL(is_core_ready);
 
 struct is_device_sensor *is_get_sensor_device(struct is_core *core)
 {
@@ -558,7 +574,7 @@ static int __attribute__((unused)) is_fault_handler(struct iommu_domain *domain,
 	return -EINVAL;
 }
 #else
-static int __attribute__((unused)) is_fault_handler(struct iommu_fault *fault,
+static int __attribute__((unused)) is_fault_handler(struct samsung_iommu_fault *fault,
 	void *data)
 {
 	pr_err("[@] <Pablo IS FAULT HANDLER> ++\n");
@@ -578,7 +594,7 @@ void is_register_iommu_fault_handler(struct device *dev)
 #ifdef CONFIG_EXYNOS_IOVMM
 	iovmm_set_fault_handler(dev, is_fault_handler, NULL);
 #else
-	iommu_register_device_fault_handler(dev, is_fault_handler, NULL);
+	samsung_iommu_register_fault_handler(dev, is_fault_handler, NULL);
 #endif
 #endif
 }
@@ -1107,6 +1123,9 @@ static int is_probe(struct platform_device *pdev)
 	ulong mem_info_addr, mem_info_size;
 #endif
 
+	if (!bts_ready())
+		return -EPROBE_DEFER;
+
 	probe_info("%s:start(%ld, %ld)\n", __func__,
 		sizeof(struct is_core), sizeof(struct is_video_ctx));
 
@@ -1612,6 +1631,9 @@ static int is_probe(struct platform_device *pdev)
 
 	core->shutdown = false;
 
+	/* pairs with is_core_ready() */
+	smp_store_release(&is_core_probed, true);
+
 	probe_info("%s:end\n", __func__);
 	return 0;
 
@@ -1632,7 +1654,8 @@ void is_cleanup(struct is_core *core)
 
 	for (i = 0; i < IS_SENSOR_COUNT; i++) {
 		device = &core->sensor[i];
-		if (device) {
+		/* is_sensor_probe() sets up the lock, and the A13 has fewer sensors than IS_SENSOR_COUNT */
+		if (device->pdev) {
 			mutex_lock(&device->mutex_reboot);
 			device->reboot = true;
 			if (test_bit(IS_SENSOR_FRONT_START, &device->state)) {
@@ -1738,7 +1761,7 @@ static struct platform_driver is_driver = {
 };
 #endif
 
-#ifdef MODULE
+#ifdef PABLO_MODULE_INIT
 static int is_driver_init(void)
 {
 	int ret = 0;
@@ -1803,7 +1826,8 @@ void is_driver_exit(void)
 	platform_driver_unregister(&is_driver);
 	pablo_obte_exit();
 }
-module_init(is_driver_init);
+/* built in: after clocks, power domains, pinctrl, PHYs and IOMMU, see the soft dependencies */
+late_initcall_sync(is_driver_init);
 module_exit(is_driver_exit);
 MODULE_SOFTDEP("pre: cmupmucal clk_exynos exynos-pmu-if pinctrl-samsung-core phy-exynos-mipi samsung-iommu samsung-iommu-group");
 #else

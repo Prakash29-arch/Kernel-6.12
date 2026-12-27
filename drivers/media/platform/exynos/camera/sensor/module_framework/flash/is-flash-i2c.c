@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/gpio.h>
 #include <linux/slab.h>
 #include <linux/module.h>
@@ -80,7 +81,7 @@ static int flash_torch_set_init(struct i2c_client *client)
 	return ret;
 }
 
-#ifdef CONFIG_MUIC_NOTIFIER
+#ifdef CONFIG_MUIC_NOTIFIER_CAMERA
 static void attach_cable_check(muic_attached_dev_t attached_dev,
 	int *attach_ta, int *attach_sdp)
 {
@@ -485,7 +486,7 @@ static int __init flash_probe(struct device *dev, struct i2c_client *client)
 	if (ret < 0)
 		warn("%s: Failt to torch sysfs init\n", __func__);
 
-#ifdef CONFIG_MUIC_NOTIFIER
+#ifdef CONFIG_MUIC_NOTIFIER_CAMERA
 	/* use to muic notifier for torch */
 	muic_notifier_register(&flash->flash_noti_ta,
 		flash_ta_notification,
@@ -496,14 +497,13 @@ static int __init flash_probe(struct device *dev, struct i2c_client *client)
 
 	v4l2_set_subdevdata(subdev_flash, flash);
 	v4l2_set_subdev_hostdata(subdev_flash, device);
-	snprintf(subdev_flash->name, V4L2_SUBDEV_NAME_SIZE, "flash-subdev.%d", flash->id);
+	snprintf(subdev_flash->name, sizeof(subdev_flash->name), "flash-subdev.%d", flash->id);
 
 p_err:
 	return ret;
 }
 
-static int flash_i2c_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+static int flash_i2c_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct device *dev;

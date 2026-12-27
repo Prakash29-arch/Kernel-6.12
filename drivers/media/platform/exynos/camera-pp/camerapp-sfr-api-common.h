@@ -24,6 +24,8 @@ extern int camerapp_log_level;
 			fmt, __func__, __LINE__, ##args);		\
 	} while (0)
 
+#undef MIN
+#undef MAX
 #define MIN(a,b) (((a) < (b)) ? (a) : (b))
 #define MAX(a,b) (((a) > (b)) ? (a) : (b))
 

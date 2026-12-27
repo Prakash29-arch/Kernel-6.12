@@ -9,6 +9,8 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/delay.h>
 #ifdef CONFIG_EXYNOS_IOVMM
 #include <linux/exynos_iovmm.h>
@@ -287,7 +289,6 @@ int votfitf_set_service_cfg(struct votf_info *vinfo, struct votf_service_cfg *cf
 	u32 dest;
 	u32 offset;
 	u32 token_size;
-	u32 frame_size;
 	int id, ip;
 	int service;
 	int module;
@@ -1322,14 +1323,14 @@ int votf_probe(struct platform_device *pdev)
 	return ret;
 }
 
-int votf_remove(struct platform_device *pdev)
+void votf_remove(struct platform_device *pdev)
 {
 	u32 addr;
 	int ip;
 
 	if (!votfdev) {
 		dev_err(&pdev->dev, "no memory for VOTF device\n");
-		return -ENOMEM;
+		return;
 	}
 
 	for (ip = 0; ip < IP_MAX; ip++) {
@@ -1348,8 +1349,6 @@ int votf_remove(struct platform_device *pdev)
 
 	devm_kfree(&pdev->dev, votfdev);
 	platform_set_drvdata(pdev, NULL);
-
-	return 0;
 }
 
 void votf_shutdown(struct platform_device *pdev)

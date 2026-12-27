@@ -368,7 +368,7 @@ static int is_ischain_3aa_tag(struct is_subdev *subdev,
 		inparm.h = taa_param->vdma1_input.bayer_crop_height;
 	}
 
-	if (IS_NULL_CROP(incrop))
+	if (IS_NULL_CROP(incrop) || (IS_EMPTY_CROP(incrop) && !IS_EMPTY_CROP(&inparm)))
 		*incrop = inparm;
 
 	if (test_bit(IS_GROUP_OTF_OUTPUT, &group->state)) {
@@ -395,6 +395,19 @@ static int is_ischain_3aa_tag(struct is_subdev *subdev,
 			otcrop->x, otcrop->y, otcrop->w, otcrop->h,
 			otparm.x, otparm.y, otparm.w, otparm.h);
 		*otcrop = otparm;
+	}
+
+	/*
+	 * The library divides by the output size and stops the kernel when that
+	 * is 0. Without any usable size the picture goes through unscaled.
+	 */
+	if (IS_EMPTY_CROP(otcrop)) {
+		if (IS_EMPTY_CROP(&otparm))
+			*otcrop = (struct is_crop){ .w = incrop->w, .h = incrop->h };
+		else
+			*otcrop = otparm;
+		msrwarn("empty output size, using %dx%d\n", device, subdev, frame,
+			otcrop->w, otcrop->h);
 	}
 
 	if (!COMPARE_CROP(incrop, &inparm) ||

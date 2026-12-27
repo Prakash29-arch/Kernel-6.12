@@ -1,3 +1,4 @@
+#include <linux/of.h>
 #include <linux/types.h>
 #include <linux/input.h>
 #include <linux/errno.h>
@@ -146,8 +147,7 @@ static void ncp6335b_init(struct dcdc_power *dcdc, struct i2c_client *client)
 }
 
 #ifdef CONFIG_OF
-static int is_ncp6335b_probe(struct i2c_client *client,
-				  const struct i2c_device_id *id)
+static int is_ncp6335b_probe(struct i2c_client *client)
 {
 	struct is_core *core;
 	int ret = 0;
@@ -212,9 +212,8 @@ err:
 	return ret;
 }
 
-static int is_ncp6335b_remove(struct i2c_client *client)
+static void is_ncp6335b_remove(struct i2c_client *client)
 {
-	return 0;
 }
 
 static struct of_device_id ncp6335b_dt_ids[] = {

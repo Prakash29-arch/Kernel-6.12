@@ -355,7 +355,7 @@ static int is_ischain_isp_tag(struct is_subdev *subdev,
 		inparm.h = isp_param->vdma1_input.height;
 	}
 
-	if (IS_NULL_CROP(incrop))
+	if (IS_NULL_CROP(incrop) || (IS_EMPTY_CROP(incrop) && !IS_EMPTY_CROP(&inparm)))
 		*incrop = inparm;
 
 	queue = GET_SUBDEV_QUEUE(subdev);

@@ -15,6 +15,8 @@
 #include "is-vender-specific.h"
 #include "is-interface-library.h"
 
+#include <linux/fs.h>
+#include <linux/vmalloc.h>
 #include <linux/i2c.h>
 #include "is-device-eeprom.h"
 #include "is-vender-caminfo.h"
@@ -3217,6 +3219,11 @@ int is_sec_readcal_otprom(int rom_id)
 			ret = is_sec_readcal_otprom_gc02m1(rom_id);
 			break;
 #endif
+	case SENSOR_NAME_GC08A3:
+	case SENSOR_NAME_GC02M1:
+	case SENSOR_NAME_GC5035:
+		ret = is_sec_readcal_otprom_a13(sensor_id, rom_id, finfo, buf, position);
+		break;
 	case SENSOR_NAME_HI1336:
 		ret = is_sec_readcal_otprom_hi1336(rom_id, finfo, buf,
 						   position);

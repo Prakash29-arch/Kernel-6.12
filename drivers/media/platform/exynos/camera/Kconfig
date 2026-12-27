@@ -15,6 +15,15 @@ config DISABLE_CAMERA_SIMD
 	depends on VIDEO_EXYNOS_PABLO_ISP
 	default n
 
+config CAMERA_PANIC_ON_ERROR
+	bool "Stop the phone when the camera hardware reports an error"
+	depends on VIDEO_EXYNOS_PABLO_ISP
+	default n
+	help
+	  Samsung's factory setting: a data overflow, a frame that never ends or
+	  a request of the camera service stops the kernel, to get a RAM dump.
+	  Say N to print the camera state instead and to keep the phone running.
+
 config PABLO_OBTE_SUPPORT
 	tristate "Enable obte driver for Pablo"
 	depends on VIDEO_EXYNOS_PABLO_ISP

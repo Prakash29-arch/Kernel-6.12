@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/kernel.h>
@@ -861,6 +862,7 @@ static void csi_err_check(struct is_device_csi *csi, u32 *err_id, enum csis_hw_t
 				if (sensor)
 					is_sensor_dump(sensor);
 			}
+			fallthrough;
 		default:
 			break;
 		}
@@ -2388,7 +2390,7 @@ p_err:
 }
 
 static int csi_s_format(struct v4l2_subdev *subdev,
-	struct v4l2_subdev_pad_config *cfg,
+	struct v4l2_subdev_state *state,
 	struct v4l2_subdev_format *fmt)
 {
 	int ret = 0;
@@ -2822,7 +2824,7 @@ int is_csi_probe(void *parent, u32 device_id, u32 ch)
 	v4l2_subdev_init(subdev_csi, &subdev_ops);
 	v4l2_set_subdevdata(subdev_csi, csi);
 	v4l2_set_subdev_hostdata(subdev_csi, device);
-	snprintf(subdev_csi->name, V4L2_SUBDEV_NAME_SIZE, "csi-subdev.%d", ch);
+	snprintf(subdev_csi->name, sizeof(subdev_csi->name), "csi-subdev.%d", ch);
 	ret = v4l2_device_register_subdev(&device->v4l2_dev, subdev_csi);
 	if (ret) {
 		merr("v4l2_device_register_subdev is fail(%d)", device, ret);

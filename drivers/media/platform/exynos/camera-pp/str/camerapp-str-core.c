@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/vmalloc.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/module.h>
@@ -134,7 +135,7 @@ struct str_priv_buf *str_ion_alloc(struct str_ion_ctx *ion_ctx, size_t size)
 		goto err_attach;
 	}
 
-	buf->sgt = dma_buf_map_attachment(buf->dma_attach, buf->direction);
+	buf->sgt = dma_buf_map_attachment_unlocked(buf->dma_attach, buf->direction);
 	if (IS_ERR(buf->sgt)) {
 		ret = PTR_ERR(buf->sgt);
 		goto err_map_dmabuf;
@@ -152,7 +153,7 @@ struct str_priv_buf *str_ion_alloc(struct str_ion_ctx *ion_ctx, size_t size)
 	return buf;
 
 err_ion_map_io:
-	dma_buf_unmap_attachment(buf->dma_attach, buf->sgt, buf->direction);
+	dma_buf_unmap_attachment_unlocked(buf->dma_attach, buf->sgt, buf->direction);
 
 err_map_dmabuf:
 	dma_buf_detach(buf->dma_buf, buf->dma_attach);
@@ -176,7 +177,7 @@ void str_ion_free(struct str_priv_buf *buf)
 		ion_iovmm_unmap(buf->dma_attach, buf->iova);
 	mutex_unlock(&ion_ctx->lock);
 
-	dma_buf_unmap_attachment(buf->dma_attach, buf->sgt, buf->direction);
+	dma_buf_unmap_attachment_unlocked(buf->dma_attach, buf->sgt, buf->direction);
 	dma_buf_detach(buf->dma_buf, buf->dma_attach);
 	dma_buf_put(buf->dma_buf);
 
@@ -466,7 +467,7 @@ err_exit:
 	return ret;
 }
 
-static int str_remove(struct platform_device *pdev)
+static void str_remove(struct platform_device *pdev)
 {
 	struct str_core *core = platform_get_drvdata(pdev);
 
@@ -475,8 +476,6 @@ static int str_remove(struct platform_device *pdev)
 	iovmm_deactivate(core->dev);
 
 	_str_clk_put(core);
-
-	return 0;
 }
 
 static void str_shutdown(struct platform_device *pdev)

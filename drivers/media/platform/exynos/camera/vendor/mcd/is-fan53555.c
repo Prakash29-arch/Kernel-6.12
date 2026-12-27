@@ -1,3 +1,4 @@
+#include <linux/of.h>
 #include <linux/types.h>
 #include <linux/input.h>
 #include <linux/errno.h>
@@ -152,8 +153,7 @@ static void fan53555_init(struct dcdc_power *dcdc, struct i2c_client *client)
 }
 
 #ifdef CONFIG_OF
-static int is_fan53555_probe(struct i2c_client *client,
-				  const struct i2c_device_id *id)
+static int is_fan53555_probe(struct i2c_client *client)
 {
 	struct is_core *core;
 	int ret = 0;
@@ -266,9 +266,8 @@ err:
         return ret;
 }
 
-static int is_fan53555_remove(struct i2c_client *client)
+static void is_fan53555_remove(struct i2c_client *client)
 {
-	return 0;
 }
 
 static struct of_device_id fan53555_dt_ids[] = {

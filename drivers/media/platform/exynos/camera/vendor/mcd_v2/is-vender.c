@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/vmalloc.h>
 #include <exynos-is-module.h>
 #include "is-vender.h"
 #include "is-vender-specific.h"
@@ -18,8 +19,9 @@
 #include "is-dt.h"
 #include "is-sysfs.h"
 
+#include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/device.h>
-#include <linux/vmalloc.h>
 #include <linux/fs.h>
 #include <linux/file.h>
 #include <linux/slab.h>
@@ -708,7 +710,7 @@ p_err:
 	return ret;
 }
 
-#ifdef MODULE
+#ifdef PABLO_MODULE_INIT
 #ifdef CONFIG_CAMERA_USE_INTERNAL_MCU
 extern struct platform_driver sensor_ois_mcu_platform_driver;
 #endif
@@ -1705,7 +1707,7 @@ int is_vender_request_binary(struct is_binary *bin, const char *path1, const cha
 
 	/* whether the loader is customized or not */
 	if (bin->customized != (unsigned long)bin) {
-		bin->alloc = &vmalloc;
+		bin->alloc = &vmalloc_noprof;
 		bin->free =  &vfree;
 	} else {
 		retry_cnt = bin->retry_cnt;

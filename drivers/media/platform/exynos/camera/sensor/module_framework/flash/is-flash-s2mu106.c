@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/gpio.h>
 #include <linux/slab.h>
 #include <linux/module.h>
@@ -521,7 +522,7 @@ static int __init flash_s2mu106_probe(struct device *dev, struct i2c_client *cli
 
 		v4l2_set_subdevdata(&subdev_flash[i], &flash[i]);
 		v4l2_set_subdev_hostdata(&subdev_flash[i], device);
-		snprintf(subdev_flash[i].name, V4L2_SUBDEV_NAME_SIZE,
+		snprintf(subdev_flash[i].name, sizeof(subdev_flash[i].name),
 					"flash-subdev.%d", flash[i].id);
 	}
 
@@ -577,7 +578,7 @@ static struct platform_driver sensor_flash_s2mu106_platform_driver = {
 	}
 };
 
-#ifdef MODULE
+#ifdef PABLO_MODULE_INIT
 static int flash_s2mu106_module_init(void)
 {
 	int ret = 0;

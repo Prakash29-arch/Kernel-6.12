@@ -1156,6 +1156,11 @@ ssize_t read_data_rom_file(char *name, char *buf, size_t count, loff_t *pos);
 bool is_sec_file_exist(char *name);
 int is_sec_get_max_cal_size(struct is_core *core, int position);
 int is_sec_get_cal_buf_rom_data(char **buf, int rom_id);
+int is_sec_set_registers(struct i2c_client *client, const u32 *regs, const u32 size, int position);
+int is_sec_parse_rom_info(struct is_rom_info *finfo, char *buf, int rom_id);
+void is_sec_check_module_state(struct is_rom_info *finfo);
+int is_sec_readcal_otprom_a13(int sensor_id, int rom_id, struct is_rom_info *finfo,
+			      char *buf, int position);
 int is_sec_get_sysfs_finfo(struct is_rom_info **finfo, int rom_id);
 int is_sec_get_sysfs_pinfo(struct is_rom_info **pinfo, int rom_id);
 int is_sec_get_front_cal_buf(char **buf, int rom_id);

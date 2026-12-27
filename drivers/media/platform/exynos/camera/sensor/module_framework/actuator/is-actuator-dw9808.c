@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/time.h>
 #include <linux/slab.h>
@@ -670,8 +671,7 @@ static const struct v4l2_subdev_ops subdev_ops = {
 	.core = &core_ops,
 };
 
-int sensor_dw9808_actuator_probe(struct i2c_client *client,
-		const struct i2c_device_id *id)
+int sensor_dw9808_actuator_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct is_core *core= NULL;
@@ -686,7 +686,10 @@ int sensor_dw9808_actuator_probe(struct i2c_client *client,
 	u32 sensor_id_len;
 	int i = 0;
 
-	BUG_ON(!is_dev);
+	/* wait for the camera core instead of stopping here */
+	if (!is_core_ready())
+		return -EPROBE_DEFER;
+
 	BUG_ON(!client);
 
 	core = (struct is_core *)dev_get_drvdata(is_dev);
@@ -756,18 +759,15 @@ int sensor_dw9808_actuator_probe(struct i2c_client *client,
 	v4l2_set_subdevdata(subdev_actuator, actuator);
 	v4l2_set_subdev_hostdata(subdev_actuator, device);
 
-	snprintf(subdev_actuator->name, V4L2_SUBDEV_NAME_SIZE, "actuator-subdev.%d", actuator->id);
+	snprintf(subdev_actuator->name, sizeof(subdev_actuator->name), "actuator-subdev.%d", actuator->id);
 	}
 p_err:
 	probe_info("%s done\n", __func__);
 	return ret;
 }
 
-static int sensor_dw9808_actuator_remove(struct i2c_client *client)
+static void sensor_dw9808_actuator_remove(struct i2c_client *client)
 {
-	int ret = 0;
-
-	return ret;
 }
 
 static const struct of_device_id exynos_is_dw9808_match[] = {

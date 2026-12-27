@@ -154,7 +154,7 @@ void is_vender_csi_err_handler(struct is_device_csi *csi);
 void is_vender_csi_err_print_debug_log(struct is_device_sensor *device);
 
 int is_vender_probe(struct is_vender *vender);
-#ifdef MODULE
+#ifdef PABLO_MODULE_INIT
 int is_vender_driver_init(void);
 int is_vender_driver_exit(void);
 #endif

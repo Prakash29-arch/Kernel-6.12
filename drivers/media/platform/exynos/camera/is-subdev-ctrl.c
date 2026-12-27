@@ -1126,7 +1126,8 @@ static int is_subdev_internal_alloc_buffer(struct is_subdev *subdev,
 
 				memcpy((void *)frame->kvaddr_buffer[0], header, header_size);
 #if !defined(MODULE)
-				__flush_dcache_area((void *)frame->kvaddr_buffer[0], header_size);
+				dcache_clean_inval_poc(frame->kvaddr_buffer[0],
+						       frame->kvaddr_buffer[0] + header_size);
 #endif
 				msinfo("Write SDC header: width(%d) size(%d)\n",
 					subdev, subdev, width, header_size);

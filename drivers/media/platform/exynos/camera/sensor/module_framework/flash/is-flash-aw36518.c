@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/gpio.h>
 #include <linux/slab.h>
 #include <linux/module.h>
@@ -17,30 +18,20 @@
 #include <linux/of_gpio.h>
 
 #include <linux/videodev2.h>
-#include <linux/videodev2_exynos_camera.h>
+#include <videodev2_exynos_camera.h>
 
-#ifndef CONFIG_LEDS_AW36518
-#include "is-flash.h"
-#endif
-
-#include "is-flash-aw36518.h"
 #include "is-device-sensor.h"
 #include "is-device-sensor-peri.h"
 #include "is-core.h"
 
-#if defined(CONFIG_LEDS_AW36518)
 #include <linux/leds-aw36518.h>
-#endif
 
 static int flash_aw36518_init(struct v4l2_subdev *subdev, u32 val)
 {
-	int ret = 0;
-	err("aw36518 init");
-
-	return ret;
+	return 0;
 }
 
-int flash_aw36518_s_ctrl(struct v4l2_subdev *subdev, struct v4l2_control *ctrl)
+static int flash_aw36518_s_ctrl(struct v4l2_subdev *subdev, struct v4l2_control *ctrl)
 {
 	int ret = 0;
 	int mode;
@@ -98,15 +89,25 @@ p_err:
 	return ret;
 }
 
+/* the 5.10 camera core sends its controls through ioctl; 4.19 called .s_ctrl */
+static long flash_aw36518_ioctl(struct v4l2_subdev *subdev, unsigned int cmd, void *arg)
+{
+	if (cmd == SENSOR_IOCTL_FLS_S_CTRL)
+		return flash_aw36518_s_ctrl(subdev, arg);
+
+	/* SENSOR_IOCTL_FLS_G_CTRL is only for chips with their own pre-flash delay */
+	return -ENOIOCTLCMD;
+}
+
 static const struct v4l2_subdev_core_ops core_ops = {
 	.init = flash_aw36518_init,
-	.s_ctrl = flash_aw36518_s_ctrl,
+	.ioctl = flash_aw36518_ioctl,
 };
 
 static const struct v4l2_subdev_ops subdev_ops = {
 	.core = &core_ops,
 };
-static int __init flash_aw36518_probe(struct device *dev, struct i2c_client *client)
+static int flash_aw36518_probe(struct device *dev, struct i2c_client *client)
 {
 	int ret = 0;
 	struct is_core *core;
@@ -119,8 +120,10 @@ static int __init flash_aw36518_probe(struct device *dev, struct i2c_client *cli
 	u32 sensor_id[IS_SENSOR_COUNT];
 	int i;
 
-	FIMC_BUG(!is_dev);
 	FIMC_BUG(!dev);
+
+	if (!is_core_ready())
+		return -EPROBE_DEFER;
 
 	pr_info("%s start\n", __func__);
 	dnode = dev->of_node;
@@ -134,11 +137,17 @@ static int __init flash_aw36518_probe(struct device *dev, struct i2c_client *cli
 
 	sensor_id_spec = of_get_property(dnode, "id", &sensor_id_len);
 	if (!sensor_id_spec) {
+		ret = -EINVAL;
 		err("sensor_id num read is fail(%d)", ret);
 		goto p_err;
 	}
 
 	sensor_id_len /= (unsigned int)sizeof(*sensor_id_spec);
+	if (sensor_id_len > IS_SENSOR_COUNT) {
+		err("too many sensor ids: %u", sensor_id_len);
+		ret = -EINVAL;
+		goto p_err;
+	}
 
 	ret = of_property_read_u32_array(dnode, "id", sensor_id, sensor_id_len);
 	if (ret) {
@@ -191,7 +200,7 @@ static int __init flash_aw36518_probe(struct device *dev, struct i2c_client *cli
 
 		v4l2_set_subdevdata(&subdev_flash[i], &flash[i]);
 		v4l2_set_subdev_hostdata(&subdev_flash[i], device);
-		snprintf(subdev_flash[i].name, V4L2_SUBDEV_NAME_SIZE,
+		snprintf(subdev_flash[i].name, sizeof(subdev_flash[i].name),
 					"flash-subdev.%d", flash[i].id);
 
 		pr_info("%s done\n", __func__);
@@ -200,7 +209,7 @@ static int __init flash_aw36518_probe(struct device *dev, struct i2c_client *cli
 p_err:
 	return ret;
 }
-static int __init flash_aw36518_platform_probe(struct platform_device *pdev)
+static int flash_aw36518_platform_probe(struct platform_device *pdev)
 {
 	int ret = 0;
 	struct device *dev;
@@ -211,7 +220,8 @@ static int __init flash_aw36518_platform_probe(struct platform_device *pdev)
 
 	ret = flash_aw36518_probe(dev, NULL);
 	if (ret < 0) {
-		pr_err("flash gpio probe fail(%d)\n", ret);
+		if (ret != -EPROBE_DEFER)
+			pr_err("flash aw36518 probe fail(%d)\n", ret);
 		goto p_err;
 	}
 
@@ -230,6 +240,7 @@ MODULE_DEVICE_TABLE(of, exynos_is_sensor_flash_aw36518_match);
 
 /* register platform driver */
 static struct platform_driver sensor_flash_aw36518_platform_driver = {
+	.probe = flash_aw36518_platform_probe,
 	.driver = {
 		.name   = "FIMC-IS-SENSOR-FLASH-AW36518-PLATFORM",
 		.owner  = THIS_MODULE,
@@ -237,16 +248,5 @@ static struct platform_driver sensor_flash_aw36518_platform_driver = {
 	}
 };
 
-static int __init is_sensor_flash_aw36518_init(void)
-{
-	int ret;
-
-	ret = platform_driver_probe(&sensor_flash_aw36518_platform_driver,
-				flash_aw36518_platform_probe);
-	if (ret)
-		err("failed to probe %s driver: %d\n",
-			sensor_flash_aw36518_platform_driver.driver.name, ret);
-
-	return ret;
-}
-late_initcall_sync(is_sensor_flash_aw36518_init);
+/* no platform_driver_probe() as in 4.19: that could not wait for the camera core */
+builtin_platform_driver(sensor_flash_aw36518_platform_driver);

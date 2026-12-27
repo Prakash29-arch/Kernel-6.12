@@ -13,6 +13,7 @@
 #include "../interface/is-interface-ischain.h"
 #include "is-param.h"
 #include "is-err.h"
+#include <linux/vmalloc.h>
 #include <linux/videodev2_exynos_media.h>
 
 int debug_subblk_ctrl;

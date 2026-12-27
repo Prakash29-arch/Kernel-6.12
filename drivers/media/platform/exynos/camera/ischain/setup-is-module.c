@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/pinctrl/consumer.h>
 #include <linux/kernel.h>
 #include <linux/types.h>
 #include <linux/gpio.h>
@@ -42,6 +43,39 @@ static int release_shared_rsc(struct exynos_sensor_pin *pin_ctrls)
 		return atomic_dec_return(pin_ctrls->shared_rsc_count);
 
 	return 0;
+}
+
+/*
+ * Two camera modules can share one supply under different names. The one that is
+ * switched on first gets the regulator, and the one that is switched off last
+ * has to give it back, so look the regulator up by the supply and not by name.
+ */
+static struct device_node *is_module_supply(struct device *dev, const char *name)
+{
+	char prop[64];
+	struct device_node *np;
+
+	snprintf(prop, sizeof(prop), "%s-supply", name);
+	np = of_parse_phandle(dev->of_node, prop, 0);
+	of_node_put(np);	/* only compared, never followed */
+
+	return np;
+}
+
+static struct is_module_regulator *is_module_supply_holder(struct is_resourcemgr *resourcemgr,
+	struct is_module_regulator *own, struct device_node *supply)
+{
+	struct is_module_regulator *pos;
+
+	if (!IS_ERR_OR_NULL(own->regulator) || !supply)
+		return own;
+
+	list_for_each_entry(pos, &resourcemgr->regulator_list, list) {
+		if (pos->supply == supply && !IS_ERR_OR_NULL(pos->regulator))
+			return pos;
+	}
+
+	return own;
 }
 
 static int exynos_is_module_pin_control(struct is_module_enum *module,
@@ -130,9 +164,9 @@ static int exynos_is_module_pin_control(struct is_module_enum *module,
 		if (gpio_is_valid(pin)) {
 			gpio_request_one(pin, GPIOF_OUT_INIT_HIGH, "CAM_GPIO_RESET");
 			udelay(1000);
-			__gpio_set_value(pin, 0);
+			gpio_set_value(pin, 0);
 			udelay(1000);
-			__gpio_set_value(pin, 1);
+			gpio_set_value(pin, 1);
 			udelay(1000);
 			gpio_free(pin);
 		}
@@ -200,7 +234,11 @@ static int exynos_is_module_pin_control(struct is_module_enum *module,
 					is_regulator->regulator = NULL;
 					return ret;
 				}
+				is_regulator->supply = is_module_supply(dev, name);
 			} else {
+				is_regulator = is_module_supply_holder(resourcemgr, is_regulator,
+							is_module_supply(dev, name));
+
 				if (IS_ERR_OR_NULL(is_regulator->regulator)) {
 					merr("[M%d] regulator(%s) get failed\n",
 						module, module->sensor_id, name);

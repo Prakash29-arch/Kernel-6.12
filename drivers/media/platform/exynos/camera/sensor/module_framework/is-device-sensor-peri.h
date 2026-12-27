@@ -12,7 +12,7 @@
 #ifndef is_device_sensor_peri_H
 #define is_device_sensor_peri_H
 
-#ifdef CONFIG_MUIC_NOTIFIER
+#ifdef CONFIG_MUIC_NOTIFIER_CAMERA
 #include <linux/device.h>
 #include <linux/muic/muic.h>
 #include <linux/muic/muic_notifier.h>

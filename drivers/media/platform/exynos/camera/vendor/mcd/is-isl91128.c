@@ -1,3 +1,4 @@
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -31,8 +32,7 @@
  * published by the Free Software Foundation.
  */
 
-int isl91128_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+int isl91128_probe(struct i2c_client *client)
 {
 	struct is_core *core;
 	static bool probe_retried = false;

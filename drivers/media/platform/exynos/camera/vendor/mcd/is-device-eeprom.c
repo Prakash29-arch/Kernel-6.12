@@ -1,4 +1,5 @@
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -46,8 +47,7 @@
  * published by the Free Software Foundation.
  */
 
-int sensor_eeprom_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+int sensor_eeprom_probe(struct i2c_client *client)
 {
 	struct is_core *core;
 	static bool probe_retried = false;
@@ -112,11 +112,9 @@ probe_defer:
 
 }
 
-static int sensor_eeprom_remove(struct i2c_client *client)
+static void sensor_eeprom_remove(struct i2c_client *client)
 {
 	int ret = 0;
-
-	return ret;
 }
 
 #ifdef CONFIG_OF

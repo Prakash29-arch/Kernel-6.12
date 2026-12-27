@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/fs.h>
 #include <linux/pm_qos.h>
 #include <linux/device.h>
 
@@ -4649,7 +4650,7 @@ int is_create_sysfs(struct is_core *core)
 	svc_cheating_prevent_device_file_create(&svc);
 
 	if (camera_class == NULL) {
-		camera_class = class_create(THIS_MODULE, "camera");
+		camera_class = class_create("camera");
 		if (IS_ERR(camera_class)) {
 			pr_err("Failed to create class(camera)!\n");
 			return PTR_ERR(camera_class);

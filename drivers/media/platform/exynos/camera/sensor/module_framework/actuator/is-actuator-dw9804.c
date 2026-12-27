@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/time.h>
 #include <linux/slab.h>
@@ -478,8 +479,7 @@ static const struct v4l2_subdev_ops subdev_ops = {
 	.core = &core_ops,
 };
 
-static int sensor_dw9804_actuator_probe(struct i2c_client *client,
-		const struct i2c_device_id *id)
+static int sensor_dw9804_actuator_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct is_core *core= NULL;
@@ -562,7 +562,7 @@ static int sensor_dw9804_actuator_probe(struct i2c_client *client,
 
 	set_bit(IS_SENSOR_ACTUATOR_AVAILABLE, &sensor_peri->peri_state);
 
-	snprintf(subdev_actuator->name, V4L2_SUBDEV_NAME_SIZE, "actuator-subdev.%d", actuator->id);
+	snprintf(subdev_actuator->name, sizeof(subdev_actuator->name), "actuator-subdev.%d", actuator->id);
 
 	probe_info("%s done\n", __func__);
 	return ret;

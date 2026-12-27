@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -2448,8 +2449,7 @@ static struct is_cis_ops cis_ops_imx686 = {
 	.cis_set_wb_gains = sensor_imx686_cis_set_wb_gain,
 };
 
-int cis_imx686_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+int cis_imx686_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	bool use_pdaf = false;
@@ -2548,7 +2548,7 @@ int cis_imx686_probe(struct i2c_client *client,
 
 	v4l2_set_subdevdata(subdev_cis, cis);
 	v4l2_set_subdev_hostdata(subdev_cis, device);
-	snprintf(subdev_cis->name, V4L2_SUBDEV_NAME_SIZE, "cis-subdev.%d", cis->id);
+	snprintf(subdev_cis->name, sizeof(subdev_cis->name), "cis-subdev.%d", cis->id);
 
 	ret = of_property_read_string(dnode, "setfile", &setfile);
 	if (ret) {

@@ -4194,8 +4194,7 @@ extern int ois_reset_register(struct ois_sensor_interface *ois);
 extern void ois_reset_unregister(void);
 #endif
 
-static int is_mcu_probe(struct i2c_client *client,
-		const struct i2c_device_id *id)
+static int is_mcu_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct is_core *core;
@@ -4448,7 +4447,7 @@ p_err:
 	return ret;
 }
 
-static int mcu_remove(struct i2c_client *client)
+static void mcu_remove(struct i2c_client *client)
 {
 	int ret = 0;
 
@@ -4456,8 +4455,6 @@ static int mcu_remove(struct i2c_client *client)
 	ois_fw_update_unregister();
 	ois_reset_unregister();
 #endif
-
-	return ret;
 }
 
 #ifdef CONFIG_OF
@@ -4487,7 +4484,7 @@ struct i2c_driver sensor_mcu_driver = {
 	.id_table = mcu_idt
 };
 
-#ifndef MODULE
+#ifndef PABLO_MODULE_INIT
 static int __init sensor_mcu_init(void)
 {
         int ret;

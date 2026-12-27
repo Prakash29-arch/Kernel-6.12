@@ -10,6 +10,8 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/fs.h>
+#include <linux/vmalloc.h>
 #include <linux/pm_qos.h>
 #include <linux/device.h>
 
@@ -1035,7 +1037,6 @@ static ssize_t camera_front_sensorid_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
 	int ret = 0;
-	struct device *is_vendor_dev = &sysfs_core->ischain[0].pdev->dev;
 	struct is_vender_specific *specific = sysfs_core->vender.private_data;
 
 	if (specific->rom_data[SENSOR_POSITION_FRONT].rom_valid) {
@@ -3512,10 +3513,11 @@ int svc_cheating_prevent_device_file_create(void)
 	return 0;
 
 err_dev_reg:
+	/* frees dev through svc_cam_release() */
 	put_device(dev);
+	return err;
 err_name:
 	kfree(dev);
-	dev = NULL;
 	return err;
 }
 
@@ -3731,6 +3733,24 @@ static const struct attribute_group *is_sysfs_attr_groups_ois[] = {
 };
 #endif
 
+/*
+ * The flash LED puts its switch into the same class, and in 6.12 it starts before
+ * the camera (drivers/leds is linked earlier than in 4.19). So whoever comes first
+ * makes the class.
+ */
+struct class *is_get_camera_class(void)
+{
+	static DEFINE_MUTEX(lock);
+
+	mutex_lock(&lock);
+	if (IS_ERR_OR_NULL(camera_class))
+		camera_class = class_create("camera");
+	mutex_unlock(&lock);
+
+	return camera_class;
+}
+EXPORT_SYMBOL_GPL(is_get_camera_class);
+
 int is_create_sysfs(struct is_core *core)
 {
 	if (!core) {
@@ -3740,12 +3760,9 @@ int is_create_sysfs(struct is_core *core)
 
 	svc_cheating_prevent_device_file_create();
 
-	if (camera_class == NULL) {
-		camera_class = class_create(THIS_MODULE, "camera");
-		if (IS_ERR(camera_class)) {
-			pr_err("Failed to create class(camera)!\n");
-			return PTR_ERR(camera_class);
-		}
+	if (IS_ERR(is_get_camera_class())) {
+		pr_err("Failed to create class(camera)!\n");
+		return PTR_ERR(is_get_camera_class());
 	}
 
 	camera_front_dev = device_create_with_groups(camera_class, NULL, 1, NULL, is_sysfs_attr_groups_front, "front");
@@ -3792,9 +3809,3 @@ int is_destroy_sysfs(struct is_core *core)
 
 	return 0;
 }
-
-struct class *is_get_camera_class(void)
-{
-	return camera_class;
-}
-EXPORT_SYMBOL_GPL(is_get_camera_class);

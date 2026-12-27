@@ -1,16 +1,22 @@
 #ifndef IS_VENDOR_CONFIG_AAV_V13_H
 #define IS_VENDOR_CONFIG_AAV_V13_H
 
+/*
+ * Galaxy A13 4G (SM-A135F), from Samsung's 4.19 source for this phone. Lines
+ * marked 5.10 are settings that the newer camera core asks for.
+ */
+
 #define VENDER_PATH
 
 /***** CAL ROM DEFINE *****/
 #define ROM_DEBUG
 #define ROM_CRC32_DEBUG
 //#define SKIP_CHECK_CRC                                        /* Skip the CRC CHECK of cal data */
-//#define USE_SHARED_ROM_REAR3                                  /* Rear3 Camera share the ROM with Rear(Wide)*/
 
 //#define USE_AE_CAL                                          /* USE Ae cal data in rear camera, Only VENDER_CAL_STRUCT_VER2 */
 
+
+#define USE_CAMERA_IOVM_BEST_FIT                              /* 5.10 */
 
 /***** SUPPORT CAMERA DEFINE *****/
 #define IS_VENDOR_SENSOR_COUNT 5                              /* REAR_0, FRONT_0, REAR_2, REAR_3, REAR_4 */
@@ -21,21 +27,41 @@
 //#define FRONT_SUB_CAMERA         (SENSOR_POSITION_FRONT2)   /* Supported Camera Type for front bokeh */
 
 #define CAMERA_REAR2               (REAR_ULTRA_WIDE_CAMERA)   /* For Rear2 of SYSFS */
-#define CAMERA_REAR3               (REAR_SUB_CAMERA)          /* For Rear3 of SYSFS */
-#define CAMERA_REAR4               (REAR_MACRO_CAMERA)          /* For Rear3 of SYSFS */
+/*
+ * 4.19 had the depth camera as Rear3 and macro as Rear4. The camera service in
+ * the vendor partition is the A14's now, and it looks for macro at Rear3.
+ */
+#define CAMERA_REAR3               (REAR_MACRO_CAMERA)        /* For Rear3 of SYSFS */
 //#define CAMERA_FRONT2            (FRONT_SUB_CAMERA)         /* For Front2 of SYSFS */
 
-#define SENSOR_OTP_GC5035
-#define SENSOR_OTP_GC02M1
-#define SENSOR_OTP_GC08A3
+/* 5.10: sysfs entries that the 4.19 driver created without a switch */
+#define CAMERA_REAR2_MODULEID
+#define CAMERA_REAR3_MODULEID
+#define CAMERA_REAR_DUAL_CAL
 
 #define USES_STANDARD_CAL_RELOAD
+#define USE_PERSISTENT_DEVICE_PROPERTIES_FOR_CAL              /* 5.10: for cal reload */
+
+/*
+ * 5.10: the calibration is kept as it was read, for the camera service. In 4.19
+ * these sizes were in the cal map of each module; none may be smaller than the
+ * rom_size of that camera in the device tree.
+ */
+#define CONFIG_SEC_CAL_ENABLE
+#define IS_REAR_MAX_CAL_SIZE       (0x532A)                   /* JN1 */
+#define IS_FRONT_MAX_CAL_SIZE      (16 * 1024)                /* GC08A3 */
+#define IS_REAR2_MAX_CAL_SIZE      (0x11)                     /* GC02M1, depth */
+#define IS_REAR3_MAX_CAL_SIZE      (0x1A58)                   /* GC5035, ultra wide */
+#define IS_REAR4_MAX_CAL_SIZE      (0x1DD0)                   /* GC02M1, macro */
+
+#define CAMERA_EEPROM_SUPPORT_FRONT                           /* 5.10: front cal in sysfs, also for OTP */
 
 #define READ_DUAL_CAL_FIRMWARE_DATA
-#define DUAL_CAL_DATA_PATH "/vendor/etc/SetMultiCalInfo.bin"
+#define DUAL_CAL_DATA_PATH "/vendor/firmware/"                /* 5.10: read with request_firmware() */
+#define DUAL_CAL_DATA_BIN_NAME "SetMultiCalInfo.bin"
 #define DUAL_CAL_DATA_SIZE_DEFAULT (0x080C)
 
-#define USE_CAMERA_MIPI_CLOCK_VARIATION
+#define USE_CAMERA_ADAPTIVE_MIPI                              /* 5.10 name of USE_CAMERA_MIPI_CLOCK_VARIATION */
 /***** SUPPORT FUCNTION DEFINE *****/
 #define SAMSUNG_LIVE_OUTFOCUS                                 /* Allocate memory For Dual Camera */
 #define ENABLE_REMOSAIC_CAPTURE                               /* Base Remosaic */
@@ -48,6 +74,8 @@
 //#undef OVERFLOW_PANIC_ENABLE_CSIS                           /* Not Support Kernel Panic when CSIS OVERFLOW */
 #define DISABLE_DUAL_SYNC
 #define USE_MONO_SENSOR
+#define CAMERA_FRONT_FIXED_FOCUS                              /* 5.10 */
+#define CAMERA_STANDARD_CAL_ISP_VERSION 'E'                   /* 5.10 */
 
 /***** DDK - DRIVER INTERFACE *****/
 /* This feature since A50s(ramen) and A30s(lassen).
@@ -80,5 +108,7 @@
 //#define USE_SPECIFIC_MIPISPEED
 
 #define JN1_MODIFY_REMOSAIC_CAL_ORDER
+#define MODIFY_CAL_MAP_FOR_SWREMOSAIC_LIB                     /* 5.10 */
+#define PUT_30MS_BETWEEN_EACH_CAL_LOADING                     /* 5.10 */
 
 #endif /* IS_VENDOR_CONFIG_AAV_V13_H */

@@ -10,6 +10,8 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/fs.h>
+#include <linux/of.h>
 #include <linux/slab.h>
 
 #include "is-vender.h"

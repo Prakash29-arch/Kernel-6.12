@@ -10,6 +10,9 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
+#include <linux/panic_notifier.h>
+#include <linux/vmalloc.h>
 #include <linux/memblock.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -74,7 +77,7 @@
 struct gb_qos_request gb_req = {
 	.name = "camera_ehmp_boost",
 };
-#elif defined(CONFIG_SCHED_EMS)
+#elif 0 /* CONFIG_SCHED_EMS is a module in 5.10, so this is left out there */
 #include <linux/ems.h>
 #if defined(CONFIG_SCHED_EMS_TUNE)
 struct emstune_mode_request emstune_req;
@@ -186,6 +189,40 @@ static int pablo_rscmgr_init_log_rmem(struct is_resourcemgr *rscmgr, struct rese
 }
 
 static struct vm_struct pablo_bin_vm;
+static struct vm_struct *pablo_bin_area;
+
+/*
+ * The libraries are linked for LIB_START. As a module the driver was loaded
+ * before anything else took that range; built in, take it before the other
+ * drivers start.
+ */
+static int __init pablo_reserve_bin_area(void)
+{
+	pablo_bin_area = __get_vm_area_caller(PAGE_ALIGN(LIB_SIZE), 0, LIB_START,
+					      VMALLOC_END, __builtin_return_address(0));
+	if (pablo_bin_area && pablo_bin_area->addr != (void *)LIB_START) {
+		free_vm_area(pablo_bin_area);
+		pablo_bin_area = NULL;
+	}
+	if (!pablo_bin_area)
+		pr_err("camera: library area at 0x%lx is not free\n", (unsigned long)LIB_START);
+
+	return 0;
+}
+early_initcall(pablo_reserve_bin_area);
+
+static int pablo_map_pages(struct vm_struct *vm, pgprot_t prot, struct page **pages)
+{
+	unsigned long start = (unsigned long)vm->addr;
+	unsigned long end = start + get_vm_area_size(vm);
+	int ret;
+
+	ret = vmap_pages_range(start, end, prot, pages, PAGE_SHIFT);
+	flush_cache_vmap(start, end);
+
+	return ret;
+}
+
 static int pablo_rscmgr_init_bin_rmem(struct is_resourcemgr *rscmgr, struct reserved_mem *rmem)
 {
 	struct vm_struct *vm;
@@ -195,15 +232,15 @@ static int pablo_rscmgr_init_bin_rmem(struct is_resourcemgr *rscmgr, struct rese
 	struct page **pages;
 	pgprot_t prot = PAGE_KERNEL_EXEC;
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
-	vm = __get_vm_area_caller(PAGE_ALIGN(rmem->size), 0, LIB_START,
-					VMALLOC_END, __builtin_return_address(0));
-#else
-	vm = __get_vm_area(PAGE_ALIGN(rmem->size), 0, LIB_START, VMALLOC_END);
-#endif
+	vm = pablo_bin_area;
+	if (!vm) {
+		probe_err("no address space for bin rmem");
+		return -ENOMEM;
+	}
 
-	if (vm->size < LIB_SIZE) {
-		probe_err("insufficient bin rmem (0x%lx < 0x%lx)", vm->size, LIB_SIZE);
+	if (rmem->size < LIB_SIZE) {
+		probe_err("insufficient bin rmem (%pa < 0x%lx)", &rmem->size,
+							(unsigned long)LIB_SIZE);
 		return -ENOMEM;
 	}
 
@@ -223,8 +260,7 @@ static int pablo_rscmgr_init_bin_rmem(struct is_resourcemgr *rscmgr, struct rese
 		pages[i] = page++;
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
-	if (map_kernel_range((unsigned long)pablo_bin_vm.addr,
-				get_vm_area_size(&pablo_bin_vm), prot, pages) < 0) {
+	if (pablo_map_pages(&pablo_bin_vm, prot, pages)) {
 #else
 	if (map_vm_area(&pablo_bin_vm, prot, pages)) {
 #endif
@@ -317,8 +353,7 @@ static int pablo_alloc_n_map(struct is_mem *mem, struct vm_struct *vm, pgprot_t 
 	}
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
-	if (map_kernel_range((unsigned long)vm->addr,
-				get_vm_area_size(vm), prot, pages) < 0) {
+	if (pablo_map_pages(vm, prot, pages)) {
 #else
 	if (map_vm_area(vm, prot, pages)) {
 #endif
@@ -367,12 +402,12 @@ static int is_resourcemgr_alloc_mem(struct is_resourcemgr *resourcemgr)
 
 	/* library logging */
 	if (!IS_ENABLED(CLOG_RESERVED_MEM)) {
-		minfo->pb_debug = mem->contig_alloc(DEBUG_REGION_SIZE + 0x10);
+		minfo->pb_debug = mem->contig_alloc(DEBUG_BUFFER_SIZE);
 		if (IS_ERR_OR_NULL(minfo->pb_debug)) {
 			/* retry by ION */
 			minfo->pb_debug = CALL_PTR_MEMOP(mem, alloc,
 						mem->priv,
-						DEBUG_REGION_SIZE + 0x10,
+						DEBUG_BUFFER_SIZE,
 						NULL, 0);
 			if (IS_ERR_OR_NULL(minfo->pb_debug)) {
 				err("failed to allocate buffer for DEBUG_REGION");

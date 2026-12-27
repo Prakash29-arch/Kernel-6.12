@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/time.h>
 #include <linux/slab.h>
@@ -294,8 +295,7 @@ static struct is_eeprom_ops sensor_eeprom_ops = {
 	.eeprom_get_sensor_id = is_eeprom_get_sensor_id,
 };
 
-static int sensor_eeprom_gm1_probe(struct i2c_client *client,
-		const struct i2c_device_id *id)
+static int sensor_eeprom_gm1_probe(struct i2c_client *client)
 {
 	int ret = 0, i;
 	struct is_core *core;
@@ -376,7 +376,7 @@ static int sensor_eeprom_gm1_probe(struct i2c_client *client,
 	v4l2_set_subdevdata(subdev_eeprom, eeprom);
 	v4l2_set_subdev_hostdata(subdev_eeprom, device);
 
-	snprintf(subdev_eeprom->name, V4L2_SUBDEV_NAME_SIZE, "eeprom-subdev.%d", eeprom->id);
+	snprintf(subdev_eeprom->name, sizeof(subdev_eeprom->name), "eeprom-subdev.%d", eeprom->id);
 
 	probe_info("%s done\n", __func__);
 

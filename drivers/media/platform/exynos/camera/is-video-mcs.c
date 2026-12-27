@@ -296,7 +296,6 @@ static int is_mcs_video_querycap(struct file *file, void *fh,
 	cap->capabilities |= V4L2_CAP_STREAMING
 			| V4L2_CAP_VIDEO_OUTPUT
 			| V4L2_CAP_VIDEO_OUTPUT_MPLANE;
-	cap->device_caps |= cap->capabilities;
 
 	return 0;
 }

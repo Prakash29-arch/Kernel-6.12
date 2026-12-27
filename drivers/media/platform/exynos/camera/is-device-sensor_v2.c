@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/kernel.h>
@@ -33,7 +34,7 @@
 #endif
 #if defined(CONFIG_SCHED_EHMP)
 #include <linux/ehmp.h>
-#elif defined(CONFIG_SCHED_EMS)
+#elif 0 /* CONFIG_SCHED_EMS is a module in 5.10, so this is left out there */
 #include <linux/ems.h>
 #endif
 
@@ -820,6 +821,20 @@ IS_TIMER_FUNC(is_sensor_dtp)
 }
 #endif
 
+/*
+ * v4l2_subdev_call() of 6.12 drops a .s_stream call that does not change its
+ * own on/off flag. After a failed start the flag stays on and the next start
+ * would be dropped, so call the driver directly, as 5.10 did.
+ */
+static int is_subdev_s_stream(struct v4l2_subdev *sd, int enable)
+{
+	if (!sd)
+		return -ENODEV;
+	if (!sd->ops->video || !sd->ops->video->s_stream)
+		return -ENOIOCTLCMD;
+	return sd->ops->video->s_stream(sd, enable);
+}
+
 static int is_sensor_start(struct is_device_sensor *device)
 {
 	int ret = 0;
@@ -864,7 +879,7 @@ static int is_sensor_start(struct is_device_sensor *device)
 		ret = -EINVAL;
 		goto p_err_subdev_module;
 	}
-	ret = v4l2_subdev_call(subdev_module, video, s_stream, true);
+	ret = is_subdev_s_stream(subdev_module, true);
 	if (ret) {
 		merr("v4l2_subdev_call(s_stream) is fail(%d)", device, ret);
 		set_bit(SENSOR_MODULE_GOT_INTO_TROUBLE, &device->state);
@@ -905,7 +920,7 @@ static int __is_sensor_stop(struct is_device_sensor *device)
 
 	subdev_module = device->subdev_module;
 	if (subdev_module) {
-		ret = v4l2_subdev_call(subdev_module, video, s_stream, false);
+		ret = is_subdev_s_stream(subdev_module, false);
 		if (ret)
 			merr("v4l2_subdev_call(s_stream) is fail(%d)", device, ret);
 	} else {
@@ -1628,7 +1643,7 @@ static int is_sensor_probe(struct platform_device *pdev)
 
 	FIMC_BUG(!pdev);
 
-	if (is_dev == NULL) {
+	if (!is_core_ready()) {
 		warn("is_dev is not yet probed(sensor)");
 		pdev->dev.init_name = IS_SENSOR_DEV_NAME;
 		return -EPROBE_DEFER;
@@ -2685,7 +2700,7 @@ static int is_sensor_s_format(void *qdevice,
 	struct v4l2_subdev *subdev_module;
 	struct v4l2_subdev *subdev_csi;
 	struct v4l2_subdev_format subdev_format;
-	struct v4l2_subdev_pad_config pad_cfg;
+	struct v4l2_subdev_state pad_cfg;
 	struct is_fmt *format;
 	u32 width;
 	u32 height;
@@ -3740,7 +3755,7 @@ int is_sensor_front_start(struct is_device_sensor *device,
 	if (ret)
 		mwarn("Actuator init fail after first init done\n", device);
 
-	ret = v4l2_subdev_call(subdev_csi, video, s_stream, IS_ENABLE_STREAM);
+	ret = is_subdev_s_stream(subdev_csi, IS_ENABLE_STREAM);
 	if (ret) {
 		merr("v4l2_csi_call(s_stream) is fail(%d)", device, ret);
 		goto p_err;
@@ -3827,7 +3842,7 @@ int is_sensor_front_stop(struct is_device_sensor *device)
 	if (ret)
 		merr("sensor stream off is failed(%d)\n", device, ret);
 
-	ret = v4l2_subdev_call(subdev_csi, video, s_stream, IS_DISABLE_STREAM);
+	ret = is_subdev_s_stream(subdev_csi, IS_DISABLE_STREAM);
 	if (ret)
 		merr("v4l2_csi_call(s_stream) is fail(%d)", device, ret);
 
@@ -4064,7 +4079,7 @@ p_err:
 #if defined(CONFIG_HMP_VARIABLE_SCALE)
 			if (core->resourcemgr.dvfs_ctrl.cur_hmp_bst)
 				set_hmp_boost(0);
-#elif defined(CONFIG_SCHED_EHMP) || defined(CONFIG_SCHED_EMS)
+#elif defined(CONFIG_SCHED_EHMP) /* CONFIG_SCHED_EMS is a module in 5.10 */
 #if defined(CONFIG_SCHED_EMS_TUNE)
 			if (core->resourcemgr.dvfs_ctrl.cur_hmp_bst)
 				emstune_boost(&emstune_req, 0);
@@ -4301,7 +4316,7 @@ static struct platform_driver is_sensor_driver = {
 };
 #endif
 
-#ifndef MODULE
+#ifndef PABLO_MODULE_INIT
 static int __init is_sensor_init(void)
 {
 	int ret;

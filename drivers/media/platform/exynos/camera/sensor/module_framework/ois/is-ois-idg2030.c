@@ -504,8 +504,7 @@ static struct is_ois_ops ois_ops = {
 	.ois_fw_update = is_ois_fw_update,
 };
 
-static int sensor_ois_idg2030_probe(struct i2c_client *client,
-		const struct i2c_device_id *id)
+static int sensor_ois_idg2030_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct is_core *core= NULL;
@@ -575,7 +574,7 @@ static int sensor_ois_idg2030_probe(struct i2c_client *client,
 	v4l2_i2c_subdev_init(subdev_ois, client, &subdev_ops);
 	v4l2_set_subdevdata(subdev_ois, ois);
 	v4l2_set_subdev_hostdata(subdev_ois, device);
-	snprintf(subdev_ois->name, V4L2_SUBDEV_NAME_SIZE, "ois->subdev.%d", ois->id);
+	snprintf(subdev_ois->name, sizeof(subdev_ois->name), "ois->subdev.%d", ois->id);
 
 	probe_info("%s done\n", __func__);
 

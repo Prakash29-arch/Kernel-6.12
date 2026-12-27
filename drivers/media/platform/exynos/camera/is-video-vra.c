@@ -252,7 +252,6 @@ static int is_vra_video_querycap(struct file *file, void *fh,
 	cap->capabilities |= V4L2_CAP_STREAMING
 				| V4L2_CAP_VIDEO_OUTPUT
 				| V4L2_CAP_VIDEO_OUTPUT_MPLANE;
-	cap->device_caps |= cap->capabilities;
 
 	return 0;
 }
@@ -663,7 +662,7 @@ static int is_vra_video_s_ext_ctrl(struct file *file, void *priv,
 				goto p_err;
 			}
 
-			sgt = dma_buf_map_attachment(attachment, DMA_FROM_DEVICE);
+			sgt = dma_buf_map_attachment_unlocked(attachment, DMA_FROM_DEVICE);
 			if (IS_ERR_OR_NULL(sgt)) {
 				pr_err("failed to map dma_buf error(%d)\n", __LINE__);
 				dma_buf_detach(s_dbuf, attachment);
@@ -678,7 +677,7 @@ static int is_vra_video_s_ext_ctrl(struct file *file, void *priv,
 			mdbgv_vra("CONVERT_BUFFER secure(%s[%d]): 0x%08x, size: 0x%08x(0x%08x)",
 					vctx, s_dbuf->exp_name, info.secure_buffer_fd, s_paddr, s_size, info.secure_buffer_size);
 
-			dma_buf_unmap_attachment(attachment, sgt, DMA_FROM_DEVICE);
+			dma_buf_unmap_attachment_unlocked(attachment, sgt, DMA_FROM_DEVICE);
 			dma_buf_detach(s_dbuf, attachment);
 			dma_buf_put(s_dbuf);
 
@@ -697,7 +696,7 @@ static int is_vra_video_s_ext_ctrl(struct file *file, void *priv,
 				goto p_err;
 			}
 
-			sgt = dma_buf_map_attachment(attachment, DMA_FROM_DEVICE);
+			sgt = dma_buf_map_attachment_unlocked(attachment, DMA_FROM_DEVICE);
 			if (IS_ERR_OR_NULL(sgt)) {
 				pr_err("failed to map dma_buf error(%d)\n", __LINE__);
 				dma_buf_detach(n_dbuf, attachment);
@@ -709,7 +708,7 @@ static int is_vra_video_s_ext_ctrl(struct file *file, void *priv,
 			n_paddr = sg_phys(sgt->sgl);
 			n_size = n_dbuf->size;
 
-			dma_buf_unmap_attachment(attachment, sgt, DMA_FROM_DEVICE);
+			dma_buf_unmap_attachment_unlocked(attachment, sgt, DMA_FROM_DEVICE);
 			dma_buf_detach(n_dbuf, attachment);
 			dma_buf_put(n_dbuf);
 

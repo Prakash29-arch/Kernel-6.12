@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/vmalloc.h>
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/kernel.h>

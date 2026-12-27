@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -19,7 +20,7 @@
 #include <linux/clk.h>
 #include <linux/regulator/consumer.h>
 #include <linux/videodev2.h>
-#include <linux/videodev2_exynos_camera.h>
+#include <videodev2_exynos_camera.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/platform_device.h>
@@ -50,7 +51,7 @@
 #define MULTIPLE_OF_2(val) ((val >> 1) << 1)
 
 #if defined(CONFIG_VENDER_MCD_V2)
-extern const struct is_vender_rom_addr *vender_rom_addr[SENSOR_POSITION_MAX];
+#include "is-vender-rom-config.h"
 #ifdef USE_DUALIZED_OTPROM_SENSOR
 extern const struct is_vender_rom_addr *vender_rom_addr_dualized[SENSOR_POSITION_MAX];
 #endif
@@ -427,7 +428,7 @@ int sensor_gc08a3_cis_mode_change(struct v4l2_subdev *subdev, u32 mode)
 	BUG_ON(!cis);
 	BUG_ON(!cis->cis_data);
 
-	if (mode > sensor_gc08a3_max_setfile_num) {
+	if (mode >= sensor_gc08a3_max_setfile_num) {
 		err("invalid mode(%d)!!", mode);
 		ret = -EINVAL;
 		goto p_err;
@@ -1213,7 +1214,7 @@ int sensor_gc08a3_cis_set_frame_rate(struct v4l2_subdev *subdev, u32 min_fps)
 		goto p_err;
 	}
 
-	if (cis_data->sens_config_index_cur <= sensor_gc08a3_max_setfile_num) {
+	if (cis_data->sens_config_index_cur < sensor_gc08a3_max_setfile_num) {
 		pll_info = sensor_gc08a3_pllinfos[cis_data->sens_config_index_cur];
 	} else {
 		err("[MOD:D:%d] %s, current sensor mode is invalid(%d)\n",
@@ -1954,8 +1955,7 @@ static struct is_cis_ops cis_ops = {
 	.cis_check_rev_on_init = sensor_cis_check_rev_on_init,
 };
 
-int cis_gc08a3_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+int cis_gc08a3_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct is_core *core = NULL;
@@ -1978,7 +1978,10 @@ int cis_gc08a3_probe(struct i2c_client *client,
 #endif
 
 	BUG_ON(!client);
-	BUG_ON(!is_dev);
+	/* wait for the camera core instead of stopping here */
+	if (!is_core_ready())
+		return -EPROBE_DEFER;
+
 
 	core = (struct is_core *)dev_get_drvdata(is_dev);
 	if (!core) {
@@ -2166,7 +2169,7 @@ int cis_gc08a3_probe(struct i2c_client *client,
 	v4l2_i2c_subdev_init(subdev_cis, client, &subdev_ops);
 	v4l2_set_subdevdata(subdev_cis, cis);
 	v4l2_set_subdev_hostdata(subdev_cis, device);
-	snprintf(subdev_cis->name, V4L2_SUBDEV_NAME_SIZE, "cis-subdev.%d", cis->id);
+	snprintf(subdev_cis->name, sizeof(subdev_cis->name), "cis-subdev.%d", cis->id);
 
 	probe_info("%s done\n", __func__);
 
@@ -2174,10 +2177,8 @@ p_err:
 	return ret;
 }
 
-static int cis_gc08a3_remove(struct i2c_client *client)
+static void cis_gc08a3_remove(struct i2c_client *client)
 {
-	int ret = 0;
-	return ret;
 }
 
 static const struct of_device_id exynos_is_cis_gc08a3_match[] = {

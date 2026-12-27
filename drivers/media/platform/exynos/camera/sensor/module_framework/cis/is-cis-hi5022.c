@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -47,7 +48,6 @@
 #ifdef CONFIG_VENDER_MCD_V2
 #include "is-sec-define.h"
 #include "is-vender-rom-config.h"
-extern const struct is_vender_rom_addr *vender_rom_addr[SENSOR_POSITION_MAX];
 #endif
 
 #include "interface/is-interface-library.h"
@@ -634,7 +634,6 @@ p_err:
 int sensor_hi5022_cis_set_xgc_cal(struct is_cis *cis)
 {
 	int ret = 0;
-	int i;
 	int cal_size[2] = { 0 };
 	char *cal_buf;
 	u8* cal_data;
@@ -643,7 +642,6 @@ int sensor_hi5022_cis_set_xgc_cal(struct is_cis *cis)
 	struct i2c_client *client = NULL;
 
 	u16 read_data = 0x0000;
-	u16 write_data = 0x0000;
 
 	client = cis->client;
 	if (unlikely(!client)) {
@@ -707,7 +705,6 @@ p_err:
 int sensor_hi5022_cis_set_qbgc_cal(struct is_cis *cis)
 {
 	int ret = 0, cal_size = 0;
-	int i;
 	char *cal_buf;
 	u8* cal_data;
 
@@ -715,7 +712,6 @@ int sensor_hi5022_cis_set_qbgc_cal(struct is_cis *cis)
 	struct i2c_client *client = NULL;
 
 	u16 read_data = 0x0000;
-	u16 write_data = 0x0000;
 
 	client = cis->client;
 	if (unlikely(!client)) {
@@ -2253,7 +2249,6 @@ int sensor_hi5022_cis_long_term_exposure(struct v4l2_subdev *subdev)
 	struct is_cis *cis = NULL;
 	cis_shared_data *cis_data = NULL;
 	struct is_long_term_expo_mode *lte_mode;
-	int hold = 0;
 
 	u64 pix_rate_freq_khz = 0;
 	u32 coarse_int = 0;
@@ -2294,7 +2289,6 @@ int sensor_hi5022_cis_long_term_exposure(struct v4l2_subdev *subdev)
 
 	I2C_MUTEX_UNLOCK(cis->i2c_lock);
 
-p_err:
 	err("[%s] sen_strm_enable(%d), target_exp(%d)", __func__,
 		lte_mode->sen_strm_off_on_enable, lte_mode->expo[0]);
 
@@ -2336,8 +2330,7 @@ static struct is_cis_ops cis_ops_hi5022 = {
 	.cis_set_long_term_exposure = sensor_hi5022_cis_long_term_exposure,
 };
 
-int cis_hi5022_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+int cis_hi5022_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	bool use_pdaf = false;
@@ -2454,7 +2447,7 @@ int cis_hi5022_probe(struct i2c_client *client,
 
 		v4l2_set_subdevdata(subdev_cis, cis);
 		v4l2_set_subdev_hostdata(subdev_cis, device);
-		snprintf(subdev_cis->name, V4L2_SUBDEV_NAME_SIZE, "cis-subdev.%d", cis->id);
+		snprintf(subdev_cis->name, sizeof(subdev_cis->name), "cis-subdev.%d", cis->id);
 	}
 
 	cis->use_initial_ae = of_property_read_bool(dnode, "use_initial_ae");

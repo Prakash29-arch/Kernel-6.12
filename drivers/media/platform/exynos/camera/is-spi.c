@@ -13,6 +13,8 @@
  * for more details.
  */
 
+#include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/spi/spi.h>
@@ -169,7 +171,7 @@ static int is_spi_probe(struct spi_device *device)
 	struct is_core *core;
 	struct is_spi *spi;
 
-	if (is_dev == NULL) {
+	if (!is_core_ready()) {
 		probe_warn("is_dev is not yet probed(spi)");
 		return -EPROBE_DEFER;
 	}
@@ -215,9 +217,8 @@ p_err:
 	return ret;
 }
 
-static int is_spi_remove(struct spi_device *spi)
+static void is_spi_remove(struct spi_device *spi)
 {
-	return 0;
 }
 
 static const struct of_device_id exynos_is_spi_match[] = {
@@ -241,7 +242,7 @@ struct spi_driver is_spi_driver = {
 	.probe	= is_spi_probe,
 	.remove	= is_spi_remove,
 };
-#ifndef MODULE
+#ifndef PABLO_MODULE_INIT
 module_spi_driver(is_spi_driver);
 #endif
 

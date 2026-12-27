@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/vmalloc.h>
 #include <linux/miscdevice.h>
 
 #include "is-interface-ddk.h"

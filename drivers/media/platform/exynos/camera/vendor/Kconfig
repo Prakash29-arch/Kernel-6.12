@@ -2,7 +2,7 @@
 menu "Vendor Feature Setting"
 	depends on VIDEO_EXYNOS_PABLO_ISP
 
-choice VENDER_FEATURES
+choice
 	prompt "Use vender features"
 	depends on VIDEO_EXYNOS_PABLO_ISP
 	default CAMERA_VENDER_DEFAULT

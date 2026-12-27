@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -199,7 +200,7 @@ p_err:
 }
 
 static int sensor_virtual_s_format(struct v4l2_subdev *subdev,
-	struct v4l2_subdev_pad_config *cfg,
+	struct v4l2_subdev_state *cfg,
 	struct v4l2_subdev_format *fmt)
 {
 	/* TODO */
@@ -421,7 +422,7 @@ static int __init sensor_module_virtual_probe(struct platform_device *pdev)
 
 	v4l2_set_subdevdata(subdev_module, module);
 	v4l2_set_subdev_hostdata(subdev_module, device);
-	snprintf(subdev_module->name, V4L2_SUBDEV_NAME_SIZE, "sensor-subdev.%d", module->sensor_id);
+	snprintf(subdev_module->name, sizeof(subdev_module->name), "sensor-subdev.%d", module->sensor_id);
 
 p_err:
 	probe_info("%s(%d)\n", __func__, ret);

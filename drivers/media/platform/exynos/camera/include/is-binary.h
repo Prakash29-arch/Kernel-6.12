@@ -71,11 +71,13 @@
 #endif
 */
  
-#ifdef CONFIG_KASAN
-#define LIB_OFFSET		(VMALLOC_START + BPF_OFS + 0xF6000000 - 0x8000000)
-#else
-#define LIB_OFFSET		(VMALLOC_START + BPF_OFS + 0x1000000000UL + 0xF6000000 - 0x8000000)
-#endif
+/*
+ * The camera libraries in the vendor partition were linked for one fixed address.
+ * Samsung computes it from the memory map of 5.10, which 6.12 no longer has, so
+ * here is the number that comes out there:
+ * VMALLOC_START + BPF_OFS + 0xF6000000 - 0x8000000
+ */
+#define LIB_OFFSET		(0xffffffc0fe000000UL)
 #define __LIB_START		(LIB_OFFSET + 0x04000000 - CDH_SIZE)
 #define LIB_START		(__LIB_START)
 
@@ -135,6 +137,8 @@
 #define DEBUG_REGION_OFFSET	(0)
 #define DEBUG_REGION_SIZE	(0x0007D000) /* 500KB */
 #define DEBUG_DUMP_SIZE	(0x00040000) /* 256KB */
+/* is_resource_cdump() writes its text behind the library log, in the same buffer */
+#define DEBUG_BUFFER_SIZE	(DEBUG_REGION_SIZE + DEBUG_DUMP_SIZE + 0x10)
 #define DEBUG_HWDUMP_SIZE	(0x0003E800) /* 250KB */
 #define TTB_OFFSET		(0)
 #define TTB_SIZE		(0)

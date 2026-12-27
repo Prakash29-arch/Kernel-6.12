@@ -9,6 +9,8 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/fs.h>
+#include <linux/vmalloc.h>
 #include <linux/firmware.h>
 
 #include "is-helper-ois-i2c.h"

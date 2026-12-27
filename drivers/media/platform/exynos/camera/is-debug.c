@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/vmalloc.h>
 #include <linux/debugfs.h>
 #include <linux/delay.h>
 
@@ -962,16 +963,16 @@ void is_debug_s2d(bool en_s2d, const char *fmt, ...)
 	va_end(args);
 
 	if (en_s2d || debug_s2d) {
-		err("[DBG] S2D!!!", buf);
+		err("[DBG] S2D!!! %s", buf);
 		dump_stack();
 #if defined(CONFIG_S3C2410_WATCHDOG)
 		s3c2410wdt_set_emergency_reset(100, 0);
-#elif defined(CONFIG_DEBUG_SNAPSHOT_MODULE)
+#elif IS_ENABLED(CONFIG_DEBUG_SNAPSHOT)
 		dbg_snapshot_expire_watchdog();
 #else
-		panic("S2D is not enabled.", buf);
+		panic("S2D is not enabled. %s", buf);
 #endif
 	} else {
-		panic(buf);
+		panic("%s", buf);
 	}
 }

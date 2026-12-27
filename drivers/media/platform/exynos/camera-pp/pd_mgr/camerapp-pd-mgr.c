@@ -169,11 +169,10 @@ err:
 	return ret;
 }
 
-int camerapp_pd_mgr_remove(struct platform_device *pdev)
+void camerapp_pd_mgr_remove(struct platform_device *pdev)
 {
 	devm_kfree(&pdev->dev, pd_mgr);
 	platform_set_drvdata(pdev, NULL);
-	return 0;
 }
 
 void camerapp_pd_mgr_shutdown(struct platform_device *pdev)

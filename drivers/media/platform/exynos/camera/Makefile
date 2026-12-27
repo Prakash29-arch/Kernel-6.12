@@ -257,6 +257,7 @@ ifeq ($(CONFIG_VENDER_MCD_V2),y)
 fimc-is-$(CONFIG_VENDER_MCD_V2) +=	vendor/mcd_v2/is-vender.o \
 								vendor/mcd_v2/is-vender-caminfo.o \
 								vendor/mcd_v2/is-sec-define.o \
+								vendor/mcd_v2/is-otprom-a13.o \
 								vendor/mcd_v2/crc32.o \
 								vendor/mcd_v2/is-sysfs.o
 
@@ -267,3 +268,8 @@ fimc-is-$(CONFIG_OIS_USE_RUMBA_SA) += vendor/mcd_v2/is-device-ois_sa.o
 endif
 
 subdir-ccflags-y += -I$(srctree)/drivers/media/platform/exynos/camera-pp
+
+# built in, but started in the order the module had
+subdir-ccflags-y += -DPABLO_MODULE_INIT
+# the function tables for the vendor libraries have one generic pointer type
+subdir-ccflags-y += -Wno-cast-function-type-strict

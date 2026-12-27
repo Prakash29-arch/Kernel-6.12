@@ -3902,7 +3902,7 @@ struct platform_driver sensor_ois_mcu_platform_driver = {
 	}
 };
 
-#ifndef MODULE
+#ifndef PABLO_MODULE_INIT
 static int __init sensor_ois_mcu_init(void)
 {
 	int ret;

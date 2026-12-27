@@ -9,6 +9,8 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -940,8 +942,7 @@ static int sensor_5f1_power_setpin(struct device *dev,
 }
 #endif /* CONFIG_OF */
 
-int sensor_5f1_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+int sensor_5f1_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct is_core *core;
@@ -1044,7 +1045,7 @@ int sensor_5f1_probe(struct i2c_client *client,
 
 	v4l2_set_subdevdata(subdev_module, module);
 	v4l2_set_subdev_hostdata(subdev_module, device);
-	snprintf(subdev_module->name, V4L2_SUBDEV_NAME_SIZE, "sensor-subdev.%d", module->sensor_id);
+	snprintf(subdev_module->name, sizeof(subdev_module->name), "sensor-subdev.%d", module->sensor_id);
 
 	s = pinctrl_lookup_state(pdata->pinctrl, "release");
 
@@ -1061,10 +1062,9 @@ p_err:
 }
 
 
-static int sensor_5f1_remove(struct i2c_client *client)
+static void sensor_5f1_remove(struct i2c_client *client)
 {
 	int ret = 0;
-	return ret;
 }
 
 #ifdef CONFIG_OF

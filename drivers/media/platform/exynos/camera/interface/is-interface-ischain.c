@@ -11,6 +11,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/platform_device.h>
 #include <linux/workqueue.h>
 #include <linux/bug.h>
 #include <linux/videodev2.h>
@@ -1515,7 +1516,10 @@ IS_TIMER_FUNC(interface_timer)
 			print_framemgr_spinlock_usage(core);
 
 			merr("[@] camera firmware panic!!!", device);
-			is_debug_s2d(true, "IS_SHOT_CMD_TIMEOUT");
+			if (IS_ENABLED(CONFIG_CAMERA_PANIC_ON_ERROR))
+				is_debug_s2d(true, "IS_SHOT_CMD_TIMEOUT");
+			else
+				is_resource_dump();
 
 			return;
 		}

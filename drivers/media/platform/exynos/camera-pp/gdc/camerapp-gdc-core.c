@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
 */
 
+#include <linux/samsung-iommu-fault.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/device.h>
@@ -243,16 +244,18 @@ static const struct gdc_fmt *gdc_find_format(struct gdc_dev *gdc,
 	return NULL;
 }
 
+/* Without these the core offers no format, buffer or stream ioctl at all */
+#define GDC_DEVICE_CAPS	(0x0100 | V4L2_CAP_STREAMING | \
+			 V4L2_CAP_VIDEO_CAPTURE_MPLANE | V4L2_CAP_VIDEO_OUTPUT_MPLANE)
+
 static int gdc_v4l2_querycap(struct file *file, void *fh,
 			     struct v4l2_capability *cap)
 {
 	strncpy(cap->driver, GDC_MODULE_NAME, sizeof(cap->driver) - 1);
 	strncpy(cap->card, GDC_MODULE_NAME, sizeof(cap->card) - 1);
 
-	cap->capabilities = V4L2_CAP_STREAMING |
-		V4L2_CAP_VIDEO_CAPTURE_MPLANE | V4L2_CAP_VIDEO_OUTPUT_MPLANE;
-	cap->capabilities |= V4L2_CAP_DEVICE_CAPS;
-	cap->device_caps = 0x0100 ;
+	cap->capabilities = GDC_DEVICE_CAPS | V4L2_CAP_DEVICE_CAPS;
+	cap->device_caps = GDC_DEVICE_CAPS;
 
 	return 0;
 }
@@ -1492,7 +1495,7 @@ static int gdc_register_m2m_device(struct gdc_dev *gdc, int dev_id)
 	vfd->lock	= &gdc->lock;
 	vfd->vfl_dir	= VFL_DIR_M2M;
 	vfd->v4l2_dev	= v4l2_dev;
-	vfd->device_caps = 0x0100;
+	vfd->device_caps = GDC_DEVICE_CAPS;
 	scnprintf(vfd->name, sizeof(vfd->name), "%s:m2m", GDC_MODULE_NAME);
 
 	video_set_drvdata(vfd, gdc);
@@ -1529,7 +1532,7 @@ static int __attribute__((unused)) gdc_sysmmu_fault_handler(struct iommu_domain 
 {
 	struct gdc_dev *gdc = dev_get_drvdata(dev);
 #else
-static int gdc_sysmmu_fault_handler(struct iommu_fault *fault, void *data)
+static int gdc_sysmmu_fault_handler(struct samsung_iommu_fault *fault, void *data)
 {
 	struct gdc_dev *gdc = data;
 	struct device *dev = gdc->dev;
@@ -1668,6 +1671,7 @@ static int gdc_probe(struct platform_device *pdev)
 {
 	struct gdc_dev *gdc;
 	struct resource *rsc;
+	int irq;
 	int ret = 0;
 
 	gdc = devm_kzalloc(&pdev->dev, sizeof(struct gdc_dev), GFP_KERNEL);
@@ -1688,16 +1692,16 @@ static int gdc_probe(struct platform_device *pdev)
 	
 	gdc->regs_base = devm_ioremap(&pdev->dev, rsc->start, resource_size(rsc));
 	
-	if (IS_ERR(gdc->regs_base))
-		return PTR_ERR(gdc->regs_base);
+	if (!gdc->regs_base)
+		return -ENOMEM;
 
-	rsc = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	if (!rsc) {
+	irq = platform_get_irq(pdev, 0);
+	if (irq < 0) {
 		dev_err(&pdev->dev, "failed to get IRQ resource\n");
-		return -ENOENT;
+		return irq;
 	}
 
-	ret = devm_request_irq(&pdev->dev, rsc->start, gdc_irq_handler, 0,
+	ret = devm_request_irq(&pdev->dev, irq, gdc_irq_handler, 0,
 			pdev->name, gdc);
 	if (ret) {
 		dev_err(&pdev->dev, "failed to install irq\n");
@@ -1792,7 +1796,7 @@ static int gdc_probe(struct platform_device *pdev)
 #ifdef CONFIG_EXYNOS_IOVMM
 	iovmm_set_fault_handler(&pdev->dev, gdc_sysmmu_fault_handler, gdc);
 #else
-	iommu_register_device_fault_handler(&pdev->dev, gdc_sysmmu_fault_handler, gdc);
+	samsung_iommu_register_fault_handler(&pdev->dev, gdc_sysmmu_fault_handler, gdc);
 #endif
 	dev_info(&pdev->dev,
 		"Driver probed successfully(version: %08x)\n",
@@ -1816,13 +1820,13 @@ err_wq:
 	return ret;
 }
 
-static int gdc_remove(struct platform_device *pdev)
+static void gdc_remove(struct platform_device *pdev)
 {
 	struct gdc_dev *gdc = platform_get_drvdata(pdev);
 #ifdef CONFIG_EXYNOS_IOVMM
 	iovmm_deactivate(gdc->dev);
 #else
-	iommu_unregister_device_fault_handler(&pdev->dev);
+	samsung_iommu_unregister_fault_handler(&pdev->dev);
 #endif
 	gdc_clk_put(gdc);
 
@@ -1831,8 +1835,6 @@ static int gdc_remove(struct platform_device *pdev)
 
 	if (gdc->qosreq_intcam_level > 0)
 		gdc_pm_qos_remove_request(&gdc->qosreq_intcam);
-
-	return 0;
 }
 
 static void gdc_shutdown(struct platform_device *pdev)

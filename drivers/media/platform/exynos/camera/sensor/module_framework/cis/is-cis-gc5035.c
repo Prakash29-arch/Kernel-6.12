@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -55,7 +56,7 @@
 static const struct v4l2_subdev_ops subdev_ops;
 
 #if defined(CONFIG_VENDER_MCD_V2)
-extern const struct is_vender_rom_addr *vender_rom_addr[SENSOR_POSITION_MAX];
+#include "is-vender-rom-config.h"
 #endif
 
 static const u32 *sensor_gc5035_global;
@@ -938,7 +939,7 @@ int sensor_gc5035_cis_mode_change(struct v4l2_subdev *subdev, u32 mode)
 	FIMC_BUG(!cis);
 	FIMC_BUG(!cis->cis_data);
 
-	if (mode > sensor_gc5035_max_setfile_num) {
+	if (mode >= sensor_gc5035_max_setfile_num) {
 		err("invalid mode(%d)!!", mode);
 		ret = -EINVAL;
 		goto p_err;
@@ -2352,8 +2353,7 @@ static struct is_cis_ops cis_ops = {
 	.cis_set_totalgain = sensor_gc5035_cis_set_totalgain,
 };
 
-int cis_gc5035_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+int cis_gc5035_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct is_core *core = NULL;
@@ -2372,7 +2372,10 @@ int cis_gc5035_probe(struct i2c_client *client,
 #endif
 
 	FIMC_BUG(!client);
-	FIMC_BUG(!is_dev);
+	/* wait for the camera core instead of stopping here */
+	if (!is_core_ready())
+		return -EPROBE_DEFER;
+
 
 	core = (struct is_core *)dev_get_drvdata(is_dev);
 	if (!core) {
@@ -2478,6 +2481,8 @@ int cis_gc5035_probe(struct i2c_client *client,
 	probe_info("%s f-number %d\n", __func__, cis->aperture_num);
 
 	cis->use_dgain = false;
+	/* no separate exposure and gain functions: the core has to set all of them at once */
+	cis->use_total_gain = !cis_ops.cis_set_exposure_time;
 	cis->hdr_ctrl_by_again = false;
 
 	cis->use_initial_ae = of_property_read_bool(dnode, "use_initial_ae");
@@ -2542,7 +2547,7 @@ int cis_gc5035_probe(struct i2c_client *client,
 	v4l2_i2c_subdev_init(subdev_cis, client, &subdev_ops);
 	v4l2_set_subdevdata(subdev_cis, cis);
 	v4l2_set_subdev_hostdata(subdev_cis, device);
-	snprintf(subdev_cis->name, V4L2_SUBDEV_NAME_SIZE, "cis-subdev.%d", cis->id);
+	snprintf(subdev_cis->name, sizeof(subdev_cis->name), "cis-subdev.%d", cis->id);
 
 	probe_info("%s done\n", __func__);
 
@@ -2557,6 +2562,7 @@ static const struct of_device_id sensor_cis_gc5035_match[] = {
 	{
 		.compatible = "samsung,exynos-is-cis-gc5035-macro",
 	},
+	{ /* end of the list */ },
 };
 MODULE_DEVICE_TABLE(of, sensor_cis_gc5035_match);
 

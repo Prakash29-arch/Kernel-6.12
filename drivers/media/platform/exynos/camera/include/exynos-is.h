@@ -131,6 +131,7 @@ struct exynos_platform_is {
 };
 
 extern struct device *is_dev;
+bool is_core_ready(void);
 
 int is_set_parent_dt(struct device *dev, const char *child, const char *parent);
 int is_set_rate_dt(struct device *dev, const char *conid, unsigned int rate);

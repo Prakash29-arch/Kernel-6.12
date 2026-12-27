@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/vmalloc.h>
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/kernel.h>
@@ -2083,7 +2084,7 @@ int is_video_qbuf(struct is_video_ctx *vctx,
 			goto p_err;
 		}
 
-		if (buf->index >= vbq->num_buffers) {
+		if (buf->index >= vb2_get_num_buffers(vbq)) {
 			mverr("buffer index%d out of range", vctx, video, buf->index);
 			ret = -EINVAL;
 			goto p_err;
@@ -2516,7 +2517,7 @@ int is_video_s_ctrl(struct file *file,
 		info("Print fimc-is info dump by HAL");
 		is_resource_dump();
 
-		if (ctrl->value)
+		if (ctrl->value && IS_ENABLED(CONFIG_CAMERA_PANIC_ON_ERROR))
 			panic("intentional panic from camera HAL");
 		break;
 	case V4L2_CID_IS_DVFS_CLUSTER0:

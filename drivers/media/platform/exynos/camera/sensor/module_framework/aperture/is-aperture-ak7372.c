@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/time.h>
 #include <linux/slab.h>
@@ -330,8 +331,7 @@ static const struct v4l2_subdev_ops subdev_ops = {
 	.core = &core_ops,
 };
 
-int sensor_ak7372_aperture_probe(struct i2c_client *client,
-		const struct i2c_device_id *id)
+int sensor_ak7372_aperture_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct is_core *core = NULL;
@@ -417,11 +417,9 @@ p_err:
 	return ret;
 }
 
-static int sensor_ak7372_aperture_remove(struct i2c_client *client)
+static void sensor_ak7372_aperture_remove(struct i2c_client *client)
 {
 	int ret = 0;
-
-	return ret;
 }
 
 static const struct of_device_id exynos_is_aperture_ak7372_match[] = {

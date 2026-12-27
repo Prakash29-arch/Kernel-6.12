@@ -1052,7 +1052,7 @@ int csi_hw_s_phy_set(struct phy *phy, u32 lanes, u32 mipi_speed,
 	phy_cfg[3] = mipi_speed;
 	phy_cfg[4] = settle;
 
-#if defined(MODULE)
+#if defined(PABLO_MODULE_INIT)
 	{
 		union phy_configure_opts opts;
 

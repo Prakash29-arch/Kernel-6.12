@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/i2c.h>
 #include <linux/gpio.h>
 #include <linux/slab.h>
@@ -252,14 +253,13 @@ static int __init flash_rt5033_probe(struct device *dev, struct i2c_client *clie
 
 	v4l2_set_subdevdata(subdev_flash, flash);
 	v4l2_set_subdev_hostdata(subdev_flash, device);
-	snprintf(subdev_flash->name, V4L2_SUBDEV_NAME_SIZE, "flash-subdev.%d", flash->id);
+	snprintf(subdev_flash->name, sizeof(subdev_flash->name), "flash-subdev.%d", flash->id);
 
 p_err:
 	return ret;
 }
 
-static int flash_rt5033_i2c_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+static int flash_rt5033_i2c_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct device *dev;

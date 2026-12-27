@@ -75,6 +75,8 @@ struct is_crop {
 
 #define INIT_CROP(c) ((c)->x = 0, (c)->y = 0, (c)->w = 0, (c)->h = 0)
 #define IS_NULL_CROP(c) !((c)->x + (c)->y + (c)->w + (c)->h)
+/* a crop can have a position and still select nothing */
+#define IS_EMPTY_CROP(c) ((c)->w == 0 || (c)->h == 0)
 #define COMPARE_CROP(c1, c2) (((c1)->x == (c2)->x) && ((c1)->y == (c2)->y) && ((c1->w) == (c2)->w) && ((c1)->h == (c2)->h))
 #define TRANS_CROP(d, s) ((d)[0] = (s)[0], (d)[1] = (s)[1], (d)[2] = (s)[2], (d)[3] = (s)[3])
 #define COMPARE_FORMAT(f1, f2) ((f1) == (f2))
