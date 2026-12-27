@@ -373,7 +373,7 @@ static void sc_ext_put_dmabuf(struct sc_ext_dev *xdev,
 
 	for (i = 0; i < buf->count; i++) {
 		if (!IS_ERR_OR_NULL(dma[i].sgt)) {
-			dma_buf_unmap_attachment(dma[i].attachment,
+			dma_buf_unmap_attachment_unlocked(dma[i].attachment,
 					dma[i].sgt, DMA_BIDIRECTIONAL);
 		}
 		if (!IS_ERR_OR_NULL(dma[i].attachment))
@@ -419,7 +419,7 @@ static int sc_ext_get_dmabuf(struct sc_ext_dev *xdev,
 			goto err_dma_buf_get;
 		}
 
-		dma[i].sgt = dma_buf_map_attachment(dma[i].attachment, dma_dir);
+		dma[i].sgt = dma_buf_map_attachment_unlocked(dma[i].attachment, dma_dir);
 		if (IS_ERR(dma[i].sgt)) {
 			ret = PTR_ERR(dma[i].sgt);
 			dev_err(xdev->dev,
@@ -786,69 +786,73 @@ static int sc_ext_release(struct inode *inode, struct file *filp)
 }
 
 #define MAX_MSCL_TASKS		10
+static int sc_ext_do_job(struct sc_ext_ctx *xctx, const struct mscl_job *job)
+{
+	struct sc_ext_dev *xdev = xctx->xdev;
+	struct sc_ext_task task;
+	struct mscl_task *mscl_task;
+	int ret;
+
+	memset(&task, 0, sizeof(task));
+
+	/* TODO: check for supported version */
+
+	if (job->taskcount >= MAX_MSCL_TASKS || !job->taskcount) {
+		dev_err(xdev->dev,
+			"%s: (%s) count of tasks %d, max tasks: %d\n",
+			__func__,
+			(!job->taskcount) ? "zero-count" : "Too many",
+			job->taskcount, MAX_MSCL_TASKS);
+		return -EINVAL;
+	}
+
+	mscl_task = kcalloc(job->taskcount, sizeof(*mscl_task), GFP_KERNEL);
+	if (!mscl_task)
+		return -ENOMEM;
+
+	if (copy_from_user(mscl_task, (void __user *)job->tasks,
+			job->taskcount * sizeof(*mscl_task))) {
+		dev_err(xdev->dev,
+			"%s: Failed to read tasks\n", __func__);
+		kfree(mscl_task);
+		return -EFAULT;
+	}
+
+
+	task.task_count = job->taskcount;
+	task.xctx = xctx;
+
+	if (sc_show_stat & 0x2)
+		sc_ext_show_mscl_task(mscl_task, job->taskcount);
+
+	mutex_lock(&xdev->lock_ioctl);
+
+	/* No pending job is allowed for simple operation */
+	ret = sc_ext_process(&task, mscl_task);
+
+	mutex_unlock(&xdev->lock_ioctl);
+
+	kfree(mscl_task);
+
+	return ret;
+}
+
 static long sc_ext_ioctl(struct file *filp,
-			unsigned int cmd, unsigned long arg)
+			 unsigned int cmd, unsigned long arg)
 {
 	struct sc_ext_ctx *xctx = filp->private_data;
 	struct sc_ext_dev *xdev = xctx->xdev;
+	struct mscl_job job;
 
 	switch (cmd) {
 	case MSCL_IOC_JOB:
-	{
-		struct sc_ext_task task;
-		struct mscl_job job;
-		struct mscl_task *mscl_task;
-		int ret;
-
-		memset(&task, 0, sizeof(task));
-
 		if (copy_from_user(&job, (void __user *)arg, sizeof(job))) {
 			dev_err(xdev->dev,
 				"%s: Failed to read userdata\n", __func__);
 			return -EFAULT;
 		}
 
-		/* TODO: check for supported version */
-
-		if (job.taskcount >= MAX_MSCL_TASKS || !job.taskcount) {
-			dev_err(xdev->dev,
-				"%s: (%s) count of tasks %d, max tasks: %d\n",
-				__func__,
-				(!job.taskcount) ? "zero-count" : "Too many",
-				job.taskcount, MAX_MSCL_TASKS);
-			return -EINVAL;
-		}
-
-		mscl_task = kcalloc(job.taskcount, sizeof(*mscl_task), GFP_KERNEL);
-		if (!mscl_task)
-			return -ENOMEM;
-
-		if (copy_from_user(mscl_task, (void __user *)job.tasks,
-				job.taskcount * sizeof(*mscl_task))) {
-			dev_err(xdev->dev,
-				"%s: Failed to read tasks\n", __func__);
-			kfree(mscl_task);
-			return -EFAULT;
-		}
-
-
-		task.task_count = job.taskcount;
-		task.xctx = xctx;
-
-		if (sc_show_stat & 0x2)
-			sc_ext_show_mscl_task(mscl_task, job.taskcount);
-
-		mutex_lock(&xdev->lock_ioctl);
-
-		/* No pending job is allowed for simple operation */
-		ret = sc_ext_process(&task, mscl_task);
-
-		mutex_unlock(&xdev->lock_ioctl);
-
-		kfree(mscl_task);
-
-		return ret;
-	}
+		return sc_ext_do_job(xctx, &job);
 	default:
 		dev_err(xdev->dev, "%s: Unknown ioctl cmd %x\n",
 			__func__, cmd);
@@ -872,38 +876,25 @@ static long sc_ext_compat_ioctl32(struct file *filp,
 {
 	struct sc_ext_ctx *xctx = filp->private_data;
 	struct sc_ext_dev *xdev = xctx->xdev;
-	struct compat_mscl_job __user *udata = compat_ptr(arg);
-	struct mscl_job __user *data;
-	compat_uptr_t uptr;
-	size_t alloc_size;
-	__u32 w;
-	int ret;
+	struct compat_mscl_job data;
+	struct mscl_job job;
 
 	if (cmd != COMPAT_MSCL_IOC_JOB) {
 		dev_err(xdev->dev, "Unknown ioctl %#x\n", cmd);
 		return -EINVAL;
 	}
 
-	alloc_size = sizeof(*data);
-	data = compat_alloc_user_space(alloc_size);
-
-	ret = get_user(w, &udata->version);
-	ret |= put_user(w, &data->version);
-	ret |= get_user(w, &udata->taskcount);
-	ret |= put_user(w, &data->taskcount);
-	ret |= get_user(uptr, &udata->tasks);
-	ret |= put_user(compat_ptr(uptr), &data->tasks);
-	if (ret) {
+	if (copy_from_user(&data, compat_ptr(arg), sizeof(data))) {
 		dev_err(xdev->dev, "failed to read task data\n");
-		return ret;
+		return -EFAULT;
 	}
 
-	ret = sc_ext_ioctl(filp,
-			(unsigned int)MSCL_IOC_JOB, (unsigned long)data);
-	if (ret)
-		return ret;
+	memset(&job, 0, sizeof(job));
+	job.version = data.version;
+	job.taskcount = data.taskcount;
+	job.tasks = compat_ptr(data.tasks);
 
-	return 0;
+	return sc_ext_do_job(xctx, &job);
 }
 #endif
 

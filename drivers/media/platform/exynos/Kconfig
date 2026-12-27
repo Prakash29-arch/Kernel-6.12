@@ -3,20 +3,35 @@
 #
 config VIDEO_EXYNOS
         bool "Exynos Multimedia Devices"
-        depends on ARCH_EXYNOS
         default y
         help
           This is a representative exynos multimedia device.
 
 if VIDEO_EXYNOS
         source "drivers/media/platform/exynos/mfc/Kconfig"
-        source "drivers/media/platform/exynos/camera/Kconfig"
-        source "drivers/media/platform/exynos/camera-pp/Kconfig"
-endif
 
-config MEDIA_EXYNOS
-        bool
-        depends on VIDEO_EXYNOS
-        default y
-        help
-          Compile mdev to use exynos media device driver.
+config VIDEO_EXYNOS_SCALER
+	tristate "EXYNOS Scaler Driver"
+	depends on VIDEO_DEV && HAS_DMA
+	depends on ARCH_EXYNOS
+	select V4L2_MEM2MEM_DEV
+	select MEDIA_M2M1SHOT
+	select VIDEOBUF2_DMA_SG
+	default n
+	help
+	  This is a v4l2 driver for EXYNOS Scaler (MSCL) device.
+
+config VIDEO_EXYNOS_SMFC
+	tristate "Exynos Still MFC(H/W JPEG CODEC) Driver"
+	depends on VIDEO_DEV && HAS_DMA
+	depends on ARCH_EXYNOS
+	select V4L2_MEM2MEM_DEV
+	select VIDEOBUF2_DMA_SG
+	default n
+	help
+	  Still MFC(Multi Format Codec) V4L2 Driver for Exynos SoCs.
+	  The driver supports for mem2mem V4L2 device.
+
+source "drivers/media/platform/exynos/camera/Kconfig"
+source "drivers/media/platform/exynos/camera-pp/Kconfig"
+endif

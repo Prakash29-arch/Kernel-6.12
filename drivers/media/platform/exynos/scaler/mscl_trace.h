@@ -12,7 +12,8 @@
 
 #include <linux/tracepoint.h>
 
-TRACE_EVENT(tracing_mark_write,
+/* the display driver has a tracing_mark_write event too, and both are built in */
+TRACE_EVENT(mscl_tracing_mark_write,
 	TP_PROTO(char type, int pid, const char *name, int value),
 	TP_ARGS(type, pid, name, value),
 	TP_STRUCT__entry(
@@ -24,7 +25,7 @@ TRACE_EVENT(tracing_mark_write,
 	TP_fast_assign(
 		__entry->type = type;
 		__entry->pid = pid;
-		__assign_str(name, name);
+		__assign_str(name);
 		__entry->value = value;
 	),
 	TP_printk("%c|%d|%s|%d",

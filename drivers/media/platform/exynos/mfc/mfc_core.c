@@ -10,6 +10,7 @@
  * (at your option) any later version.
  */
 
+#include <linux/samsung-iommu-fault.h>
 #include <linux/module.h>
 #include <linux/device.h>
 #include <linux/platform_device.h>
@@ -106,7 +107,7 @@ static int __mfc_core_parse_mfc_qos_platdata(struct device_node *np,
 	return 0;
 }
 
-int mfc_core_sysmmu_fault_handler(struct iommu_fault *fault, void *param)
+int mfc_core_sysmmu_fault_handler(struct samsung_iommu_fault *fault, void *param)
 {
 	struct mfc_core *core = (struct mfc_core *)param;
 	unsigned int trans_info;
@@ -294,6 +295,7 @@ static int __mfc_core_register_resource(struct platform_device *pdev,
 	struct device_node *hwfc;
 	struct device_node *votf;
 	struct resource *res;
+	int irq;
 	int ret;
 
 	mfc_perf_register(core);
@@ -357,12 +359,12 @@ static int __mfc_core_register_resource(struct platform_device *pdev,
 		}
 	}
 
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	if (res == NULL) {
+	irq = platform_get_irq(pdev, 0);
+	if (irq < 0) {
 		dev_err(&pdev->dev, "failed to get irq resource\n");
 		goto err_res_irq;
 	}
-	core->irq = res->start;
+	core->irq = irq;
 	ret = request_threaded_irq(core->irq, mfc_core_top_half_irq,
 			mfc_core_irq, IRQF_ONESHOT, pdev->name, core);
 	if (ret != 0) {
@@ -495,6 +497,9 @@ static int mfc_core_probe(struct platform_device *pdev)
 	int ret = -ENOENT;
 	int i;
 
+	if (!bts_ready())
+		return -EPROBE_DEFER;
+
 	dev_info(&pdev->dev, "%s is called\n", __func__);
 
 	core = devm_kzalloc(&pdev->dev, sizeof(struct mfc_core), GFP_KERNEL);
@@ -576,7 +581,7 @@ static int mfc_core_probe(struct platform_device *pdev)
 	INIT_LIST_HEAD(&core->qos_queue);
 
 	/* core butler worker */
-	core->butler_wq = alloc_workqueue("mfc_core/butler", WQ_UNBOUND
+	core->butler_wq = alloc_workqueue("mfc_core/butler", WQ_UNBOUND | __WQ_ORDERED
 					| WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
 	if (core->butler_wq == NULL) {
 		dev_err(&pdev->dev, "failed to create workqueue for butler\n");
@@ -585,7 +590,7 @@ static int mfc_core_probe(struct platform_device *pdev)
 	INIT_WORK(&core->butler_work, mfc_core_butler_worker);
 
 	/* core QoS control worker */
-	core->qos_ctrl_wq = alloc_workqueue("mfc_core/qos_ctrl", WQ_UNBOUND
+	core->qos_ctrl_wq = alloc_workqueue("mfc_core/qos_ctrl", WQ_UNBOUND | __WQ_ORDERED
 					| WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
 	if (core->qos_ctrl_wq == NULL) {
 		dev_err(&pdev->dev, "failed to create workqueue for QoS control\n");
@@ -625,7 +630,7 @@ static int mfc_core_probe(struct platform_device *pdev)
 				core->core_pdata->encoder_qos_table[i].name,
 				core->core_pdata->encoder_qos_table[i].bts_scen_idx);
 
-	ret = iommu_register_device_fault_handler(core->device,
+	ret = samsung_iommu_register_fault_handler(core->device,
 			mfc_core_sysmmu_fault_handler, core);
 	if (ret) {
 		dev_err(&pdev->dev, "failed to register sysmmu fault handler %d\n", ret);
@@ -681,7 +686,7 @@ static int mfc_core_probe(struct platform_device *pdev)
 	return 0;
 
 err_alloc_debug:
-	iommu_unregister_device_fault_handler(&pdev->dev);
+	samsung_iommu_unregister_fault_handler(&pdev->dev);
 err_sysmmu_fault_handler:
 	destroy_workqueue(core->qos_ctrl_wq);
 err_qos_ctrl_wq:
@@ -716,7 +721,7 @@ err_pm:
 }
 
 /* Remove the driver */
-static int mfc_core_remove(struct platform_device *pdev)
+static void mfc_core_remove(struct platform_device *pdev)
 {
 	struct mfc_core *core = platform_get_drvdata(pdev);
 
@@ -727,7 +732,7 @@ static int mfc_core_remove(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_EXYNOS_SYSTEM_EVENT)
 	mfc_core_sysevent_desc_deinit(core);
 #endif
-	iommu_unregister_device_fault_handler(&pdev->dev);
+	samsung_iommu_unregister_fault_handler(&pdev->dev);
 	if (timer_pending(&core->meerkat_timer))
 		del_timer(&core->meerkat_timer);
 	flush_workqueue(core->meerkat_wq);
@@ -753,7 +758,6 @@ static int mfc_core_remove(struct platform_device *pdev)
 #endif
 
 	dev_dbg(&pdev->dev, "%s--\n", __func__);
-	return 0;
 }
 
 static void mfc_core_shutdown(struct platform_device *pdev)

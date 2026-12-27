@@ -13,6 +13,7 @@ obj-y += atmel/
 obj-y += broadcom/
 obj-y += cadence/
 obj-y += chips-media/
+obj-$(CONFIG_VIDEO_EXYNOS) += exynos/
 obj-y += imagination/
 obj-y += intel/
 obj-y += marvell/

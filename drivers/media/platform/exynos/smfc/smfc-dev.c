@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/samsung-iommu-fault.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/platform_device.h>
@@ -31,9 +32,6 @@
 static atomic_t smfc_hwfc_state;
 static wait_queue_head_t smfc_hwfc_sync_wq;
 static wait_queue_head_t smfc_suspend_wq;
-
-extern int iommu_register_device_fault_handler(
-	struct device *dev, iommu_dev_fault_handler_t handler, void *data);
 
 enum {
 	SMFC_HWFC_STANDBY = 0,
@@ -295,7 +293,7 @@ static int smfc_vb2_buf_init(struct vb2_buffer *vb)
 		sbuf->info[plane].dba = dma_buf_attach(dbuf, smfc->dev);
 		sbuf->info[plane].dba->dma_map_attrs = DMA_ATTR_PRIVILEGED;
 		sbuf->info[plane].sgt =
-			dma_buf_map_attachment(sbuf->info[plane].dba,
+			dma_buf_map_attachment_unlocked(sbuf->info[plane].dba,
 					vb->vb2_queue->dma_dir);
 	}
 	return 0;
@@ -408,7 +406,7 @@ static void smfc_vb2_buf_cleanup(struct vb2_buffer *vb)
 	for (plane = 0; plane < vb->num_planes; ++plane) {
 		if (sbuf->info[plane].sgt == NULL)
 			continue;
-		dma_buf_unmap_attachment(sbuf->info[plane].dba,
+		dma_buf_unmap_attachment_unlocked(sbuf->info[plane].dba,
 			sbuf->info[plane].sgt, vb->vb2_queue->dma_dir);
 		dma_buf_detach(sbuf->info[plane].dba->dmabuf,
 			sbuf->info[plane].dba);
@@ -765,8 +763,9 @@ static int smfc_init_v4l2(struct device *dev, struct smfc_dev *smfc)
 	smfc->videodev->lock		= &smfc->video_device_mutex;
 	smfc->videodev->vfl_dir		= VFL_DIR_M2M;
 	smfc->videodev->v4l2_dev	= &smfc->v4l2_dev;
+	/* 6.12 refuses REQBUFS, QBUF and STREAMON without V4L2_CAP_STREAMING */
 	smfc->videodev->device_caps = smfc->devdata->device_caps |
-		V4L2_CAP_EXYNOS_JPEG_DMABUF_OFFSET;
+		V4L2_CAP_EXYNOS_JPEG_DMABUF_OFFSET | V4L2_CAP_STREAMING;
 
 	video_set_drvdata(smfc->videodev, smfc);
 
@@ -864,7 +863,7 @@ err_clk:
 	return ret;
 }
 
-int smfc_iommu_fault_handler(struct iommu_fault *fault, void *token)
+int smfc_iommu_fault_handler(struct samsung_iommu_fault *fault, void *token)
 {
 	struct smfc_dev *smfc = token;
 
@@ -957,6 +956,7 @@ static int exynos_smfc_probe(struct platform_device *pdev)
 {
 	struct smfc_dev *smfc;
 	struct resource *res;
+	int irq;
 	const struct of_device_id *of_id;
 	int ret;
 
@@ -982,13 +982,13 @@ static int exynos_smfc_probe(struct platform_device *pdev)
 	of_id = of_match_node(exynos_smfc_match, pdev->dev.of_node);
 	smfc->devdata = of_id->data;
 
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	if (res == NULL) {
+	irq = platform_get_irq(pdev, 0);
+	if (irq < 0) {
 		dev_err(&pdev->dev, "Failed to get IRQ resource");
-		return -ENOENT;
+		return irq;
 	}
 
-	ret = devm_request_irq(&pdev->dev, res->start, exynos_smfc_irq_handler,
+	ret = devm_request_irq(&pdev->dev, irq, exynos_smfc_irq_handler,
 				0, pdev->name, smfc);
 	if (ret) {
 		dev_err(&pdev->dev, "Failed to install IRQ handler");
@@ -1028,7 +1028,7 @@ static int exynos_smfc_probe(struct platform_device *pdev)
 	if (ret < 0)
 		goto err_v4l2;
 
-	iommu_register_device_fault_handler(&pdev->dev, smfc_iommu_fault_handler, smfc);
+	samsung_iommu_register_fault_handler(&pdev->dev, smfc_iommu_fault_handler, smfc);
 
 	timer_setup(&smfc->timer, smfc_timedout_handler, 0);
 
@@ -1059,7 +1059,7 @@ static void smfc_deinit_clock(struct smfc_dev *smfc)
 		clk_put(smfc->clk_gate);
 }
 
-static int exynos_smfc_remove(struct platform_device *pdev)
+static void exynos_smfc_remove(struct platform_device *pdev)
 {
 	struct smfc_dev *smfc = platform_get_drvdata(pdev);
 
@@ -1067,9 +1067,7 @@ static int exynos_smfc_remove(struct platform_device *pdev)
 
 	smfc_deinit_clock(smfc);
 
-	iommu_unregister_device_fault_handler(&pdev->dev);
-
-	return 0;
+	samsung_iommu_unregister_fault_handler(&pdev->dev);
 }
 
 #ifdef CONFIG_PM_SLEEP

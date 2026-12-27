@@ -17,6 +17,7 @@
  * General Public License for more details.
  *
  */
+#include <linux/of_platform.h>
 #include <linux/clk.h>
 #include <linux/clkdev.h>
 #include <linux/clk-provider.h>
@@ -1624,7 +1625,8 @@ static int s610_radio_fops_open(struct file *file)
 				__func__, radio->elna_gpio);
 			if (set_eLNA_gpio(radio, GPIO_HIGH))
 				dev_info(radio->v4l2dev.dev,
-				"%s(), Failed to set gpio HIGH for FM eLNA\n");
+				"%s(), Failed to set gpio HIGH for FM eLNA\n",
+				__func__);
 		}
 #endif /* USE_FM_LNA_ENABLE */
 
@@ -2268,14 +2270,19 @@ static int s610_radio_probe(struct platform_device *pdev)
 	if (ret)
 		goto alloc_err2;
 
-	ret = fm_clk_enable(radio);
+	/*
+	 * The clock registers are in the audio block. In 5.10 the audio driver
+	 * was always loaded first and kept that on, here the power domain does.
+	 * fm_radio_runtime_resume() enables the clocks.
+	 */
+	platform_set_drvdata(pdev, radio);
+	pm_runtime_enable(dev);
+	ret = pm_runtime_resume_and_get(dev);
 	if (ret) {
+		pm_runtime_disable(dev);
 		fm_clk_unprepare(radio);
 		goto alloc_err2;
 	}
-
-	pm_runtime_set_active(dev);
-	pm_runtime_enable(dev);
 
 	spin_lock_init(&radio->slock);
 	spin_lock_init(&radio->rds_lock);
@@ -2628,6 +2635,8 @@ skip_vol_sel:
 	wake_lock_init(radio->dev, &radio->wakelock.ws, "fm_wake");
 	wake_lock_init(radio->dev, &radio->rdswakelock.ws, "fm_rdswake");
 
+	pm_runtime_put(dev);
+
 	dev_info(&pdev->dev, ">>> end FM Radio probe.\n");
 	return 0;
 
@@ -2643,25 +2652,20 @@ alloc_err4:
 	v4l2_device_unregister(&radio->v4l2dev);
 
 alloc_err3:
+	/* disables the clocks */
+	pm_runtime_put_sync(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);
-	pm_runtime_set_suspended(&pdev->dev);
-
-	fm_clk_disable(radio);
 	fm_clk_unprepare(radio);
 
+	/* the memory is devm_ memory, the driver core frees it */
 alloc_err2:
-	kfree(radio->low);
-
 alloc_err1:
-	kfree(radio->core);
-
 alloc_err0:
-	kfree(radio);
 
 	return ret;
 }
 
-static int s610_radio_remove(struct platform_device *pdev)
+static void s610_radio_remove(struct platform_device *pdev)
 {
 	struct s610_radio *radio = platform_get_drvdata(pdev);
 
@@ -2692,8 +2696,6 @@ static int s610_radio_remove(struct platform_device *pdev)
 		kfree(radio->core);
 		kfree(radio);
 	}
-
-	return 0;
 }
 
 static int fm_clk_get(struct s610_radio *radio)
@@ -2791,7 +2793,7 @@ static int fm_clk_enable(struct s610_radio *radio)
 				ret = clk_set_rate(radio->clocks[i], 40000);
 				if (IS_ERR_VALUE((unsigned long)ret))
 					dev_info(radio->dev,
-					"setting clock clk_aud_fm to 40KHz is failed: %lu\n", ret);
+					"setting clock clk_aud_fm to 40KHz is failed: %d\n", ret);
 				dev_info(radio->dev, "FM clock clk_aud_fm: %lu\n",
 					clk_get_rate(radio->clocks[i]));
 			}

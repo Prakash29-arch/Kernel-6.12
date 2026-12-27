@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
 */
 
+#include <linux/samsung-iommu-fault.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/device.h>
@@ -1993,14 +1994,16 @@ static struct vb2_sc_buffer *sc_get_sc_buf_from_v4l2_buf(struct sc_ctx *ctx, str
 	if (!vq)
 		return ERR_PTR(-EINVAL);
 
-	if (buf->index >= vq->num_buffers) {
+	if (buf->index >= vb2_get_num_buffers(vq)) {
 		dev_err(ctx->sc_dev->dev,
 			"%s: buf->index(%d) >= vq->num_buffers(%d)\n",
-			__func__, buf->index, vq->num_buffers);
+			__func__, buf->index, vb2_get_num_buffers(vq));
 		return ERR_PTR(-EINVAL);
 	}
 
-	vb = vq->bufs[buf->index];
+	vb = vb2_get_buffer(vq, buf->index);
+	if (!vb)
+		return ERR_PTR(-EINVAL);
 	if (vb == NULL) {
 		dev_err(ctx->sc_dev->dev, "vb2_buffer is NULL\n");
 		return ERR_PTR(-EFAULT);
@@ -2395,7 +2398,7 @@ static void free_intermediate_frame(struct sc_ctx *ctx)
 
 	for(i = 0; i < 3; i++) {
 		if (ctx->i_frame->dma_buf[i]) {
-			dma_buf_unmap_attachment(ctx->i_frame->attachment[i],
+			dma_buf_unmap_attachment_unlocked(ctx->i_frame->attachment[i],
 					ctx->i_frame->sgt[i], DMA_BIDIRECTIONAL);
 			dma_buf_detach(ctx->i_frame->dma_buf[i], ctx->i_frame->attachment[i]);
 			dma_heap_buffer_free(ctx->i_frame->dma_buf[i]);
@@ -2437,7 +2440,7 @@ static bool alloc_intermediate_buffer(struct device *dev,
 		goto err_attach;
 	}
 
-	iframe->sgt[i] = dma_buf_map_attachment(iframe->attachment[i],
+	iframe->sgt[i] = dma_buf_map_attachment_unlocked(iframe->attachment[i],
 						DMA_BIDIRECTIONAL);
 	if (IS_ERR(iframe->sgt[i])) {
 		dev_err(dev, "Failed to get sgt from buffer.%d (err %ld)",
@@ -2459,7 +2462,7 @@ static bool alloc_intermediate_buffer(struct device *dev,
 
 err_src_map:
 	iframe->src_addr.ioaddr[i] = 0;
-	dma_buf_unmap_attachment(iframe->attachment[i], iframe->sgt[i],
+	dma_buf_unmap_attachment_unlocked(iframe->attachment[i], iframe->sgt[i],
 				 DMA_BIDIRECTIONAL);
 err_map:
 	iframe->sgt[i] = NULL;
@@ -3136,14 +3139,16 @@ static void sc_vb2_stop_streaming(struct vb2_queue *vq)
 	if (atomic_read(&vq->owned_by_drv_count)) {
 		unsigned int i;
 
-		for (i = 0; i < vq->num_buffers; ++i) {
-			if (vq->bufs[i]->state == VB2_BUF_STATE_ACTIVE) {
+		for (i = 0; i < vq->max_num_buffers; ++i) {
+			struct vb2_buffer *vb = vb2_get_buffer(vq, i);
+
+			if (vb && vb->state == VB2_BUF_STATE_ACTIVE) {
 				dev_warn(ctx->sc_dev->dev,
 					 "%s:vq->bufs[%d] is in active state\n",
 					 V4L2_TYPE_IS_OUTPUT(vq->type) ? "SRC"
 								       : "DST",
 					 i);
-				vb2_buffer_done(vq->bufs[i], VB2_BUF_STATE_ERROR);
+				vb2_buffer_done(vb, VB2_BUF_STATE_ERROR);
 			}
 		}
 		/* Must be zero now */
@@ -4807,7 +4812,7 @@ err_v4l2_dev:
 	return ret;
 }
 
-static int sc_sysmmu_fault_handler(struct iommu_fault *fault, void *data)
+static int sc_sysmmu_fault_handler(struct samsung_iommu_fault *fault, void *data)
 {
 	struct sc_dev *sc = data;
 	struct device *dev = sc->dev;
@@ -5298,9 +5303,13 @@ static int sc_probe(struct platform_device *pdev)
 {
 	struct sc_dev *sc;
 	struct resource *res;
+	int irq;
 	int ret = 0;
 	size_t ivar;
 	u32 hwver;
+
+	if (!bts_ready())
+		return -EPROBE_DEFER;
 
 	sc = devm_kzalloc(&pdev->dev, sizeof(struct sc_dev), GFP_KERNEL);
 	if (!sc) {
@@ -5324,13 +5333,13 @@ static int sc_probe(struct platform_device *pdev)
 	if (IS_ERR(sc->regs))
 		return PTR_ERR(sc->regs);
 
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	if (!res) {
+	irq = platform_get_irq(pdev, 0);
+	if (irq < 0) {
 		dev_err(&pdev->dev, "failed to get IRQ resource\n");
-		return -ENOENT;
+		return irq;
 	}
 
-	ret = devm_request_threaded_irq(&pdev->dev, res->start,
+	ret = devm_request_threaded_irq(&pdev->dev, irq,
 					sc_irq_handler, NULL,
 					0, pdev->name, sc);
 	if (ret) {
@@ -5435,7 +5444,7 @@ static int sc_probe(struct platform_device *pdev)
 		clk_disable_unprepare(sc->pclk);
 	pm_runtime_put(&pdev->dev);
 
-	iommu_register_device_fault_handler(&pdev->dev,
+	samsung_iommu_register_fault_handler(&pdev->dev,
 					    sc_sysmmu_fault_handler, sc);
 
 #if IS_ENABLED(CONFIG_EXYNOS_ITMON)
@@ -5463,7 +5472,7 @@ err_m2m:
 	return ret;
 }
 
-static int sc_remove(struct platform_device *pdev)
+static void sc_remove(struct platform_device *pdev)
 {
 	struct sc_dev *sc = platform_get_drvdata(pdev);
 
@@ -5473,9 +5482,7 @@ static int sc_remove(struct platform_device *pdev)
 	destroy_scaler_ext_device(sc->xdev);
 	sc_unregister_m2m_device(sc);
 
-	iommu_unregister_device_fault_handler(&pdev->dev);
-
-	return 0;
+	samsung_iommu_unregister_fault_handler(&pdev->dev);
 }
 
 static void sc_shutdown(struct platform_device *pdev)

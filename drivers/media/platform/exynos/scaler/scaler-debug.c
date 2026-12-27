@@ -73,5 +73,5 @@ void sc_tracing_mark_write(struct sc_ctx *ctx, char trace_id, const char *str,
 		return;
 	}
 
-	trace_tracing_mark_write(trace_id, ctx->pid, str, en);
+	trace_mscl_tracing_mark_write(trace_id, ctx->pid, str, en);
 }

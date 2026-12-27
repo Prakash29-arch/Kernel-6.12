@@ -16,6 +16,7 @@
 #include <linux/io.h>
 #include <linux/slab.h>
 #include <linux/sched/clock.h>
+#include <linux/vmalloc.h>
 #include <media/videobuf2-dma-sg.h>
 #include <asm/cacheflush.h>
 #include <soc/samsung/debug-snapshot.h>

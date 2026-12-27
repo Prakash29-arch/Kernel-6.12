@@ -136,7 +136,7 @@ static int __mfc_dec_enum_fmt(struct mfc_dev *dev, struct v4l2_fmtdesc *f,
 
 		if (j == f->index) {
 			fmt = &mfc_formats[i];
-			strlcpy(f->description, fmt->name,
+			strscpy(f->description, fmt->name,
 				sizeof(f->description));
 			f->pixelformat = fmt->fourcc;
 
@@ -1596,7 +1596,7 @@ static int mfc_dec_g_ext_ctrls(struct file *file, void *priv,
 	int i;
 	int ret = 0;
 
-	if (f->which != V4L2_CTRL_CLASS_MPEG)
+	if (f->which != V4L2_CTRL_CLASS_CODEC)
 		return -EINVAL;
 
 	for (i = 0; i < f->count; i++) {

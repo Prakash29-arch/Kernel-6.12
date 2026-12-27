@@ -305,7 +305,7 @@ static int smfc_s_ctrl(struct v4l2_ctrl *ctrl)
 		case V4L2_JPEG_CHROMA_SUBSAMPLING_410:
 			dev_info(ctx->smfc->dev,
 				"Compression to YUV410 is not supported\n");
-			/* pass through to 422 */
+			fallthrough;
 		case V4L2_JPEG_CHROMA_SUBSAMPLING_422:
 		default:
 			ctx->chroma_hfactor = 2;
@@ -435,7 +435,7 @@ static int smfc_v4l2_querycap(struct file *filp, void *fh,
 	cap->bus_info[sizeof(cap->bus_info) - 1] = '\0';
 
 	cap->device_caps = smfc->devdata->device_caps;
-	cap->device_caps |= V4L2_CAP_EXYNOS_JPEG_DMABUF_OFFSET;
+	cap->device_caps |= V4L2_CAP_EXYNOS_JPEG_DMABUF_OFFSET | V4L2_CAP_STREAMING;
 
 	return 0;
 }
@@ -690,7 +690,7 @@ static int smfc_v4l2_prepare_s_fmt(struct smfc_ctx *ctx,
 				V4L2_BUF_TYPE_VIDEO_OUTPUT);
 	u32 flags;
 
-	if (thisvq->num_buffers > 0) {
+	if (vb2_get_num_buffers(thisvq) > 0) {
 		dev_err(ctx->smfc->dev,
 			"S_FMT after REQBUFS is not allowed\n");
 		return -EBUSY;
@@ -699,7 +699,7 @@ static int smfc_v4l2_prepare_s_fmt(struct smfc_ctx *ctx,
 	flags = smfc_config_ctxflag(ctx, SMFC_CTX_COMPRESS,
 			is_jpeg(smfc_fmt) != V4L2_TYPE_IS_OUTPUT(type));
 
-	if (othervq->num_buffers > 0) { /* REQBUFSed on other vq */
+	if (vb2_get_num_buffers(othervq) > 0) { /* REQBUFSed on other vq */
 		if ((flags & SMFC_CTX_COMPRESS) !=
 					(ctx->flags & SMFC_CTX_COMPRESS)) {
 			dev_err(ctx->smfc->dev,
@@ -900,7 +900,7 @@ static int v4l2_smfc_qbuf(struct file *file, void *priv,
 	if (!vq)
 		return -EINVAL;
 
-	if (buf->index >= vq->num_buffers) {
+	if (!vb2_get_buffer(vq, buf->index)) {
 		v4l2_err(&ctx->smfc->v4l2_dev,
 			"buf->index should be less than vq->num_buffers.\n");
 		return -EINVAL;
@@ -909,7 +909,7 @@ static int v4l2_smfc_qbuf(struct file *file, void *priv,
 	if ((!V4L2_TYPE_IS_OUTPUT(buf->type)) &&
 			V4L2_TYPE_IS_MULTIPLANAR(buf->type)) {
 		struct vb2_v4l2_buffer *vbuf =
-			to_vb2_v4l2_buffer(vq->bufs[buf->index]);
+			to_vb2_v4l2_buffer(vb2_get_buffer(vq, buf->index));
 		struct v4l2_m2m_buffer *mbuf =
 			container_of(vbuf, typeof(*mbuf), vb);
 		struct vb2_smfc_buffer *sbuf =

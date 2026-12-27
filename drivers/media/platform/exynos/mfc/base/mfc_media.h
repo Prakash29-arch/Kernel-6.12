@@ -76,7 +76,7 @@ enum v4l2_mpeg_mfc51_video_frame_type {
 
 
 /* CID base for MFC controls (MPEG_CLASS) */
-#define V4L2_CID_MPEG_MFC_BASE		(V4L2_CTRL_CLASS_MPEG | 0x2000)
+#define V4L2_CID_MPEG_MFC_BASE		(V4L2_CTRL_CLASS_CODEC | 0x2000)
 
 #define V4L2_CID_MPEG_VIDEO_H264_SEI_FP_AVAIL		\
 					(V4L2_CID_MPEG_MFC_BASE + 1)
@@ -144,6 +144,8 @@ enum v4l2_mpeg_mfc51_video_frame_type {
 					(V4L2_CID_MPEG_MFC_BASE + 32)
 #define V4L2_CID_MPEG_VIDEO_FRAME_ERROR_TYPE			\
 					(V4L2_CID_MPEG_MFC_BASE + 33)
+/* 6.12 has its own control of this name, the vendor side uses this one */
+#undef V4L2_CID_MPEG_VIDEO_AVERAGE_QP
 #define V4L2_CID_MPEG_VIDEO_AVERAGE_QP				\
 					(V4L2_CID_MPEG_MFC_BASE + 34)
 #define V4L2_CID_MPEG_VIDEO_GOP_CTRL			\
