@@ -6,6 +6,7 @@ comment "Enable Delayed-SACK to manipulate TCP Selective-ACK"
 
 config DELAYED_SACK
 	tristate "improving network download throughput"
+	depends on INET && NETFILTER_EGRESS && ANDROID_VENDOR_HOOKS && ANDROID_KABI_RESERVE
 	help
 	  This feature provides an DL tput improvement by delaying the SACKs until a
 	  certain threshold is reached. This helps in reducing the number of SACKs

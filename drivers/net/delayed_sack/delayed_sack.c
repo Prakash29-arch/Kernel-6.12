@@ -196,13 +196,13 @@ static enum hrtimer_restart delayed_sack_timeout(struct hrtimer *timer)
 	bh_lock_sock(sk);
 
 	if (sock_flag(sk, SOCK_DEAD) || SK_DELAYED_SACK_EMPTY(sk)) {
-		pr_info("delayed_sack: %s: sk=%p(%d), dead=%d, empty=%d\n",
+		pr_debug("delayed_sack: %s: sk=%p(%d), dead=%d, empty=%d\n",
 			__func__, sk, refcount_read(&sk->sk_refcnt),
 			sock_flag(sk, SOCK_DEAD), SK_DELAYED_SACK_EMPTY(sk));
 		goto sack_timeout_exit;
 	}
 
-	pr_info("delayed_sack: %s: sk=%p(%d), expired, owned(%d)\n",
+	pr_debug("delayed_sack: %s: sk=%p(%d), expired, owned(%d)\n",
 		__func__, sk, refcount_read(&sk->sk_refcnt),
 		sock_owned_by_user(sk));
 
@@ -310,7 +310,7 @@ static int delayed_sack_process(struct sk_buff *skb)
 		 * check if reorderings were resolved or not.
 		 */
 		if (tp->rx_opt.num_sacks != 0) {
-			pr_info("delayed_sack: %s: sk=%p, ack=%u(%d) failed\n",
+			pr_debug("delayed_sack: %s: sk=%p, ack=%u(%d) failed\n",
 				__func__, sk, tp->rcv_nxt, tp->rx_opt.num_sacks);
 
 			flush_queued_sack(&local_list);
@@ -321,7 +321,7 @@ static int delayed_sack_process(struct sk_buff *skb)
 			 */
 			consume_queued_sack(&local_list);
 
-			pr_info("delayed_sack: %s: sk=%p, ack=%u(%d) resolved\n",
+			pr_debug("delayed_sack: %s: sk=%p, ack=%u(%d) resolved\n",
 				__func__, sk, tp->rcv_nxt, tp->rx_opt.num_sacks);
 		}
 
@@ -350,7 +350,7 @@ static int delayed_sack_process(struct sk_buff *skb)
 			/* Must unlock here */
 			spin_unlock_bh(&SK_DELAYED_SACK_LOCK(sk));
 
-			pr_info("delayed_sack: %s: sk=%p, ack=%u(%d) new\n",
+			pr_debug("delayed_sack: %s: sk=%p, ack=%u(%d) new\n",
 				__func__, sk, tp->rcv_nxt, tp->rx_opt.num_sacks);
 
 			goto skip_this_skb;
@@ -464,7 +464,9 @@ static void register_hook_in_runtime(struct tracepoint *tp, void *ignore)
 static inline int register_hook_in_static(void)
 {
 #if (KERNEL_VERSION(6, 6, 0) <= LINUX_VERSION_CODE)
+	/* a copied socket must not free what belongs to the first one */
 	return register_trace_android_vh_sk_alloc(sk_alloc_cb, NULL) ||
+	       register_trace_android_vh_sk_clone_lock(sk_alloc_cb, NULL) ||
 	       register_trace_android_vh_sk_free(sk_free_cb, NULL);
 
 #elif (KERNEL_VERSION(5, 4, 0) <= LINUX_VERSION_CODE)

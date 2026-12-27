@@ -1,5 +1,6 @@
 config NET_QRET
     tristate "TCP Quick Retransmission Module"
+    depends on INET && NETFILTER && ANDROID_VENDOR_HOOKS
     default n
     help
       Enables TCP Quick Retransmission trigger for stalled sockets.

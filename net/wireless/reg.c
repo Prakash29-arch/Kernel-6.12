@@ -2633,8 +2633,9 @@ static void handle_band_custom(struct wiphy *wiphy,
 }
 
 /* Used by drivers prior to wiphy registration */
-void wiphy_apply_custom_regulatory(struct wiphy *wiphy,
-				   const struct ieee80211_regdomain *regd)
+static void __wiphy_apply_custom_regulatory(struct wiphy *wiphy,
+					    const struct ieee80211_regdomain *regd,
+					    bool locked)
 {
 	const struct ieee80211_regdomain *new_regd, *tmp;
 	enum nl80211_band band;
@@ -2660,15 +2661,38 @@ void wiphy_apply_custom_regulatory(struct wiphy *wiphy,
 	if (IS_ERR(new_regd))
 		return;
 
-	rtnl_lock();
-	scoped_guard(wiphy, wiphy) {
-		tmp = get_wiphy_regdom(wiphy);
-		rcu_assign_pointer(wiphy->regd, new_regd);
-		rcu_free_regdom(tmp);
+	if (!locked) {
+		rtnl_lock();
+		wiphy_lock(wiphy);
 	}
-	rtnl_unlock();
+
+	tmp = rcu_dereference_protected(wiphy->regd, 1);
+	rcu_assign_pointer(wiphy->regd, new_regd);
+	rcu_free_regdom(tmp);
+
+	if (!locked) {
+		wiphy_unlock(wiphy);
+		rtnl_unlock();
+	}
+}
+
+void wiphy_apply_custom_regulatory(struct wiphy *wiphy,
+				   const struct ieee80211_regdomain *regd)
+{
+	__wiphy_apply_custom_regulatory(wiphy, regd, false);
 }
 EXPORT_SYMBOL(wiphy_apply_custom_regulatory);
+
+/*
+ * The SCSC driver changes its rules at run time, with the rtnl or the wiphy
+ * lock already held. This one takes no lock, as the function did in 5.10.
+ */
+void wiphy_apply_custom_regulatory_nolock(struct wiphy *wiphy,
+					  const struct ieee80211_regdomain *regd)
+{
+	__wiphy_apply_custom_regulatory(wiphy, regd, true);
+}
+EXPORT_SYMBOL(wiphy_apply_custom_regulatory_nolock);
 
 static void reg_set_request_processed(void)
 {
