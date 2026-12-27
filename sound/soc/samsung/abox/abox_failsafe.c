@@ -189,6 +189,7 @@ static DEVICE_BOOL_ATTR(service, 0660, abox_failsafe_service);
 static DEVICE_INT_ATTR(reset_count, 0660, abox_failsafe_reset_count);
 static const struct proc_ops abox_failsafe_online_fops = {
 	.proc_read = abox_failsafe_online_read,
+	.proc_lseek = default_llseek,
 	.proc_poll = abox_failsafe_online_poll,
 	.proc_release = abox_failsafe_online_release,
 };

@@ -1,3 +1,6 @@
+# The vendor code has printk formats that 5.10 did not check
+subdir-ccflags-y += -Wno-format -Wno-format-truncation -Wno-implicit-fallthrough
+
 ifeq ($(CONFIG_SND_SOC_SAMSUNG_ABOX_V1),y)
 snd-soc-samsung-abox-$(CONFIG_SND_SOC_SAMSUNG_ABOX) += abox_soc_3.o abox_cmpnt_3.o
 else ifeq ($(CONFIG_SND_SOC_SAMSUNG_ABOX_V2),y)

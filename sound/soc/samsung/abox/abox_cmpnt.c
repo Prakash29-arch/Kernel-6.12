@@ -2272,7 +2272,7 @@ static struct snd_soc_dai *find_dai(struct snd_soc_card *card, enum abox_dai id)
 	struct snd_soc_dai *cpu_dai;
 
 	list_for_each_entry(rtd, &card->rtd_list, list) {
-		cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+		cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 		if (cpu_dai->id == id)
 			return cpu_dai;
 	}
@@ -2518,7 +2518,7 @@ static int asrc_set_in_loop(struct abox_data *data, int spum_idx, int sifs_idx,
 
 		dev_dma = data->dev_rdma[spus_idx];
 		dma_data = dev_get_drvdata(dev_dma);
-		if (PCM_RUNTIME_CHECK(dma_data->substream))
+		if (snd_BUG_ON(!dma_data->substream || !dma_data->substream->runtime))
 			continue;
 
 		res = abox_dma_hw_params_fixup(dev_dma, &params);
@@ -2706,7 +2706,7 @@ static int rdma_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
 	struct snd_pcm_hw_params _params = *params;
 	struct snd_soc_dai *cpu_dai;
 
-	cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	rdma_hw_params_fixup(cpu_dai, &_params);
 	return abox_dma_hw_params_fixup(cpu_dai->dev, params);
 }
@@ -2717,7 +2717,7 @@ static int wdma_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
 	struct snd_pcm_hw_params _params = *params;
 	struct snd_soc_dai *cpu_dai;
 
-	cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	wdma_hw_params_fixup(cpu_dai, &_params);
 	return abox_dma_hw_params_fixup(cpu_dai->dev, params);
 }
@@ -5404,6 +5404,8 @@ static int cmpnt_probe(struct snd_soc_component *cmpnt)
 	snd_soc_dapm_weak_routes(dapm, sidetone_routes,
 			ARRAY_SIZE(sidetone_routes));
 
+	/* the UAIF, DSIF and DMA components read and write through this one */
+	lockdep_set_subclass(&cmpnt->io_mutex, SINGLE_DEPTH_NESTING);
 	data->cmpnt = cmpnt;
 
 	abox_add_extra_firmware_controls(data);
@@ -5997,7 +5999,7 @@ int abox_cmpnt_update_cnt_val(struct device *adev)
 int abox_cmpnt_hw_params_fixup_helper(struct snd_soc_pcm_runtime *rtd,
 		struct snd_pcm_hw_params *params)
 {
-	struct snd_soc_dai *dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_dai *dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct device *dev = dai->dev;
 	struct abox_data *data;
 	int ret;

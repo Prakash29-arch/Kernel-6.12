@@ -9,6 +9,9 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
+#include <linux/platform_device.h>
+#include <linux/vmalloc.h>
 #include <linux/io.h>
 #include <linux/device.h>
 #include <linux/debugfs.h>
@@ -255,8 +258,8 @@ static ssize_t abox_dbg_write_clear(struct file *file,
 static const struct proc_ops abox_dbg_fops_clear = {
 	.proc_open = simple_open,
 	.proc_read = abox_dbg_read_clear,
+	.proc_lseek = default_llseek,
 	.proc_write = abox_dbg_write_clear,
-	.proc_lseek = no_llseek,
 };
 
 static void dump_gpr_from_addr_full(struct device *dev, unsigned int *addr,
@@ -1233,13 +1236,11 @@ static int samsung_abox_debug_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int samsung_abox_debug_remove(struct platform_device *pdev)
+static void samsung_abox_debug_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 
 	abox_dbg(dev, "%s\n", __func__);
-
-	return 0;
 }
 
 static const struct of_device_id samsung_abox_debug_match[] = {

@@ -2601,4 +2601,17 @@ config SND_SOC_LPASS_TX_MACRO
 	select SND_SOC_LPASS_MACRO_COMMON
 	tristate "Qualcomm TX Macro in LPASS(Low Power Audio SubSystem)"
 
+config SND_SOC_AUD3004X_5PIN
+	tristate "AUD3004X Codec Driver"
+	depends on I2C
+
+config SND_SOC_AUD3004X_DUMP
+	tristate "AUD3004X Codec Dump"
+
+config SND_SMARTPA_AW882XX
+	tristate "SoC Audio for Awinic aw882xx series"
+	depends on I2C
+	help
+	  This option enables support for aw882xx series Smart PA.
+
 endmenu

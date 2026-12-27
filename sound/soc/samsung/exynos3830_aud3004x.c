@@ -12,6 +12,7 @@
  *  option) any later version.
  */
 
+#include <linux/platform_device.h>
 #include <linux/clk.h>
 #include <linux/regulator/consumer.h>
 #include <linux/debugfs.h>
@@ -72,12 +73,6 @@
 #define UAIF_START			(RDMA_COUNT + WDMA_COUNT + VTS_COUNT\
 					+ DP_COUNT + DDMA_COUNT + DUAL_COUNT)
 #define UAIF_COUNT			3
-
-#define for_each_link_cpus(link, i, cpu)	\
-	for ((i) = 0;				\
-	     ((i) < link->num_cpus) &&		\
-	     ((cpu) = &link->cpus[i]);		\
-	     (i)++)
 
 static unsigned int baserate = MADERA_BASECLK_48K;
 
@@ -181,7 +176,7 @@ static int madera_start_fll(struct snd_soc_card *card,
 	if (!config->valid)
 		return 0;
 
-	codec_dai = asoc_rtd_to_codec(get_rtd(card, MADERA_DAI_ID), 0);
+	codec_dai = snd_soc_rtd_to_codec(get_rtd(card, MADERA_DAI_ID), 0);
 	codec = codec_dai->component;
 
 	pll_id = map_fllid_with_name(config->name);
@@ -236,7 +231,7 @@ static int madera_stop_fll(struct snd_soc_card *card,
 	if (!config->valid)
 		return 0;
 
-	codec_dai = asoc_rtd_to_codec(get_rtd(card, MADERA_DAI_ID), 0);
+	codec_dai = snd_soc_rtd_to_codec(get_rtd(card, MADERA_DAI_ID), 0);
 	codec = codec_dai->component;
 
 	ret = snd_soc_component_set_pll(codec, config->id, 0, 0, 0);
@@ -258,7 +253,7 @@ static int madera_set_clock(struct snd_soc_card *card,
 	if (!config->valid)
 		return 0;
 
-	aif_dai = asoc_rtd_to_codec(get_rtd(card, MADERA_DAI_ID), 0);
+	aif_dai = snd_soc_rtd_to_codec(get_rtd(card, MADERA_DAI_ID), 0);
 	codec = aif_dai->component;
 
 	clk_id = map_clkid_with_name(config->name);
@@ -316,7 +311,7 @@ static int madera_stop_clock(struct snd_soc_card *card,
 	if (!config->valid)
 		return 0;
 
-	aif_dai = asoc_rtd_to_codec(get_rtd(card, MADERA_DAI_ID), 0);
+	aif_dai = snd_soc_rtd_to_codec(get_rtd(card, MADERA_DAI_ID), 0);
 	codec = aif_dai->component;
 
 	ret = snd_soc_component_set_sysclk(codec, config->id, 0, 0, 0);
@@ -399,13 +394,13 @@ static int cs35l41_hw_params(struct snd_pcm_substream *substream,
 	struct snd_soc_card *card = rtd->card;
 	struct snd_soc_dai *codec_dai;
 	unsigned int clk;
-	unsigned int num_codecs = rtd->num_codecs;
+	unsigned int num_codecs = rtd->dai_link->num_codecs;
 	int ret = 0, i;
 
 	/* using bclk for sysclk */
 	clk = snd_soc_params_to_bclk(params);
 	for (i = 0; i < num_codecs; i++) {
-		codec_dai = asoc_rtd_to_codec(rtd, i);
+		codec_dai = snd_soc_rtd_to_codec(rtd, i);
 		ret = snd_soc_component_set_sysclk(codec_dai->component,
 					CLK_SRC_SCLK, 0, clk,
 					SND_SOC_CLOCK_IN);
@@ -432,7 +427,7 @@ static int nacho_dai_ops_hw_params(struct snd_pcm_substream *substream,
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct snd_soc_card *card = rtd->card;
 	struct snd_soc_dai_link *dai_link = rtd->dai_link;
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	int ret = 0;
 
 	dev_info(card->dev, "%s-%d: 0x%x: hw_param\n",
@@ -466,13 +461,14 @@ static void nacho_dai_ops_shutdown(struct snd_pcm_substream *substream)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct snd_soc_card *card = rtd->card;
-	struct snd_soc_dai *codec_dai = asoc_rtd_to_codec(rtd, 0);
+	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
 	struct snd_soc_dai_link *dai_link = rtd->dai_link;
 
 	dev_info(card->dev,
 		"%s-%d: 0x%x: shutdown: play: %d, cap: %d\n",
 		rtd->dai_link->name, substream->stream, dai_link->id,
-		codec_dai->stream_active[0], codec_dai->stream_active[1]);
+		snd_soc_dai_stream_active(codec_dai, 0),
+		snd_soc_dai_stream_active(codec_dai, 1));
 
 }
 
@@ -481,7 +477,7 @@ static int nacho_dai_ops_free(struct snd_pcm_substream *substream)
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct snd_soc_card *card = rtd->card;
 	struct snd_soc_dai_link *dai_link = rtd->dai_link;
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	int ret = 0;
 
 	dev_info(card->dev, "%s-%d: 0x%x: free\n",
@@ -507,7 +503,7 @@ static const struct snd_soc_ops uaif1_ops = {
 
 static int exynos3830_uaif0_init(struct snd_soc_pcm_runtime *rtd)
 {
-	struct snd_soc_dai *codec_dai = asoc_rtd_to_codec(rtd, 0);
+	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
 	struct snd_soc_component *component = codec_dai->component;
 
 	register_exynos3830_aud3004x_sysfs_cb(component);
@@ -518,8 +514,8 @@ static int exynos3830_uaif0_init(struct snd_soc_pcm_runtime *rtd)
 static int dsif_hw_params(struct snd_pcm_substream *substream,
 		struct snd_pcm_hw_params *hw_params)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	int tx_slot[] = {0, 1};
 
 	/* bclk ratio 64 for DSD64, 128 for DSD128 */
@@ -544,7 +540,7 @@ static int madera_set_bias_level(struct snd_soc_card *card,
 
 	return 0;
 
-	codec_dai = asoc_rtd_to_codec(get_rtd(card, MADERA_DAI_ID), 0);
+	codec_dai = snd_soc_rtd_to_codec(get_rtd(card, MADERA_DAI_ID), 0);
 
 	if (dapm->dev != codec_dai->dev)
 		return 0;
@@ -583,7 +579,7 @@ static int madera_set_bias_level_post(struct snd_soc_card *card,
 
 	return 0;
 
-	codec_dai = asoc_rtd_to_codec(get_rtd(card, MADERA_DAI_ID), 0);
+	codec_dai = snd_soc_rtd_to_codec(get_rtd(card, MADERA_DAI_ID), 0);
 
 	if (dapm->dev != codec_dai->dev)
 		return 0;
@@ -743,10 +739,10 @@ static int madera_amp_late_probe(struct snd_soc_card *card, int dai)
 
 	rtd = snd_soc_get_pcm_runtime(card, &card->dai_link[dai]);
 
-	amp_dai = asoc_rtd_to_codec(rtd, 0);
+	amp_dai = snd_soc_rtd_to_codec(rtd, 0);
 	amp = amp_dai->component;
 
-	ret = snd_soc_dai_set_tdm_slot(asoc_rtd_to_cpu(rtd, 0), 0x3, 0x3, 4, 16);
+	ret = snd_soc_dai_set_tdm_slot(snd_soc_rtd_to_cpu(rtd, 0), 0x3, 0x3, 4, 16);
 	if (ret)
 		dev_err(card->dev, "Failed to set TDM: %d\n", ret);
 
@@ -776,7 +772,7 @@ static int exynos_late_probe(struct snd_soc_card *card)
 	const char *name;
 	int ret, i;
 
-	aif_dai = asoc_rtd_to_codec(get_rtd(card, MADERA_DAI_ID), 0);
+	aif_dai = snd_soc_rtd_to_codec(get_rtd(card, MADERA_DAI_ID), 0);
 
 	if (drvdata->sysclk.valid) {
 		ret = snd_soc_dai_set_sysclk(aif_dai, drvdata->sysclk.id, 0, 0);
@@ -855,29 +851,32 @@ static int exynos_late_probe(struct snd_soc_card *card)
 	if (IS_ENABLED(CONFIG_SND_SMARTPA_AW882XX)) {
 		struct snd_soc_component *amp;
 		
-		aif_dai = asoc_rtd_to_codec(get_rtd(card, AW88230_DAI_ID), 0);
+		aif_dai = snd_soc_rtd_to_codec(get_rtd(card, AW88230_DAI_ID), 0);
 
 		amp = aif_dai->component;
 
 		dapm = snd_soc_component_get_dapm(amp);
-		snd_soc_dapm_ignore_suspend(dapm, "Speaker_Playback");
-		snd_soc_dapm_ignore_suspend(dapm, "Speaker_Capture");
-		snd_soc_dapm_ignore_suspend(dapm, "audio_out");
-		snd_soc_dapm_ignore_suspend(dapm, "iv_in");
-		snd_soc_dapm_sync(dapm);
+		/* The dummy codec of a missing amplifier has no card */
+		if (amp->card) {
+			snd_soc_dapm_ignore_suspend(dapm, "Speaker_Playback");
+			snd_soc_dapm_ignore_suspend(dapm, "Speaker_Capture");
+			snd_soc_dapm_ignore_suspend(dapm, "audio_out");
+			snd_soc_dapm_ignore_suspend(dapm, "iv_in");
+			snd_soc_dapm_sync(dapm);
+		}
 	}
 
 	for_each_card_rtds(card, rtd) {
 		for_each_rtd_cpu_dais(rtd, i, dai) {
 			dapm = snd_soc_component_get_dapm(dai->component);
-			if (dai->playback_widget) {
+			if (snd_soc_dai_get_widget_playback(dai)) {
 				name = dai->driver->playback.stream_name;
 				dev_dbg(card->dev, "ignore suspend: %s\n",
 						name);
 				snd_soc_dapm_ignore_suspend(dapm, name);
 				snd_soc_dapm_sync(dapm);
 			}
-			if (dai->capture_widget) {
+			if (snd_soc_dai_get_widget_capture(dai)) {
 				name = dai->driver->capture.stream_name;
 				dev_dbg(card->dev, "ignore suspend: %s\n",
 						name);
@@ -889,14 +888,14 @@ static int exynos_late_probe(struct snd_soc_card *card)
 
 		for_each_rtd_codec_dais(rtd, i, dai) {
 			dapm = snd_soc_component_get_dapm(dai->component);
-			if (dai->playback_widget) {
+			if (snd_soc_dai_get_widget_playback(dai)) {
 				name = dai->driver->playback.stream_name;
 				dev_dbg(card->dev, "ignore suspend: %s\n",
 						name);
 				snd_soc_dapm_ignore_suspend(dapm, name);
 				snd_soc_dapm_sync(dapm);
 			}
-			if (dai->capture_widget) {
+			if (snd_soc_dai_get_widget_capture(dai)) {
 				name = dai->driver->capture.stream_name;
 				dev_dbg(card->dev, "ignore suspend: %s\n",
 						name);
@@ -1839,7 +1838,7 @@ static int read_cpu(struct device_node *np, struct device *dev,
 		goto out;
 	}
 
-	ret = snd_soc_of_get_dai_name(np, &cpu->dai_name);
+	ret = snd_soc_of_get_dai_name(np, &cpu->dai_name, 0);
 out:
 	if (ret < 0) {
 		if (cpu)
@@ -1853,8 +1852,6 @@ out:
 	return ret;
 }
 
-SND_SOC_DAILINK_DEF(dailink_comp_dummy, DAILINK_COMP_ARRAY(COMP_DUMMY()));
-
 static int read_codec(struct device_node *np, struct device *dev,
 		struct snd_soc_dai_link *dai_link)
 {
@@ -1862,8 +1859,8 @@ static int read_codec(struct device_node *np, struct device *dev,
 
 	np = of_get_child_by_name(np, "codec");
 	if (!np) {
-		dai_link->codecs = dailink_comp_dummy;
-		dai_link->num_codecs = ARRAY_SIZE(dailink_comp_dummy);
+		dai_link->codecs = &snd_soc_dummy_dlc;
+		dai_link->num_codecs = 1;
 		return 0;
 	}
 
@@ -1873,25 +1870,69 @@ static int read_codec(struct device_node *np, struct device *dev,
 	return ret;
 }
 
+static int exynos_sound_parse(struct snd_soc_card *card);
+
+/* The modules of 5.10 were loaded in order. Built in, wait for the parts. */
+static bool exynos_sound_dais_ready(struct device_node *np, const char *side)
+{
+	struct device_node *dai, *end;
+	const char *name;
+	int ret;
+
+	for_each_child_of_node(np, dai) {
+		end = of_get_child_by_name(dai, side);
+		if (!end)
+			continue;
+		ret = snd_soc_of_get_dai_name(end, &name, 0);
+		of_node_put(end);
+		if (ret == -EPROBE_DEFER) {
+			of_node_put(dai);
+			return false;
+		}
+	}
+
+	return true;
+}
+
+static void exynos_register_card_work_func(struct work_struct *work);
+static DECLARE_DELAYED_WORK(exynos_register_card_work, exynos_register_card_work_func);
+
 static void exynos_register_card_work_func(struct work_struct *work)
 {
+	static int retry = 60;
+	static bool parsed;
 	struct snd_soc_card *card = &exynos_madera;
 	int ret;
 
+	if (!parsed) {
+		if (!exynos_sound_dais_ready(card->dev->of_node, "cpu"))
+			goto again;
+		/* A chip that never answers must not keep the others silent */
+		if (!exynos_sound_dais_ready(card->dev->of_node, "codec") && retry-- > 0)
+			goto again;
+		ret = exynos_sound_parse(card);
+		if (ret < 0) {
+			dev_err(card->dev, "sound card parse failed: %d\n", ret);
+			return;
+		}
+		parsed = true;
+	}
+
 	ret = devm_snd_soc_register_card(card->dev, card);
+	if (ret == -EPROBE_DEFER && retry-- > 0)
+		goto again;
 	if (ret)
 		dev_err(card->dev, "sound card register failed: %d\n", ret);
+	return;
+again:
+	schedule_delayed_work(&exynos_register_card_work, HZ / 2);
 }
-DECLARE_WORK(exynos_register_card_work, exynos_register_card_work_func);
 
 static int exynos_sound_probe(struct platform_device *pdev)
 {
 	struct snd_soc_card *card = &exynos_madera;
 	struct madera_drvdata *drvdata = card->drvdata;
 	struct device_node *np = pdev->dev.of_node;
-	struct device_node *dai;
-	struct snd_soc_dai_link *link;
-	int nlink = 0;
 	int i, ret;
 	const char *cur = NULL;
 	struct property *p;
@@ -1900,7 +1941,7 @@ static int exynos_sound_probe(struct platform_device *pdev)
 	drvdata->dev = card->dev;
 	drvdata->ws = wakeup_source_register(NULL, "exynos3830-audio");
 
-	dev_info(card->dev, "%s %d\n", __func__, __func__);
+	dev_info(card->dev, "%s\n", __func__);
 	snd_soc_card_set_drvdata(card, drvdata);
 
 	i = 0;
@@ -1961,6 +2002,20 @@ static int exynos_sound_probe(struct platform_device *pdev)
 	if (ret)
 		dev_dbg(card->dev, "Failed to parse outclk: %d\n", ret);
 
+	schedule_delayed_work(&exynos_register_card_work, 0);
+
+	return 0;
+}
+
+static int exynos_sound_parse(struct snd_soc_card *card)
+{
+	struct madera_drvdata *drvdata = card->drvdata;
+	struct device_node *np = card->dev->of_node;
+	struct device_node *dai;
+	struct snd_soc_dai_link *link;
+	int nlink = 0;
+	int i, ret;
+
 	for_each_child_of_node(np, dai) {
 		link = &exynos_dai[nlink];
 
@@ -1993,6 +2048,10 @@ static int exynos_sound_probe(struct platform_device *pdev)
 				dev_warn(card->dev, "Failed to parse codec DAI for %s: %d\n",
 						dai->name, ret);
 				ret = 0;
+				/* Keep the card without this chip */
+				link->codecs = &snd_soc_dummy_dlc;
+				link->num_codecs = 1;
+				card->disable_route_checks = true;
 			}
 
 			if (link->codecs && strstr(link->codecs[0].dai_name,
@@ -2001,14 +2060,17 @@ static int exynos_sound_probe(struct platform_device *pdev)
 		}
 
 		if (strstr(dai->name, "left-amp")) {
-			link->params = madera_amp_params;
+			link->c2c_params = madera_amp_params;
+			link->num_c2c_params = ARRAY_SIZE(madera_amp_params);
 			drvdata->left_amp_dai = nlink;
 		} else if (strstr(dai->name, "right-amp")) {
-			link->params = madera_amp_params;
+			link->c2c_params = madera_amp_params;
+			link->num_c2c_params = ARRAY_SIZE(madera_amp_params);
 			drvdata->right_amp_dai = nlink;
 		}
 
-		link->dai_fmt = snd_soc_of_parse_daifmt(dai, NULL, NULL, NULL);
+		link->dai_fmt = snd_soc_daifmt_parse_format(dai, NULL) |
+			snd_soc_daifmt_parse_clock_provider_as_flag(dai, NULL);
 
 		if (++nlink == card->num_links)
 			break;
@@ -2030,13 +2092,13 @@ static int exynos_sound_probe(struct platform_device *pdev)
 			link->stream_name = link->name;
 
 		if (!link->cpus) {
-			link->cpus = dailink_comp_dummy;
-			link->num_cpus = ARRAY_SIZE(dailink_comp_dummy);
+			link->cpus = &snd_soc_dummy_dlc;
+			link->num_cpus = 1;
 		}
 
 		if (!link->codecs) {
-			link->codecs = dailink_comp_dummy;
-			link->num_codecs = ARRAY_SIZE(dailink_comp_dummy);
+			link->codecs = &snd_soc_dummy_dlc;
+			link->num_codecs = 1;
 		}
 
 		link->no_pcm = 1;
@@ -2047,6 +2109,23 @@ static int exynos_sound_probe(struct platform_device *pdev)
 		ret = snd_soc_of_parse_audio_routing(card, "samsung,routing");
 		if (ret)
 			return ret;
+		/* disable_route_checks does not cover the device tree routes */
+		if (card->disable_route_checks) {
+			struct snd_soc_dapm_route *routes;
+			int num = card->num_dapm_routes;
+
+			routes = devm_kcalloc(card->dev,
+					num + card->num_of_dapm_routes,
+					sizeof(*routes), GFP_KERNEL);
+			if (!routes)
+				return -ENOMEM;
+			memcpy(routes, card->dapm_routes, num * sizeof(*routes));
+			memcpy(routes + num, card->of_dapm_routes,
+					card->num_of_dapm_routes * sizeof(*routes));
+			card->dapm_routes = routes;
+			card->num_dapm_routes += card->num_of_dapm_routes;
+			card->num_of_dapm_routes = 0;
+		}
 	}
 
 	for (i = 0; i < ARRAY_SIZE(codec_conf); i++) {
@@ -2069,12 +2148,10 @@ static int exynos_sound_probe(struct platform_device *pdev)
 	}
 	card->num_aux_devs = i;
 
-	schedule_work(&exynos_register_card_work);
-
-	return ret;
+	return 0;
 }
 
-static int exynos_sound_remove(struct platform_device *pdev)
+static void exynos_sound_remove(struct platform_device *pdev)
 {
 	struct snd_soc_card *card;
 	struct madera_drvdata *drvdata;
@@ -2082,13 +2159,15 @@ static int exynos_sound_remove(struct platform_device *pdev)
 	struct snd_soc_dai_link_component *cpu, *platform;
 	int i;
 
+	cancel_delayed_work_sync(&exynos_register_card_work);
+
 	card = platform_get_drvdata(pdev);
 	if (!card)
-		return 0;
+		return;
 
 	drvdata = snd_soc_card_get_drvdata(card);
 	if (!drvdata)
-		return 0;
+		return;
 
 	for (dai_link = exynos_dai; dai_link - exynos_dai <
 			ARRAY_SIZE(exynos_dai); dai_link++) {
@@ -2110,8 +2189,6 @@ static int exynos_sound_remove(struct platform_device *pdev)
 			clk_disable_unprepare(drvdata->clk[i]);
 
 	wakeup_source_unregister(drvdata->ws);
-
-	return 0;
 }
 
 #if IS_ENABLED(CONFIG_OF)

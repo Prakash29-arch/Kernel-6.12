@@ -822,3 +822,10 @@ obj-$(CONFIG_SND_SOC_LPASS_TX_MACRO)	+= snd-soc-lpass-tx-macro.o
 
 # Mux
 obj-$(CONFIG_SND_SOC_SIMPLE_MUX)	+= snd-soc-simple-mux.o
+
+# Vendor drivers for the Galaxy A13
+snd-soc-aud3004x-5p-y := aud3004x.o aud3004x-5pin.o
+snd-soc-aud3004x-dump-y := aud3004x-dump.o
+obj-$(CONFIG_SND_SOC_AUD3004X_5PIN) += snd-soc-aud3004x-5p.o
+obj-$(CONFIG_SND_SOC_AUD3004X_DUMP) += snd-soc-aud3004x-dump.o
+obj-$(CONFIG_SND_SMARTPA_AW882XX) += aw882xx/

@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/io.h>
 #include <linux/delay.h>
 #include <linux/pm.h>
@@ -1846,6 +1847,10 @@ int aud3004x_jack_remove(struct snd_soc_component *codec)
 
 	dev_info(codec->dev, "(*) %s called\n", __func__);
 
+	/* The sound card can be registered again: do not leave it in the list */
+	notifier_flag = false;
+	blocking_notifier_chain_unregister(&aud3004x_notifier, &codec_notifier);
+
 	wakeup_source_remove(jackdet->jack_wake_lock);
 	wakeup_source_destroy(jackdet->jack_wake_lock);
 
@@ -1855,7 +1860,6 @@ int aud3004x_jack_remove(struct snd_soc_component *codec)
 	destroy_workqueue(jackdet->ovp_det_wq);
 	destroy_workqueue(jackdet->surge_out_wq);
 
-	notifier_flag = false;
 	aud3004x_jack_register_exit(codec);
 
 	/* Unregister ADC pin */

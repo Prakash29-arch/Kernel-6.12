@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/firmware.h>
 #include <linux/io.h>
 #include <linux/module.h>
@@ -519,7 +520,7 @@ static int abox_core_load_firmware(struct abox_core *core,
 	if (ret >= 0)
 		return 0;
 
-	ret = request_firmware_nowait(THIS_MODULE, FW_ACTION_HOTPLUG,
+	ret = request_firmware_nowait(THIS_MODULE, FW_ACTION_UEVENT,
 			fw->name, dev, GFP_KERNEL, &fw->firmware,
 			cache_firmware_simple);
 
@@ -618,7 +619,7 @@ static int abox_core_wait_for_firmware(void *context,
 	for (fw = core->fw; fw - core->fw < ARRAY_SIZE(core->fw); fw++) {
 		if (!fw->name)
 			break;
-		ret = request_firmware_nowait(THIS_MODULE, FW_ACTION_HOTPLUG,
+		ret = request_firmware_nowait(THIS_MODULE, FW_ACTION_UEVENT,
 				fw->name, dev, GFP_KERNEL, context, cont);
 		if (ret < 0)
 			break;
@@ -752,15 +753,13 @@ static int samsung_abox_core_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int samsung_abox_core_remove(struct platform_device *pdev)
+static void samsung_abox_core_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct abox_core *core = dev_get_drvdata(dev);
 
 	abox_dbg(dev, "%s\n", __func__);
 	list_del(&core->list);
-
-	return 0;
 }
 
 struct platform_driver samsung_abox_core_driver = {

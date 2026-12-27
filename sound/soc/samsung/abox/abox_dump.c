@@ -9,6 +9,8 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/fs.h>
+#include <linux/platform_device.h>
 #include <linux/module.h>
 #include <linux/debugfs.h>
 #include <linux/spinlock.h>
@@ -210,11 +212,13 @@ static ssize_t abox_dump_auto_stop_write(struct file *file,
 
 static const struct proc_ops abox_dump_auto_start_fops = {
 	.proc_read = abox_dump_auto_start_read,
+	.proc_lseek = default_llseek,
 	.proc_write = abox_dump_auto_start_write,
 };
 
 static const struct proc_ops abox_dump_auto_stop_fops = {
 	.proc_read = abox_dump_auto_stop_read,
+	.proc_lseek = default_llseek,
 	.proc_write = abox_dump_auto_stop_write,
 };
 
@@ -409,7 +413,7 @@ void abox_dump_period_elapsed(int id, size_t pointer)
 static int abox_dump_open(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	int id = rtd->dai_link->id;
 	struct abox_dump_info *info = abox_dump_get_info(id);
 	struct device *dev = info->dev;
@@ -435,7 +439,7 @@ static int abox_dump_open(struct snd_soc_component *component,
 static int abox_dump_close(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	int id = rtd->dai_link->id;
 	struct abox_dump_info *info = abox_dump_get_info(id);
 	struct device *dev = info->dev;
@@ -452,7 +456,7 @@ static int abox_dump_hw_params(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream,
 		struct snd_pcm_hw_params *params)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	int id = rtd->dai_link->id;
 	struct abox_dump_info *info = abox_dump_get_info(id);
 	struct device *dev = info->dev;
@@ -465,7 +469,7 @@ static int abox_dump_hw_params(struct snd_soc_component *component,
 static int abox_dump_hw_free(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	int id = rtd->dai_link->id;
 	struct abox_dump_info *info = abox_dump_get_info(id);
 	struct device *dev = info->dev;
@@ -478,7 +482,7 @@ static int abox_dump_hw_free(struct snd_soc_component *component,
 static int abox_dump_prepare(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	int id = rtd->dai_link->id;
 	struct abox_dump_info *info = abox_dump_get_info(id);
 	struct device *dev = info->dev;
@@ -493,7 +497,7 @@ static int abox_dump_prepare(struct snd_soc_component *component,
 static int abox_dump_trigger(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream, int cmd)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	int id = rtd->dai_link->id;
 	struct abox_dump_info *info = abox_dump_get_info(id);
 	struct device *dev = info->dev;
@@ -542,7 +546,7 @@ void abox_dump_transfer(int id, const char *buf, size_t bytes)
 static snd_pcm_uframes_t abox_dump_pointer(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	int id = rtd->dai_link->id;
 	struct abox_dump_info *info = abox_dump_get_info(id);
 	struct device *dev = info->dev;
@@ -577,15 +581,15 @@ static int abox_dump_pcm_new(struct snd_soc_component *component,
 	abox_dbg(dev, "%s[%d]\n", __func__, id);
 
 	if (info->buffer.area) {
-		dmab->dev.type = SNDRV_DMA_TYPE_DEV;
-		dmab->dev.dev = dev;
-		dmab->area = info->buffer.area;
-		dmab->addr = info->buffer.addr;
-		dmab->bytes = info->buffer.bytes;
+		*dmab = info->buffer;
+		if (dmab->dev.type == SNDRV_DMA_TYPE_UNKNOWN) {
+			/* memory of the DSP, see abox_dump_register() */
+			dmab->dev.type = SNDRV_DMA_TYPE_DEV;
+			dmab->dev.dev = dev;
+		}
 	} else {
 		snd_pcm_lib_preallocate_pages(substream,
-				SNDRV_DMA_TYPE_CONTINUOUS,
-				(struct device *)GFP_KERNEL,
+				SNDRV_DMA_TYPE_CONTINUOUS, NULL,
 				default_size, default_size);
 		info->buffer = *dmab;
 	}
@@ -605,16 +609,11 @@ static void abox_dump_pcm_free(struct snd_soc_component *component,
 
 	abox_dbg(dev, "%s[%d]\n", __func__, id);
 
-	switch (substream->dma_buffer.dev.type) {
-	case SNDRV_DMA_TYPE_DEV:
-		memset(&substream->dma_buffer, 0, sizeof(substream->dma_buffer));
-		break;
-	case SNDRV_DMA_TYPE_CONTINUOUS:
-		snd_pcm_lib_free_pages(substream);
-		break;
-	default:
-		break;
-	}
+	/*
+	 * The buffer belongs to info, which outlives the card: every new dump
+	 * registers the card again. Don't let the PCM core free it.
+	 */
+	memset(&substream->dma_buffer, 0, sizeof(substream->dma_buffer));
 }
 
 static const struct snd_soc_component_driver abox_dump_component = {
@@ -742,7 +741,7 @@ int abox_dump_register(struct abox_data *data, int gid, int id,
 	info->c_gid = gid;
 	info->c_id = id;
 	info->id = abox_dump_allocate_id(info->c_gid, info->c_id);
-	strlcpy(info->name, name, sizeof(info->name));
+	strscpy(info->name, name, sizeof(info->name));
 	info->buffer.area = area;
 	info->buffer.addr = addr;
 	info->buffer.bytes = bytes;
@@ -862,14 +861,12 @@ static int samsung_abox_dump_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int samsung_abox_dump_remove(struct platform_device *pdev)
+static void samsung_abox_dump_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	int id = to_platform_device(dev)->id;
 
 	abox_dbg(dev, "%s[%d]\n", __func__, id);
-
-	return 0;
 }
 
 static void samsung_abox_dump_shutdown(struct platform_device *pdev)

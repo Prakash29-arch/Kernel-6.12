@@ -13,6 +13,7 @@
 #include <sound/soc.h>
 #include <sound/tlv.h>
 
+#include <linux/platform_device.h>
 #include <linux/module.h>
 #include <linux/io.h>
 #include <linux/of.h>
@@ -268,15 +269,13 @@ static int samsung_abox_effect_probe(struct platform_device *pdev)
 			0);
 }
 
-static int samsung_abox_effect_remove(struct platform_device *pdev)
+static void samsung_abox_effect_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 
 	abox_dbg(dev, "%s\n", __func__);
 
 	pm_runtime_disable(dev);
-
-	return 0;
 }
 
 static void samsung_abox_effect_shutdown(struct platform_device *pdev)

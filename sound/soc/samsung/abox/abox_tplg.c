@@ -9,6 +9,8 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/module.h>
 #include <linux/firmware.h>
 #include <linux/pm_runtime.h>
@@ -1967,9 +1969,11 @@ static void abox_tplg_route_mux(struct snd_soc_component *cmpnt,
 	}
 }
 
-static void abox_tplg_complete(struct snd_soc_component *cmpnt)
+static int abox_tplg_complete(struct snd_soc_component *cmpnt)
 {
 	abox_dbg(cmpnt->dev, "%s\n", __func__);
+
+	return 0;
 }
 
 /* Dummy widget for connect to none. */
@@ -2137,7 +2141,7 @@ int abox_tplg_probe(struct snd_soc_component *cmpnt)
 
 		abox_info(dev, "loaded %s\n", tplg_fw->fw_name);
 
-		ret = snd_soc_tplg_component_load(cmpnt, &abox_tplg_ops, tplg_fw->fw, 0);
+		ret = snd_soc_tplg_component_load(cmpnt, &abox_tplg_ops, tplg_fw->fw);
 		if (ret < 0)
 			goto err_load;
 	}
@@ -2154,7 +2158,7 @@ int abox_tplg_probe(struct snd_soc_component *cmpnt)
 	return ret;
 
 err_ipc:
-	snd_soc_tplg_component_remove(cmpnt, 0);
+	snd_soc_tplg_component_remove(cmpnt);
 err_load:
 	for (tplg_fw = abox_tplg_fw; tplg_fw - abox_tplg_fw < ARRAY_SIZE(abox_tplg_fw); tplg_fw++) {
 		release_firmware(tplg_fw->fw);
@@ -2186,7 +2190,7 @@ static int samsung_abox_tplg_probe(struct platform_device *pdev)
 	return snd_soc_register_component(dev, &abox_tplg, NULL, 0);
 }
 
-static int samsung_abox_tplg_remove(struct platform_device *pdev)
+static void samsung_abox_tplg_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct snd_soc_component *cmpnt;
@@ -2194,7 +2198,7 @@ static int samsung_abox_tplg_remove(struct platform_device *pdev)
 
 	cmpnt = snd_soc_lookup_component(dev, NULL);
 	if (cmpnt)
-		snd_soc_tplg_component_remove(cmpnt, 0);
+		snd_soc_tplg_component_remove(cmpnt);
 	snd_soc_unregister_component(dev);
 	for (tplg_fw = abox_tplg_fw; tplg_fw - abox_tplg_fw < ARRAY_SIZE(abox_tplg_fw); tplg_fw++) {
 		if (!tplg_fw->fw)
@@ -2204,8 +2208,6 @@ static int samsung_abox_tplg_remove(struct platform_device *pdev)
 		tplg_fw->fw = NULL;
 	}
 	dev_abox = NULL;
-
-	return 0;
 }
 
 static const struct of_device_id samsung_abox_tplg_match[] = {

@@ -8,6 +8,7 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+#include <linux/uio.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
@@ -116,7 +117,7 @@ int abox_vdma_period_elapsed(struct abox_vdma_info *info,
 static int abox_vdma_open(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *soc_rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *soc_rtd = snd_soc_substream_to_rtd(substream);
 	int id = soc_rtd->dai_link->id;
 	struct abox_vdma_info *info = abox_vdma_get_info(id);
 	struct abox_vdma_rtd *rtd = abox_vdma_get_rtd(info, substream->stream);
@@ -140,7 +141,7 @@ static int abox_vdma_open(struct snd_soc_component *component,
 static int abox_vdma_close(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *soc_rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *soc_rtd = snd_soc_substream_to_rtd(substream);
 	int id = soc_rtd->dai_link->id;
 	struct abox_vdma_info *info = abox_vdma_get_info(id);
 	struct abox_vdma_rtd *rtd = abox_vdma_get_rtd(info, substream->stream);
@@ -162,7 +163,7 @@ static int abox_vdma_hw_params(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream,
 		struct snd_pcm_hw_params *params)
 {
-	struct snd_soc_pcm_runtime *soc_rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *soc_rtd = snd_soc_substream_to_rtd(substream);
 	int id = soc_rtd->dai_link->id;
 	struct abox_vdma_info *info = abox_vdma_get_info(id);
 	struct abox_vdma_rtd *rtd = abox_vdma_get_rtd(info, substream->stream);
@@ -216,7 +217,7 @@ static int abox_vdma_hw_params(struct snd_soc_component *component,
 static int abox_vdma_hw_free(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *soc_rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *soc_rtd = snd_soc_substream_to_rtd(substream);
 	int id = soc_rtd->dai_link->id;
 	struct abox_vdma_info *info = abox_vdma_get_info(id);
 	struct device *dev = info->dev;
@@ -236,7 +237,7 @@ static int abox_vdma_hw_free(struct snd_soc_component *component,
 static int abox_vdma_prepare(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *soc_rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *soc_rtd = snd_soc_substream_to_rtd(substream);
 	int id = soc_rtd->dai_link->id;
 	struct abox_vdma_info *info = abox_vdma_get_info(id);
 	struct abox_vdma_rtd *rtd = abox_vdma_get_rtd(info, substream->stream);
@@ -258,7 +259,7 @@ static int abox_vdma_prepare(struct snd_soc_component *component,
 static int abox_vdma_trigger(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream, int cmd)
 {
-	struct snd_soc_pcm_runtime *soc_rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *soc_rtd = snd_soc_substream_to_rtd(substream);
 	int id = soc_rtd->dai_link->id;
 	struct abox_vdma_info *info = abox_vdma_get_info(id);
 	struct device *dev = info->dev;
@@ -297,7 +298,7 @@ static int abox_vdma_trigger(struct snd_soc_component *component,
 static snd_pcm_uframes_t abox_vdma_pointer(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *soc_rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *soc_rtd = snd_soc_substream_to_rtd(substream);
 	int id = soc_rtd->dai_link->id;
 	struct abox_vdma_info *info = abox_vdma_get_info(id);
 	struct abox_vdma_rtd *rtd = abox_vdma_get_rtd(info, substream->stream);
@@ -322,7 +323,7 @@ static int abox_vdma_mmap(struct snd_soc_component *component,
 		struct vm_area_struct *vma)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct snd_soc_pcm_runtime *soc_rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *soc_rtd = snd_soc_substream_to_rtd(substream);
 	int id = soc_rtd->dai_link->id;
 	struct abox_vdma_info *info = abox_vdma_get_info(id);
 	struct abox_vdma_rtd *rtd = abox_vdma_get_rtd(info, substream->stream);
@@ -337,12 +338,12 @@ static int abox_vdma_mmap(struct snd_soc_component *component,
 				runtime->dma_addr, runtime->dma_bytes);
 }
 
-static int abox_vdma_copy_user_dma_area(struct snd_pcm_substream *substream,
-		int channel, unsigned long pos, void __user *buf,
+static int abox_vdma_copy_dma_area(struct snd_pcm_substream *substream,
+		int channel, unsigned long pos, struct iov_iter *iter,
 		unsigned long bytes)
 {
 	struct snd_pcm_runtime *pcm_rtd = substream->runtime;
-	struct snd_soc_pcm_runtime *soc_rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *soc_rtd = snd_soc_substream_to_rtd(substream);
 	int id = soc_rtd->dai_link->id;
 	struct abox_vdma_info *info = abox_vdma_get_info(id);
 	void *ptr;
@@ -353,22 +354,22 @@ static int abox_vdma_copy_user_dma_area(struct snd_pcm_substream *substream,
 	ptr = pcm_rtd->dma_area + pos + channel *
 			(pcm_rtd->dma_bytes / pcm_rtd->channels);
 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
-		if (copy_from_user(ptr, buf, bytes))
+		if (copy_from_iter(ptr, bytes, iter) != bytes)
 			return -EFAULT;
 	} else {
-		if (copy_to_user(buf, ptr, bytes))
+		if (copy_to_iter(ptr, bytes, iter) != bytes)
 			return -EFAULT;
 	}
 
 	return 0;
 }
 
-static int abox_vdma_copy_user(struct snd_soc_component *component,
+static int abox_vdma_copy(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream, int channel,
-		unsigned long pos, void __user *buf, unsigned long bytes)
+		unsigned long pos, struct iov_iter *iter, unsigned long bytes)
 {
 	struct snd_pcm_runtime *pcm_rtd = substream->runtime;
-	struct snd_soc_pcm_runtime *soc_rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *soc_rtd = snd_soc_substream_to_rtd(substream);
 	int id = soc_rtd->dai_link->id;
 	struct abox_vdma_info *info = abox_vdma_get_info(id);
 	struct device *dev = info->dev;
@@ -376,7 +377,7 @@ static int abox_vdma_copy_user(struct snd_soc_component *component,
 	ABOX_IPC_MSG msg;
 	struct IPC_PCMTASK_MSG *pcmtask_msg = &msg.msg.pcmtask;
 
-	abox_vdma_copy_user_dma_area(substream, channel, pos, buf, bytes);
+	abox_vdma_copy_dma_area(substream, channel, pos, iter, bytes);
 
 	/* Firmware doesn't need ack of capture stream. */
 	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE)
@@ -532,6 +533,14 @@ static void abox_vdma_pcm_free(struct snd_soc_component *component,
 		else if (info->rtd[i].dma_alloc)
 			snd_dma_free_pages(&info->rtd[i].buffer);
 
+		if (info->rtd[i].ion_buf || info->rtd[i].dma_alloc) {
+			/* allocate again when the card is registered again */
+			info->rtd[i].ion_buf = NULL;
+			info->rtd[i].dma_alloc = false;
+			info->rtd[i].buffer.area = NULL;
+			info->rtd[i].buffer.addr = 0;
+		}
+
 		substream->dma_buffer.area = NULL;
 	}
 }
@@ -547,7 +556,7 @@ static const struct snd_soc_component_driver abox_vdma_component = {
 	.prepare	= abox_vdma_prepare,
 	.trigger	= abox_vdma_trigger,
 	.pointer	= abox_vdma_pointer,
-	.copy_user	= abox_vdma_copy_user,
+	.copy		= abox_vdma_copy,
 	.mmap		= abox_vdma_mmap,
 };
 
@@ -768,7 +777,7 @@ struct device *abox_vdma_register_component(struct device *dev,
 
 	info->id = id;
 	info->legacy = false;
-	strlcpy(info->name, name, sizeof(info->name));
+	strscpy(info->name, name, sizeof(info->name));
 
 	if (playback) {
 		rtd = abox_vdma_get_rtd(info, SNDRV_PCM_STREAM_PLAYBACK);
@@ -830,13 +839,11 @@ static int samsung_abox_vdma_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int samsung_abox_vdma_remove(struct platform_device *pdev)
+static void samsung_abox_vdma_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 
 	abox_dbg(dev, "%s\n", __func__);
-
-	return 0;
 }
 
 static void samsung_abox_vdma_shutdown(struct platform_device *pdev)

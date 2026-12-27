@@ -116,20 +116,6 @@ void aud3004x_regcache_switch(struct aud3004x_priv *aud3004x, bool on)
 			regcache_cache_only(aud3004x->regmap[p_map], on);
 }
 
-static int i2c_client_return(unsigned int reg)
-{
-	switch (reg) {
-	case 0x00 ... 0xFF:
-		return AUD3004D;
-	case 0x100 ... 0x1FF:
-		return AUD3004A;
-	case 0x200 ... 0x2FF:
-		return AUD3004O;
-	default:
-		return CODEC_CLOSE;
-	}
-}
-
 int aud3004x_read(struct aud3004x_priv *aud3004x, unsigned int slave,
 		  unsigned int addr, unsigned int *value)
 {
@@ -3003,7 +2989,7 @@ static struct snd_soc_dai_driver aud3004x_dai[] = {
 			.formats = AUD3004X_FORMATS,
 		},
 		.ops = &aud3004x_dai_ops,
-		.symmetric_rates = 1,
+		.symmetric_rate = 1,
 	},
 	{
 		.name = "aud3004x-aif2",
@@ -3023,7 +3009,7 @@ static struct snd_soc_dai_driver aud3004x_dai[] = {
 			.formats = AUD3004X_FORMATS,
 		},
 		.ops = &aud3004x_dai_ops,
-		.symmetric_rates = 1,
+		.symmetric_rate = 1,
 	},
 };
 
@@ -3448,7 +3434,9 @@ static void aud3004x_codec_remove(struct snd_soc_component *codec)
 #if IS_ENABLED(CONFIG_SND_SOC_AUD3004X_5PIN) || IS_ENABLED(CONFIG_SND_SOC_AUD3004X_6PIN)
 	aud3004x_jack_remove(codec);
 #endif
-	aud3004x_regulators_disable(codec);
+	/* The runtime suspend has switched them off already */
+	if (!pm_runtime_status_suspended(codec->dev))
+		aud3004x_regulators_disable(codec);
 }
 
 static const struct snd_soc_component_driver soc_codec_dev_aud3004x = {
@@ -3464,14 +3452,13 @@ static const struct snd_soc_component_driver soc_codec_dev_aud3004x = {
 	.idle_bias_on = false,
 };
 
-static int aud3004x_i2c_probe(struct i2c_client *i2c,
-		const struct i2c_device_id *id)
+static int aud3004x_i2c_probe(struct i2c_client *i2c)
 {
 	struct aud3004x_priv *aud3004x;
 	struct device *dev;
 	int ret;
 	
-	pr_info("%s, name: %s, i2c addr: %#x\n", __func__, id->name, (int)i2c->addr);
+	pr_info("%s, name: %s, i2c addr: %#x\n", __func__, i2c_match_id(i2c->dev.driver ? to_i2c_driver(i2c->dev.driver)->id_table : NULL, i2c)->name, (int)i2c->addr);
 	
 	aud3004x = kzalloc(sizeof(struct aud3004x_priv), GFP_KERNEL);
 	if (aud3004x == NULL)
@@ -3538,7 +3525,7 @@ err:
 	return ret;
 }
 
-static int aud3004x_i2c_remove(struct i2c_client *i2c)
+static void aud3004x_i2c_remove(struct i2c_client *i2c)
 {
 	struct aud3004x_priv *aud3004x = dev_get_drvdata(&i2c->dev);
 
@@ -3546,8 +3533,6 @@ static int aud3004x_i2c_remove(struct i2c_client *i2c)
 
 	snd_soc_unregister_component(&i2c->dev);
 	kfree(aud3004x);
-
-	return 0;
 }
 static const struct i2c_device_id aud3004x_i2c_id[] = {
 	{ "aud3004x", 3004 },

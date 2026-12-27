@@ -148,4 +148,20 @@ config SND_SOC_SAMSUNG_MIDAS_WM1811
 	help
 	  Say Y if you want to add support for SoC audio on the Midas boards.
 
+config SND_SOC_SAMSUNG_EXYNOS3830_AUD3004X
+	tristate "Aud3004x audio codec support on exynos3830"
+	select SND_SOC_SAMSUNG_ABOX
+
+config SND_SOC_SAMSUNG_AUDIO
+	tristate "Audio support for Samsung Projects"
+	help
+	  Say Y here to enable audio support for the Samsung Audio.
+
+config SND_SOC_SAMSUNG_EXYNOS3830_AW882XX
+	tristate "AW882XX amp support on exynos3830"
+	select SND_SMARTPA_AW882XX
+	select SEC_SND_SYNCHRONIZED_IPC
+
+source "sound/soc/samsung/abox/Kconfig"
+
 endif #SND_SOC_SAMSUNG

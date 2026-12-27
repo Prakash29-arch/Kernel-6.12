@@ -42,3 +42,9 @@ obj-$(CONFIG_SND_SOC_ARNDALE) += snd-soc-arndale.o
 obj-$(CONFIG_SND_SOC_SAMSUNG_TM2_WM5110) += snd-soc-tm2-wm5110.o
 obj-$(CONFIG_SND_SOC_SAMSUNG_ARIES_WM8994) += snd-soc-aries-wm8994.o
 obj-$(CONFIG_SND_SOC_SAMSUNG_MIDAS_WM1811) += snd-soc-midas-wm1811.o
+
+# Vendor drivers for the S5E3830 (Galaxy A13)
+snd-soc-exynos3830-aud3004x-y := exynos3830_aud3004x.o exynos3830_aud3004x_sysfs_cb.o
+obj-$(CONFIG_SND_SOC_SAMSUNG_EXYNOS3830_AUD3004X) += snd-soc-exynos3830-aud3004x.o
+obj-$(CONFIG_SND_SOC_SAMSUNG_AUDIO) += sec_audio_sysfs.o sec_audio_debug.o
+obj-$(CONFIG_SND_SOC_SAMSUNG_ABOX) += abox/

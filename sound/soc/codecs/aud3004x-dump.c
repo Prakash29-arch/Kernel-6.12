@@ -411,8 +411,8 @@ static const struct file_operations pugs_fops = {
 	.write = codec_speedy_write
 };
 
-static ssize_t codec_sysfs_show(struct class *cls,
-		struct class_attribute *attr,
+static ssize_t codec_sysfs_show(const struct class *cls,
+		const struct class_attribute *attr,
 		char *buf)
 {
 	codec_speedy_read(0, 0, 0, 0);
@@ -427,8 +427,8 @@ static ssize_t codec_sysfs_show(struct class *cls,
 	return sprintf(buf, "%s", reg_dump);
 }
 
-static ssize_t codec_sysfs_store(struct class *cls,
-		struct class_attribute *attr,
+static ssize_t codec_sysfs_store(const struct class *cls,
+		const struct class_attribute *attr,
 		const char *buf,
 		size_t count)
 {
@@ -462,7 +462,7 @@ static int __init codec_speedy_init(void) /* Constructor */
 	if (alloc_chrdev_region(&codec_speedy_dev_t, 0, 1, "acpm") < 0)
 		return -1;
 
-	class_codec_speedy = class_create(THIS_MODULE, "codec_speedy");
+	class_codec_speedy = class_create("codec_speedy");
 	if (class_codec_speedy == NULL) {
 		unregister_chrdev_region(codec_speedy_dev_t, 1);
 		return -1;

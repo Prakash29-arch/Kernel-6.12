@@ -8,6 +8,7 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+#include <linux/platform_device.h>
 #include <linux/clk.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -262,7 +263,7 @@ static int abox_dsif_set_bclk_ratio(struct snd_soc_dai *dai, unsigned int ratio)
 {
 	struct device *dev = dai->dev;
 	struct abox_if_data *data = snd_soc_dai_get_drvdata(dai);
-	unsigned int rate = dai->rate;
+	unsigned int rate = dai->symmetric_rate;
 	int ret;
 
 	abox_dbg(dev, "%s(%u)\n", __func__, ratio);
@@ -311,8 +312,9 @@ static int abox_dsif_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 		ret = -EINVAL;
 	}
 
-	switch (fmt & SND_SOC_DAIFMT_MASTER_MASK) {
-	case SND_SOC_DAIFMT_CBS_CFS:
+	/* Since 5.17 the core gives the CPU side its own role, not the codec's */
+	switch (fmt & SND_SOC_DAIFMT_CLOCK_PROVIDER_MASK) {
+	case SND_SOC_DAIFMT_BP_FP:
 		break;
 	default:
 		ret = -EINVAL;
@@ -327,8 +329,8 @@ static int abox_dsif_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 }
 
 static int abox_dsif_set_channel_map(struct snd_soc_dai *dai,
-		unsigned int tx_num, unsigned int *tx_slot,
-		unsigned int rx_num, unsigned int *rx_slot)
+		unsigned int tx_num, const unsigned int *tx_slot,
+		unsigned int rx_num, const unsigned int *rx_slot)
 {
 	struct device *dev = dai->dev;
 	struct abox_if_data *data = snd_soc_dai_get_drvdata(dai);
@@ -442,14 +444,15 @@ static int abox_uaif_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 		ret = -EINVAL;
 	}
 
-	switch (fmt & SND_SOC_DAIFMT_MASTER_MASK) {
-	case SND_SOC_DAIFMT_CBM_CFM:
+	/* Since 5.17 the core gives the CPU side its own role, not the codec's */
+	switch (fmt & SND_SOC_DAIFMT_CLOCK_PROVIDER_MASK) {
+	case SND_SOC_DAIFMT_BC_FC:
 		data->slave = true;
 		set_value_by_name(ctrl0, ABOX_MODE, 0);
 		pm_runtime_set_autosuspend_delay(dev, 500);
 		pm_runtime_use_autosuspend(dev);
 		break;
-	case SND_SOC_DAIFMT_CBS_CFS:
+	case SND_SOC_DAIFMT_BP_FP:
 		set_value_by_name(ctrl0, ABOX_MODE, 1);
 		break;
 	default:
@@ -505,7 +508,7 @@ static void abox_uaif_shutdown(struct snd_pcm_substream *substream,
 static int abox_uaif_hw_params(struct snd_pcm_substream *substream,
 		struct snd_pcm_hw_params *hw_params, struct snd_soc_dai *dai)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	struct device *dev = dai->dev;
 	struct abox_if_data *data = snd_soc_dai_get_drvdata(dai);
 	struct abox_data *abox_data = data->abox_data;
@@ -697,9 +700,9 @@ static struct snd_soc_dai_driver abox_uaif_dai_drv = {
 		.formats = ABOX_SAMPLE_FORMATS,
 	},
 	.ops = &abox_uaif_dai_ops,
-	.symmetric_rates = 1,
+	.symmetric_rate = 1,
 	.symmetric_channels = 1,
-	.symmetric_samplebits = 1,
+	.symmetric_sample_bits = 1,
 };
 
 static unsigned int abox_uaif_read_format(struct abox_if_data *data)
@@ -1262,7 +1265,7 @@ static int abox_if_runtime_resume(struct device *dev)
 	return 0;
 }
 
-static int samsung_abox_if_remove(struct platform_device *pdev)
+static void samsung_abox_if_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct abox_if_data *data = dev_get_drvdata(dev);
@@ -1271,8 +1274,6 @@ static int samsung_abox_if_remove(struct platform_device *pdev)
 
 	abox_if_unregister_irq(data, ABOX_IF_IRQ_MIC_FADE_DONE);
 	abox_if_unregister_irq(data, ABOX_IF_IRQ_SPK_FADE_DONE);
-
-	return 0;
 }
 
 static void samsung_abox_if_shutdown(struct platform_device *pdev)
@@ -1317,12 +1318,12 @@ int abox_if_hw_params_fixup(struct snd_soc_dai *dai,
 	width = data->config[ABOX_IF_WIDTH];
 
 	/* don't break symmetric limitation */
-	if (dai->driver->symmetric_rates && dai->rate && dai->rate != rate)
-		rate = dai->rate;
-	if (dai->driver->symmetric_channels && dai->channels &&
-			dai->channels != channels)
-		channels = dai->channels;
-	if (dai->driver->symmetric_samplebits && dai->sample_bits) {
+	if (dai->driver->symmetric_rate && dai->symmetric_rate && dai->symmetric_rate != rate)
+		rate = dai->symmetric_rate;
+	if (dai->driver->symmetric_channels && dai->symmetric_channels &&
+			dai->symmetric_channels != channels)
+		channels = dai->symmetric_channels;
+	if (dai->driver->symmetric_sample_bits && dai->symmetric_sample_bits) {
 		unsigned int r_width;
 
 		r_width = abox_if_read_width(data);
@@ -1377,7 +1378,7 @@ int abox_if_hw_params_fixup(struct snd_soc_dai *dai,
 int abox_if_hw_params_fixup_helper(struct snd_soc_pcm_runtime *rtd,
 		struct snd_pcm_hw_params *params)
 {
-	struct snd_soc_dai *dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_dai *dai = snd_soc_rtd_to_cpu(rtd, 0);
 
 	return abox_if_hw_params_fixup(dai, params);
 }

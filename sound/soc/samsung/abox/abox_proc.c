@@ -26,7 +26,7 @@ static struct dentry *debugfs_link;
 
 void *abox_proc_data(const struct file *file)
 {
-	return PDE_DATA(file_inode(file));
+	return pde_data(file_inode(file));
 }
 
 struct proc_dir_entry *abox_proc_mkdir(const char *name,
@@ -52,7 +52,7 @@ struct proc_dir_entry *abox_proc_create_file(const char *name, umode_t mode,
 	if (!parent)
 		parent = root;
 	pde = proc_create_data(name, mode, parent, fops, data);
-	if (!IS_ERR(pde))
+	if (!IS_ERR_OR_NULL(pde))
 		proc_set_size(pde, size);
 
 	return pde;
@@ -106,9 +106,9 @@ static ssize_t abox_proc_u64_write(struct file *file, const char __user *buf,
 
 static const struct proc_ops abox_proc_u64_fops = {
 	.proc_read	= abox_proc_u64_read,
+	.proc_lseek	= default_llseek,
 	.proc_write	= abox_proc_u64_write,
 	.proc_open	= simple_open,
-	.proc_lseek	= no_llseek,
 };
 
 struct proc_dir_entry *abox_proc_create_u64(const char *name, umode_t mode,
@@ -145,9 +145,9 @@ static ssize_t abox_proc_u32_write(struct file *file, const char __user *buf,
 
 static const struct proc_ops abox_proc_u32_fops = {
 	.proc_read	= abox_proc_u32_read,
+	.proc_lseek	= default_llseek,
 	.proc_write	= abox_proc_u32_write,
 	.proc_open	= simple_open,
-	.proc_lseek	= no_llseek,
 };
 
 struct proc_dir_entry *abox_proc_create_u32(const char *name, umode_t mode,
@@ -187,9 +187,9 @@ static ssize_t abox_proc_bool_write(struct file *file, const char __user *buf,
 
 static const struct proc_ops abox_proc_bool_fops = {
 	.proc_read	= abox_proc_bool_read,
+	.proc_lseek	= default_llseek,
 	.proc_write	= abox_proc_bool_write,
 	.proc_open	= simple_open,
-	.proc_lseek	= no_llseek,
 };
 
 struct proc_dir_entry *abox_proc_create_bool(const char *name, umode_t mode,

@@ -11,6 +11,7 @@
 #include <sound/samsung/abox.h>
 #include <sound/sounddev_abox.h>
 
+#include <linux/samsung-dma-buf.h>
 #include <linux/compat.h>
 #include <linux/ion.h>
 #include <linux/dma-heap.h>
@@ -106,7 +107,7 @@ static int abox_ion_hwdep_mmap(struct snd_hwdep *hw, struct file *file,
 int abox_ion_new_hwdep(struct snd_soc_pcm_runtime *rtd,
 		struct abox_ion_buf *buf, struct snd_hwdep **hwdep)
 {
-	struct device *dev = asoc_rtd_to_cpu(rtd, 0)->dev;
+	struct device *dev = snd_soc_rtd_to_cpu(rtd, 0)->dev;
 	char *id;
 	int device = rtd->pcm->device;
 	int ret;
@@ -182,16 +183,16 @@ struct abox_ion_buf *abox_ion_alloc(struct device *dev,
 		goto error_attach;
 	}
 
-	buf->sgt = dma_buf_map_attachment(buf->attachment, buf->direction);
+	buf->sgt = dma_buf_map_attachment_unlocked(buf->attachment, buf->direction);
 	if (IS_ERR(buf->sgt)) {
 		ret = PTR_ERR(buf->sgt);
-		abox_err(dev, "failed to dma_buf_map_attachment(): %d\n", ret);
+		abox_err(dev, "failed to dma_buf_map_attachment_unlocked(): %d\n", ret);
 		goto error_map_dmabuf;
 	}
 
-	buf->kva = dma_buf_vmap(buf->dma_buf);
+	buf->kva = samsung_dma_buf_vmap(buf->dma_buf);
 	if (!buf->kva)
-		dev_warn_once(dev, "failed to dma_buf_vmap()\n");
+		dev_warn_once(dev, "failed to samsung_dma_buf_vmap()\n");
 
 	ret = abox_iommu_map_sg(dev_abox,
 			buf->iova,
@@ -209,8 +210,8 @@ struct abox_ion_buf *abox_ion_alloc(struct device *dev,
 	return buf;
 
 error_iommu_map_sg:
-	dma_buf_vunmap(buf->dma_buf, buf->kva);
-	dma_buf_unmap_attachment(buf->attachment, buf->sgt, buf->direction);
+	samsung_dma_buf_vunmap(buf->dma_buf, buf->kva);
+	dma_buf_unmap_attachment_unlocked(buf->attachment, buf->sgt, buf->direction);
 error_map_dmabuf:
 	dma_buf_detach(buf->dma_buf, buf->attachment);
 error_attach:
@@ -232,12 +233,12 @@ int abox_ion_free(struct device *dev,
 	if (ret < 0)
 		abox_err(dev, "Failed to iommu_unmap: %d\n", ret);
 
-	dma_buf_vunmap(buf->dma_buf, buf->kva);
+	samsung_dma_buf_vunmap(buf->dma_buf, buf->kva);
 
 	if (buf->fd >= 0)
 		dma_buf_put(buf->dma_buf);
 
-	dma_buf_unmap_attachment(buf->attachment, buf->sgt, buf->direction);
+	dma_buf_unmap_attachment_unlocked(buf->attachment, buf->sgt, buf->direction);
 	dma_buf_detach(buf->dma_buf, buf->attachment);
 	dma_buf_put(buf->dma_buf);
 

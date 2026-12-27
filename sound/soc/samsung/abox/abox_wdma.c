@@ -9,6 +9,8 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/uio.h>
+#include <linux/platform_device.h>
 #include <linux/clk.h>
 #include <linux/io.h>
 #include <linux/module.h>
@@ -161,9 +163,9 @@ static void abox_wdma_disable_barrier(struct device *dev,
 
 static int abox_wdma_backend(struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 
-	return (asoc_rtd_to_cpu(rtd, 0)->id >= ABOX_WDMA0_BE);
+	return (snd_soc_rtd_to_cpu(rtd, 0)->id >= ABOX_WDMA0_BE);
 }
 
 static int abox_wdma_hw_params(struct snd_soc_component *component,
@@ -171,8 +173,8 @@ static int abox_wdma_hw_params(struct snd_soc_component *component,
 		struct snd_pcm_hw_params *params)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct abox_dma_data *data = snd_soc_dai_get_drvdata(cpu_dai);
 	struct device *dev = data->dev;
 	struct abox_data *abox_data = data->abox_data;
@@ -288,8 +290,8 @@ static int abox_wdma_hw_params(struct snd_soc_component *component,
 static int abox_wdma_hw_free(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct abox_dma_data *data = snd_soc_dai_get_drvdata(cpu_dai);
 	struct device *dev = data->dev;
 	int id = data->id;
@@ -318,8 +320,8 @@ static int abox_wdma_hw_free(struct snd_soc_component *component,
 static int abox_wdma_prepare(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct abox_dma_data *data = snd_soc_dai_get_drvdata(cpu_dai);
 	struct device *dev = data->dev;
 	int id = data->id;
@@ -369,8 +371,8 @@ static int abox_wdma_trigger_ipc(struct abox_dma_data *data, bool atomic,
 static int abox_wdma_trigger(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream, int cmd)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct abox_dma_data *data = snd_soc_dai_get_drvdata(cpu_dai);
 	struct device *dev = data->dev;
 	int ret;
@@ -402,8 +404,8 @@ static snd_pcm_uframes_t abox_wdma_pointer(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct abox_dma_data *data = snd_soc_dai_get_drvdata(cpu_dai);
 	struct device *dev = data->dev;
 	int id = data->id;
@@ -455,8 +457,8 @@ static snd_pcm_uframes_t abox_wdma_pointer(struct snd_soc_component *component,
 static int abox_wdma_open(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct abox_dma_data *data = snd_soc_dai_get_drvdata(cpu_dai);
 	struct device *dev = data->dev;
 	struct abox_data *abox_data = data->abox_data;
@@ -511,8 +513,8 @@ static int abox_wdma_open(struct snd_soc_component *component,
 static int abox_wdma_close(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream)
 {
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct abox_dma_data *data = snd_soc_dai_get_drvdata(cpu_dai);
 	struct device *dev = data->dev;
 	struct abox_data *abox_data = data->abox_data;
@@ -558,8 +560,8 @@ static int abox_wdma_mmap(struct snd_soc_component *component,
 		struct vm_area_struct *vma)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct abox_dma_data *data = snd_soc_dai_get_drvdata(cpu_dai);
 	struct device *dev = data->dev;
 
@@ -574,13 +576,13 @@ static int abox_wdma_mmap(struct snd_soc_component *component,
 				runtime->dma_bytes);
 }
 
-static int abox_wdma_copy_user(struct snd_soc_component *component,
+static int abox_wdma_copy(struct snd_soc_component *component,
 		struct snd_pcm_substream *substream, int channel,
-		unsigned long pos, void __user *buf, unsigned long bytes)
+		unsigned long pos, struct iov_iter *iter, unsigned long bytes)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct abox_dma_data *data = snd_soc_dai_get_drvdata(cpu_dai);
 	struct device *dev = data->dev;
 	int id = data->id;
@@ -594,7 +596,7 @@ static int abox_wdma_copy_user(struct snd_soc_component *component,
 	start = pos + channel * (runtime->dma_bytes / runtime->channels);
 
 	ptr = runtime->dma_area + start;
-	if (copy_to_user(buf, ptr, bytes))
+	if (copy_to_iter(ptr, bytes, iter) != bytes)
 		ret = -EFAULT;
 
 	if (!data->ack_enabled)
@@ -613,7 +615,7 @@ static int abox_wdma_copy_user(struct snd_soc_component *component,
 static int abox_wdma_pcm_new(struct snd_soc_component *component,
 		struct snd_soc_pcm_runtime *rtd)
 {
-	struct snd_soc_dai *dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_dai *dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct abox_dma_data *data = snd_soc_dai_get_drvdata(dai);
 	struct device *dev = data->dev;
 	struct device *dev_abox = data->abox_data->dev;
@@ -669,7 +671,7 @@ static void abox_wdma_pcm_free(struct snd_soc_component *component,
 		struct snd_pcm *pcm)
 {
 	struct snd_soc_pcm_runtime *rtd = snd_pcm_chip(pcm);
-	struct snd_soc_dai *dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_dai *dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct abox_dma_data *data = snd_soc_dai_get_drvdata(dai);
 	struct device *dev = data->dev;
 	struct device *dev_abox = data->abox_data->dev;
@@ -826,7 +828,7 @@ static const struct snd_soc_component_driver abox_wdma = {
 	.prepare	= abox_wdma_prepare,
 	.trigger	= abox_wdma_trigger,
 	.pointer	= abox_wdma_pointer,
-	.copy_user	= abox_wdma_copy_user,
+	.copy		= abox_wdma_copy,
 	.mmap		= abox_wdma_mmap,
 };
 
@@ -861,9 +863,9 @@ static const struct snd_soc_dai_driver abox_wdma_dai_drv[] = {
 			.rate_max = 384000,
 			.formats = ABOX_SAMPLE_FORMATS,
 		},
-		.symmetric_rates = 1,
+		.symmetric_rate = 1,
 		.symmetric_channels = 1,
-		.symmetric_samplebits = 1,
+		.symmetric_sample_bits = 1,
 	},
 };
 
@@ -1055,9 +1057,8 @@ static int samsung_abox_wdma_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int samsung_abox_wdma_remove(struct platform_device *pdev)
+static void samsung_abox_wdma_remove(struct platform_device *pdev)
 {
-	return 0;
 }
 
 static void samsung_abox_wdma_shutdown(struct platform_device *pdev)

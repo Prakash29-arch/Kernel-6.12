@@ -9,6 +9,10 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/samsung-iommu-fault.h>
+#include <linux/platform_device.h>
+#include <linux/panic_notifier.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/clk.h>
 #include <linux/io.h>
 #include <linux/module.h>
@@ -122,7 +126,7 @@ struct abox_data *abox_get_data(struct device *dev)
 	return dev ? dev_get_drvdata(dev) : NULL;
 }
 
-static int abox_iommu_fault_handler(struct iommu_fault *fault, void *token)
+static int abox_iommu_fault_handler(struct samsung_iommu_fault *fault, void *token)
 {
 	struct abox_data *data = token;
 
@@ -1157,7 +1161,8 @@ int abox_iommu_map(struct device *dev, unsigned long iova,
 		goto out;
 	}
 
-	ret = iommu_map(data->iommu_domain, iova, addr, bytes, 0);
+	ret = iommu_map(data->iommu_domain, iova, addr, bytes, 0,
+			GFP_KERNEL);
 	if (ret < 0) {
 		devm_kfree(dev, mapping);
 		abox_err(dev, "iommu_map(%#lx) fail: %d\n", iova, ret);
@@ -1205,7 +1210,8 @@ int abox_iommu_map_sg(struct device *dev, unsigned long iova,
 		goto out;
 	}
 
-	ret = iommu_map_sg(data->iommu_domain, iova, sg, nents, prot);
+	ret = iommu_map_sg(data->iommu_domain, iova, sg, nents, prot,
+			GFP_KERNEL);
 	if (ret < 0) {
 		devm_kfree(dev, mapping);
 		abox_err(dev, "iommu_map_sg(%#lx) fail: %d\n", iova, ret);
@@ -1321,7 +1327,7 @@ static int abox_component_control_info(struct snd_kcontrol *kcontrol,
 			for (; *c != '\0'; ++c)
 				;
 		}
-		strlcpy(uinfo->value.enumerated.name, c,
+		strscpy(uinfo->value.enumerated.name, c,
 			sizeof(uinfo->value.enumerated.name));
 		break;
 	case ABOX_CONTROL_BYTE:
@@ -2455,7 +2461,7 @@ static int abox_ext_bin_name_put(struct snd_kcontrol *kcontrol,
 	ret = request_firmware(&test, name, dev);
 	release_firmware(test);
 	if (ret >= 0) {
-		strlcpy(efw->name, name, sizeof(efw->name));
+		strscpy(efw->name, name, sizeof(efw->name));
 		abox_ext_bin_request(dev, efw);
 	}
 
@@ -2674,7 +2680,7 @@ int abox_add_extra_firmware(struct device *dev,
 	efw = abox_get_extra_firmware(data, idx);
 	if (efw) {
 		abox_info(dev, "update firmware: %s\n", name);
-		strlcpy(efw->name, name, sizeof(efw->name));
+		strscpy(efw->name, name, sizeof(efw->name));
 		efw->area = area;
 		efw->offset = offset;
 		efw->changeable = changeable;
@@ -2686,7 +2692,7 @@ int abox_add_extra_firmware(struct device *dev,
 		return -ENOMEM;
 
 	abox_info(dev, "new firmware: %s\n", name);
-	strlcpy(efw->name, name, sizeof(efw->name));
+	strscpy(efw->name, name, sizeof(efw->name));
 	efw->idx = idx;
 	efw->area = area;
 	efw->offset = offset;
@@ -2786,7 +2792,7 @@ static void abox_parse_extra_firmware(struct abox_data *data)
 		abox_dbg(dev, "%s: name=%s, area=%u, offset=%#x\n", __func__,
 				efw->name, efw->area, efw->offset);
 
-		strlcpy(efw->name, name, sizeof(efw->name));
+		strscpy(efw->name, name, sizeof(efw->name));
 		efw->idx = idx++;
 		efw->area = area;
 		efw->offset = offset;
@@ -3458,8 +3464,8 @@ static int samsung_abox_probe(struct platform_device *pdev)
 	INIT_LIST_HEAD(&data->ipc_actions);
 	INIT_LIST_HEAD(&data->iommu_maps);
 
-	data->ipc_workqueue = alloc_workqueue("%s", WQ_HIGHPRI | WQ_UNBOUND |
-			WQ_MEM_RECLAIM | WQ_SYSFS, 1, "abox_ipc");
+	data->ipc_workqueue = alloc_workqueue("%s", WQ_HIGHPRI | WQ_UNBOUND | __WQ_ORDERED |
+			WQ_MEM_RECLAIM, 1, "abox_ipc");
 	if (!data->ipc_workqueue) {
 		abox_err(dev, "Couldn't create workqueue %s\n", "abox_ipc");
 		return -ENOMEM;
@@ -3556,7 +3562,7 @@ static int samsung_abox_probe(struct platform_device *pdev)
 		abox_iommu_map(dev, paddr, paddr, size, 0);
 	}
 
-	iommu_register_device_fault_handler(dev, abox_iommu_fault_handler,
+	samsung_iommu_register_fault_handler(dev, abox_iommu_fault_handler,
 			data);
 
 	data->clk_pll = devm_clk_get_and_prepare(pdev, "pll");
@@ -3730,7 +3736,7 @@ static int samsung_abox_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int samsung_abox_remove(struct platform_device *pdev)
+static void samsung_abox_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct abox_data *data = platform_get_drvdata(pdev);
@@ -3747,8 +3753,6 @@ static int samsung_abox_remove(struct platform_device *pdev)
 	snd_soc_unregister_component(dev);
 	abox_iommu_unmap(dev, IOVA_DRAM_FIRMWARE);
 	abox_oem_free_bootargs();
-
-	return 0;
 }
 
 static void samsung_abox_shutdown(struct platform_device *pdev)

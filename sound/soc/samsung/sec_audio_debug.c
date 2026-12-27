@@ -17,6 +17,9 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
  *
  */
+#include <linux/of.h>
+#include <linux/platform_device.h>
+#include <linux/vmalloc.h>
 #include <linux/debugfs.h>
 #include <linux/proc_fs.h>
 #include <linux/io.h>
@@ -802,7 +805,7 @@ err_data:
 	return ret;
 }
 
-static int sec_audio_debug_remove(struct platform_device *pdev)
+static void sec_audio_debug_remove(struct platform_device *pdev)
 {
 	mutex_destroy(&p_debug_aboxlog_data->abox_log_lock);
 	kfree_const(p_debug_aboxlog_data->buffer);
@@ -835,8 +838,6 @@ static int sec_audio_debug_remove(struct platform_device *pdev)
 	mutex_destroy(&p_debug_data->dbg_lock);
 	kfree(p_debug_data);
 	p_debug_data = NULL;
-
-	return 0;
 }
 
 #if IS_ENABLED(CONFIG_OF)
