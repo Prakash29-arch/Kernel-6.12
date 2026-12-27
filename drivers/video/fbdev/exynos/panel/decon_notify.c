@@ -8,6 +8,7 @@
  */
 
 #include <linux/fb.h>
+#include <linux/sched/clock.h>
 #include <linux/export.h>
 #include <linux/module.h>
 #include <linux/blkdev.h>
@@ -126,7 +127,7 @@ EXPORT_SYMBOL(decon_notifier_call_chain);
 
 int decon_simple_notifier_call_chain(unsigned long val, int blank)
 {
-	struct fb_info *fbinfo = registered_fb[0];
+	struct fb_info *fbinfo = decon_get_fbinfo();
 	struct fb_event v = {0, };
 	int fb_blank = blank;
 
@@ -287,7 +288,7 @@ EXPORT_SYMBOL_GPL(decon_fb_notifier_call_chain);
 
 int decon_fb_simple_notifier_call_chain(unsigned long val, int blank)
 {
-	struct fb_info *fbinfo = registered_fb[0];
+	struct fb_info *fbinfo = decon_get_fbinfo();
 	struct fb_event v = {0, };
 	int fb_blank = blank;
 

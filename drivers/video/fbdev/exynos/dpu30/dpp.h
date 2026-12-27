@@ -245,6 +245,7 @@ struct dpp_device {
 	struct timer_list op_timer;
 	wait_queue_head_t framedone_wq;
 	struct dpp_config *dpp_config;
+	struct dpp_config dpp_config_copy;
 	spinlock_t slock;
 	spinlock_t dma_slock;
 	struct mutex lock;

@@ -1835,10 +1835,21 @@ err_event_log:
 
 void decon_destroy_debugfs(struct decon_device *decon)
 {
-	if (decon->d.debug_root)
+	/* The other DECONs put their files into the directory of DECON0 */
+	if (!decon->id) {
 		debugfs_remove(decon->d.debug_root);
-	if (decon->d.debug_event)
+	} else {
 		debugfs_remove(decon->d.debug_event);
+		debugfs_remove(decon->d.debug_dump);
+	}
+	decon->d.debug_root = NULL;
+	decon->d.debug_event = NULL;
+	decon->d.debug_dump = NULL;
+
+	kfree(decon->d.event_log);
+	kfree(decon->d.f_evt_log);
+	decon->d.event_log = NULL;
+	decon->d.f_evt_log = NULL;
 }
 #else
 int decon_create_debugfs(struct decon_device *decon)

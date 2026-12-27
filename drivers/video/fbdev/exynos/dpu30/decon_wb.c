@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
 */
 
+#include <linux/platform_device.h>
 #include <linux/clk-provider.h>
 #include "decon.h"
 
@@ -46,15 +47,17 @@ int decon_wb_register_irq(struct decon_device *decon)
 {
 	struct device *dev = decon->dev;
 	struct platform_device *pdev;
-	struct resource *res;
+	int irq;
 	int ret = 0;
 
 	pdev = container_of(dev, struct platform_device, dev);
 
 	/* Get IRQ resource and register IRQ handler. */
 	/* 0: FrameStart irq */
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	ret = devm_request_irq(dev, res->start, decon_wb_irq_handler, 0,
+	irq = platform_get_irq(pdev, 0);
+	if (irq < 0)
+		return irq;
+	ret = devm_request_irq(dev, irq, decon_wb_irq_handler, 0,
 			pdev->name, decon);
 	if (ret) {
 		decon_err("failed to install irq\n");
@@ -62,8 +65,10 @@ int decon_wb_register_irq(struct decon_device *decon)
 	}
 
 	/* 1: FrameDone irq */
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 1);
-	ret = devm_request_irq(dev, res->start, decon_wb_irq_handler, 0,
+	irq = platform_get_irq(pdev, 1);
+	if (irq < 0)
+		return irq;
+	ret = devm_request_irq(dev, irq, decon_wb_irq_handler, 0,
 			pdev->name, decon);
 	if (ret) {
 		decon_err("failed to install irq\n");
@@ -71,8 +76,10 @@ int decon_wb_register_irq(struct decon_device *decon)
 	}
 
 	/* 2: Extra irq */
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 2);
-	ret = devm_request_irq(dev, res->start, decon_wb_irq_handler, 0,
+	irq = platform_get_irq(pdev, 2);
+	if (irq < 0)
+		return irq;
+	ret = devm_request_irq(dev, irq, decon_wb_irq_handler, 0,
 			pdev->name, decon);
 	if (ret) {
 		decon_err("failed to install irq\n");
@@ -86,26 +93,26 @@ void decon_wb_free_irq(struct decon_device *decon)
 {
 	struct device *dev = decon->dev;
 	struct platform_device *pdev;
-	struct resource *res;
+	int irq;
 
 	pdev = container_of(dev, struct platform_device, dev);
 
 	/* Unregister IRQ handler. */
 	/* 0: Under Flow irq */
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	devm_free_irq(dev, res->start, decon);
+	irq = platform_get_irq(pdev, 0);
+	devm_free_irq(dev, irq, decon);
 
 	/* 1: FrameStart irq */
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 1);
-	devm_free_irq(dev, res->start, decon);
+	irq = platform_get_irq(pdev, 1);
+	devm_free_irq(dev, irq, decon);
 
 	/* 2: FrameDone irq */
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 2);
-	devm_free_irq(dev, res->start, decon);
+	irq = platform_get_irq(pdev, 2);
+	devm_free_irq(dev, irq, decon);
 
 	/* 3: Extra irq */
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 3);
-	devm_free_irq(dev, res->start, decon);
+	irq = platform_get_irq(pdev, 3);
+	devm_free_irq(dev, irq, decon);
 }
 
 int decon_wb_get_clocks(struct decon_device *decon)

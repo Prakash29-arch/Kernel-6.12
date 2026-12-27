@@ -30,7 +30,7 @@ struct disp_check_cb_info {
 };
 
 #define __DISP_CHECK_CB_INFO_INITIALIZER(cb_func, cb_data) \
-		{ .check_cb = (disp_check_cb *)cb_func, .data = cb_data }
+		{ .check_cb = cb_func, .data = cb_data }
 #define DEFINE_DISP_CHECK_CB_INFO(name, cb_func, cb_data) \
 	struct disp_check_cb_info name = __DISP_CHECK_CB_INFO_INITIALIZER(cb_func, cb_data)
 
@@ -42,7 +42,7 @@ struct disp_error_cb_info {
 };
 
 #define __DISP_ERROR_CB_INFO_INITIALIZER(cb, cb_data) \
-		{ .error_cb = (disp_error_cb *)cb, .data = cb_data }
+		{ .error_cb = cb, .data = cb_data }
 #define DEFINE_DISP_ERROR_CB_INFO(name, cb_func, cb_data) \
 	struct disp_error_cb_info name = __DISP_ERROR_CB_INFO_INITIALIZER(cb_func, cb_data)
 

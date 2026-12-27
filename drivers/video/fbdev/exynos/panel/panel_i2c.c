@@ -7,6 +7,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/i2c.h>
@@ -37,7 +38,7 @@ int panel_i2c_tx(struct panel_i2c_dev *i2c_dev, u8 *arr, u32 arr_len)
 	};
 
 	if (unlikely(!i2c_dev->client)) {
-		pr_err("%s: failed, i2c Client is NULL.\n");
+		pr_err("%s: failed, i2c Client is NULL.\n", __func__);
 		ret = -EINVAL;
 		return ret;
 	}
@@ -99,7 +100,7 @@ int panel_i2c_rx(struct panel_i2c_dev *i2c_dev, u8 *arr, u32 arr_len)
 	};
 
 	if (unlikely(!i2c_dev->client)) {
-		pr_err("%s: failed, i2c Client is NULL.\n");
+		pr_err("%s: failed, i2c Client is NULL.\n", __func__);
 		ret = -EINVAL;
 		return ret;
 	}
@@ -150,9 +151,9 @@ static struct i2c_drv_ops panel_i2c_drv_ops = {
 	.rx = panel_i2c_rx,
 };
 
-static int panel_i2c_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+static int panel_i2c_probe(struct i2c_client *client)
 {
+	const struct i2c_device_id *id = i2c_client_get_device_id(client);
 	struct panel_device *panel  = NULL;
 	int ret = 0;
 
@@ -164,6 +165,11 @@ static int panel_i2c_probe(struct i2c_client *client,
 	if (id && id->driver_data)
 		panel = (struct panel_device *)id->driver_data;
 
+	if (!panel) {
+		dev_err(&client->dev, "%s: no panel\n", __func__);
+		return -ENODEV;
+	}
+
 	panel->panel_i2c_dev.client = client;
 
 	dev_info(&client->dev, "%s: (%s)(%s)\n", __func__, dev_name(&client->adapter->dev),
@@ -172,9 +178,8 @@ static int panel_i2c_probe(struct i2c_client *client,
 	return ret;
 }
 
-static int panel_i2c_remove(struct i2c_client *client)
+static void panel_i2c_remove(struct i2c_client *client)
 {
-	return 0;
 }
 
 static struct i2c_device_id panel_i2c_id[] = {

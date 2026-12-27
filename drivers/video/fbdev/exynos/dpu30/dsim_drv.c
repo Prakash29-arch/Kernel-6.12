@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
 */
 
+#include <linux/of.h>
 #include <linux/kernel.h>
 #include <linux/version.h>
 #include <linux/errno.h>
@@ -46,10 +47,6 @@
 #include <soc/samsung/exynos-cpupm.h>
 #endif
 
-#if IS_ENABLED(CONFIG_EXYNOS_PMU_IF)
-#include <soc/samsung/exynos-pmu-if.h>
-#endif
-
 #include <linux/string.h>
 #include <linux/of_reserved_mem.h>
 #include "../../../../../mm/internal.h"
@@ -58,7 +55,7 @@
 #include "dsim.h"
 #include "./panels/exynos_panel_drv.h"
 
-int dsim_log_level = 6;
+int dsim_log_level = 4; /* errors + warnings only (was 6, info) */
 
 struct dsim_device *dsim_drvdata[MAX_DSIM_CNT];
 EXPORT_SYMBOL(dsim_drvdata);
@@ -2047,6 +2044,7 @@ static int dsim_get_data_lanes(struct dsim_device *dsim)
 static int dsim_init_resources(struct dsim_device *dsim, struct platform_device *pdev)
 {
 	struct resource *res;
+	int irq;
 	int ret;
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
@@ -2057,7 +2055,7 @@ static int dsim_init_resources(struct dsim_device *dsim, struct platform_device 
 	dsim_info("res: start(0x%x), end(0x%x)\n", (u32)res->start, (u32)res->end);
 
 	dsim->res.regs = devm_ioremap_resource(dsim->dev, res);
-	if (!dsim->res.regs) {
+	if (IS_ERR(dsim->res.regs)) {
 		dsim_err("failed to remap DSIM SFR region\n");
 		return -EINVAL;
 	}
@@ -2071,7 +2069,7 @@ static int dsim_init_resources(struct dsim_device *dsim, struct platform_device 
 				(u32)res->start, (u32)res->end);
 
 		dsim->res.phy_regs = devm_ioremap_resource(dsim->dev, res);
-		if (!dsim->res.phy_regs) {
+		if (IS_ERR(dsim->res.phy_regs)) {
 			dsim_err("failed to remap DSIM DPHY SFR region\n");
 			return -EINVAL;
 		}
@@ -2086,20 +2084,20 @@ static int dsim_init_resources(struct dsim_device *dsim, struct platform_device 
 				(u32)res->start, (u32)res->end);
 
 		dsim->res.phy_regs_ex = devm_ioremap_resource(dsim->dev, res);
-		if (!dsim->res.phy_regs_ex) {
+		if (IS_ERR(dsim->res.phy_regs_ex)) {
 			dsim_err("failed to remap DSIM DPHY(EXTRA) SFR region\n");
 			return -EINVAL;
 		}
 	}
 
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	if (!res) {
+	irq = platform_get_irq(pdev, 0);
+	if (irq < 0) {
 		dsim_err("failed to get irq resource\n");
-		return -ENOENT;
+		return irq;
 	}
 
-	dsim->res.irq = res->start;
-	ret = devm_request_irq(dsim->dev, res->start,
+	dsim->res.irq = irq;
+	ret = devm_request_irq(dsim->dev, irq,
 			dsim_irq_handler, 0, pdev->name, dsim);
 	if (ret) {
 		dsim_err("failed to install DSIM irq\n");
@@ -2216,10 +2214,7 @@ static void rmem_device_release(struct reserved_mem *rmem, struct device *dev)
                         __func__, &rmem->base, &rmem->size, first, last);
 
         for (page = first; page != last; page++) {
-                __ClearPageReserved(page);
-                set_page_count(page, 1);
-                __free_pages(page, 0);
-                adjust_managed_page_count(page, 1);
+                free_reserved_page(page);
         }
 }
 
@@ -2291,7 +2286,7 @@ static int dsim_probe(struct platform_device *pdev)
 	if(true == dsim->hold_rpm_on_boot)
 		pm_runtime_get_sync(dsim->dev);
 
-	iommu_register_device_fault_handler(dev, dpu_sysmmu_fault_handler_dsim, dsim);
+	samsung_iommu_register_fault_handler(dev, dpu_sysmmu_fault_handler_dsim, dsim);
 
 	phy_init(dsim->phy);
 	if (dsim->phy_ex)
@@ -2305,11 +2300,11 @@ static int dsim_probe(struct platform_device *pdev)
 			rmem = of_reserved_mem_lookup(rmem_np);
 			if (!rmem) {
 				dsim_err("failed to reserve memory lookup\n");
-				return 0;
+				goto done;
 			}
 		} else {
 			dsim_err("failed to get reserve memory phandle\n");
-			return 0;
+			goto done;
 		}
 
 		dsim_info("%s: base=%pa, size=%pa\n", __func__, &rmem->base, &rmem->size);
@@ -2359,23 +2354,24 @@ static int dsim_probe(struct platform_device *pdev)
 
 	dsim_info("dsim%d driver(%s mode) has been probed.\n", dsim->id,
 		dsim->panel->lcd_info.mode == DECON_MIPI_COMMAND_MODE ? "cmd" : "video");
+done:
+	/* DECON waits for this */
+	smp_store_release(&dsim->probed, true);
 	return 0;
 
 err_dt:
-	kfree(dsim);
+	dsim_drvdata[dsim->id] = NULL;
 err:
 	return ret;
 }
 
-static int dsim_remove(struct platform_device *pdev)
+static void dsim_remove(struct platform_device *pdev)
 {
 	struct dsim_device *dsim = platform_get_drvdata(pdev);
 
 	pm_runtime_disable(&pdev->dev);
 	mutex_destroy(&dsim->cmd_lock);
 	dsim_info("dsim%d driver removed\n", dsim->id);
-
-	return 0;
 }
 
 static void dsim_shutdown(struct platform_device *pdev)

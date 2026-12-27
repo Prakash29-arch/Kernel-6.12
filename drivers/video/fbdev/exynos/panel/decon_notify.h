@@ -71,6 +71,7 @@ extern struct notifier_block decon_nb_priority_min;
 extern int decon_register_notifier(struct notifier_block *nb);
 extern int decon_unregister_notifier(struct notifier_block *nb);
 extern int decon_notifier_call_chain(unsigned long val, void *v);
+extern struct fb_info *decon_get_fbinfo(void);
 extern int decon_simple_notifier_call_chain(unsigned long val, int blank);
 
 #if defined(CONFIG_DRM_MEDIATEK)

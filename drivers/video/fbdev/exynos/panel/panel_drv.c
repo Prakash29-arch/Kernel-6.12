@@ -23,7 +23,7 @@
 #include <linux/vmalloc.h>
 #include <linux/workqueue.h>
 #include <linux/debugfs.h>
-#include <linux/of_gpio.h>
+#include <linux/of_gpio_legacy.h>
 #include <linux/of_address.h>
 #include <linux/ctype.h>
 #include <video/mipi_display.h>
@@ -1380,22 +1380,11 @@ static int panel_create_lcd_class(void)
 		return 0;
 	}
 
-	lcd_class = class_create(THIS_MODULE, "lcd");
+	lcd_class = class_create("lcd");
 	if (IS_ERR_OR_NULL(lcd_class)) {
 		panel_err("failed to create lcd class\n");
 		return -EINVAL;
 	}
-
-	return 0;
-}
-
-static int panel_destroy_lcd_class(void)
-{
-	if (!lcd_class)
-		return -EINVAL;
-
-	class_destroy(lcd_class);
-	lcd_class = NULL;
 
 	return 0;
 }
@@ -2199,8 +2188,9 @@ static int panel_set_error_cb(struct v4l2_subdev *sd)
 	return 0;
 }
 
-static int panel_check_cb(struct panel_device *panel)
+static int panel_check_cb(void *data)
 {
+	struct panel_device *panel = data;
 	int status = DISP_CHECK_STATUS_OK;
 
 	if (panel_conn_det_state(panel) == PANEL_STATE_NOK)
@@ -2215,7 +2205,7 @@ static int panel_error_cb(struct panel_device *panel)
 {
 	struct disp_error_cb_info *error_cb_info = &panel->error_cb_info;
 	struct disp_check_cb_info panel_check_info = {
-		.check_cb = (disp_check_cb *)panel_check_cb,
+		.check_cb = panel_check_cb,
 		.data = panel,
 	};
 	int ret = 0;
@@ -2660,14 +2650,14 @@ static int of_get_panel_gpio(struct device_node *np, struct panel_gpio *gpio)
 		ret = gpio_request(gpio->num, gpio->name);
 		if (ret < 0) {
 			panel_err("PANEL:ERR:%s:failed to request gpio(%s:%d)\n",
-					__func__, gpio->num, gpio->name);
+					__func__, gpio->name, gpio->num);
 			return ret;
 		}
 	} else {
 		ret = gpio_request_one(gpio->num, GPIOF_IN, gpio->name);
 		if (ret < 0) {
 			panel_err("PANEL:ERR:%s:failed to request gpio(%s:%d)\n",
-					__func__, gpio->num, gpio->name);
+					__func__, gpio->name, gpio->num);
 			return ret;
 		}
 	}
@@ -3608,7 +3598,6 @@ static int __init panel_drv_init(void)
 static void __exit panel_drv_exit(void)
 {
 	platform_driver_unregister(&panel_driver);
-	panel_destroy_lcd_class();
 }
 
 module_init(panel_drv_init);

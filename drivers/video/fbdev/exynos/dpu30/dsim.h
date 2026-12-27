@@ -244,6 +244,7 @@ struct dsim_device {
 
 	struct v4l2_subdev sd;
 	bool subdev_initialized;
+	bool probed;
 	struct dsim_clks clks;
 	struct timer_list cmd_timer;
 

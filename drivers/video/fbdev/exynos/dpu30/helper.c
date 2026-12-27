@@ -9,6 +9,9 @@
  * published by the Free Software Foundation.
 */
 
+#include <linux/samsung-dma-buf.h>
+#include <linux/of_address.h>
+#include <linux/of.h>
 #include <linux/clk.h>
 #include <linux/err.h>
 #include <linux/pm_runtime.h>
@@ -259,7 +262,7 @@ void dpu_dump_afbc_info(void)
 			if (!afbc_info->is_afbc[j])
 				continue;
 
-			v_addr[j] = dma_buf_vmap(afbc_info->dma_buf[j]);
+			v_addr[j] = samsung_dma_buf_vmap(afbc_info->dma_buf[j]);
 			if (IS_ERR_OR_NULL(v_addr[j])) {
 				decon_err("%s: Failed to get v_addr (err %pK)\n", __func__, v_addr[j]);
 				return;
@@ -268,7 +271,7 @@ void dpu_dump_afbc_info(void)
 			decon_info("\t[DMA%d] Base(0x%p), KV(0x%p), size(%d)\n",
 					j, (void *)afbc_info->dma_addr[j],
 					v_addr[j], size[j]);
-			dma_buf_vunmap(afbc_info->dma_buf[j], v_addr[j]);
+			samsung_dma_buf_vunmap(afbc_info->dma_buf[j], v_addr[j]);
 		}
 
 		afbc_info = &decon->d.cur_afbc_info;
@@ -277,7 +280,7 @@ void dpu_dump_afbc_info(void)
 			if (!afbc_info->is_afbc[j])
 				continue;
 
-			v_addr[j] = dma_buf_vmap(afbc_info->dma_buf[j]);
+			v_addr[j] = samsung_dma_buf_vmap(afbc_info->dma_buf[j]);
 			if (IS_ERR_OR_NULL(v_addr[j])) {
 				decon_err("%s: Failed to get v_addr (err %pK)\n", __func__, v_addr[j]);
 				return;
@@ -286,7 +289,7 @@ void dpu_dump_afbc_info(void)
 			decon_info("\t[DMA%d] Base(0x%p), KV(0x%p), size(%d)\n",
 					j, (void *)afbc_info->dma_addr[j],
 					v_addr[j], size[j]);
-			dma_buf_vunmap(afbc_info->dma_buf[j], v_addr[j]);
+			samsung_dma_buf_vunmap(afbc_info->dma_buf[j], v_addr[j]);
 		}
 	}
 }
@@ -335,7 +338,7 @@ static int dpu_dump_buffer_data(struct dpp_device *dpp)
 
 #define MAX_IOMMU_FAULT_RETRY_CNT	3
 
-int dpu_sysmmu_fault_handler_dsim(struct iommu_fault *fault, void *data)
+int dpu_sysmmu_fault_handler_dsim(struct samsung_iommu_fault *fault, void *data)
 {
 	struct decon_device *decon = NULL;
 	struct dpp_device *dpp = NULL;
@@ -358,14 +361,14 @@ int dpu_sysmmu_fault_handler_dsim(struct iommu_fault *fault, void *data)
 	decon_dump(decon, false);
 
 	if(dsim->iommu_fault_retry_cnt < MAX_IOMMU_FAULT_RETRY_CNT) {
-		if (fault->type == IOMMU_FAULT_DMA_UNRECOV) {
+		if (fault->type == SAMSUNG_FAULT_DMA_UNRECOV) {
 			if (((void *)iommu_iova_to_phys(domain, fault->event.addr)) != NULL) {
 				decon_info("%s: Retry since IOVA is valid \n", __func__);
 				dsim->iommu_fault_retry_cnt++;
 				return -EAGAIN;
 			}
-		} else if (fault->type == IOMMU_FAULT_PAGE_REQ) {
-			if (((void *)iommu_iova_to_phys(domain, fault->prm.addr)) != NULL) {
+		} else if (fault->type == SAMSUNG_FAULT_PAGE_REQ) {
+			if (((void *)iommu_iova_to_phys(domain, fault->event.addr)) != NULL) {
 				decon_info("%s: Retry since IOVA is valid \n", __func__);
 				dsim->iommu_fault_retry_cnt++;
 				return -EAGAIN;
@@ -430,6 +433,6 @@ void dpu_save_fence_info(int fd, struct dma_fence *fence,
 	fence_info->context = fence->context;
 	fence_info->seqno = fence->seqno;
 	fence_info->flags = fence->flags;
-	strlcpy(fence_info->name, fence->ops->get_driver_name(fence),
+	strscpy(fence_info->name, fence->ops->get_driver_name(fence),
 			MAX_DPU_FENCE_NAME);
 }

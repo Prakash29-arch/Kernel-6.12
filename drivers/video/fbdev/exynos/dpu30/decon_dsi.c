@@ -9,7 +9,8 @@
  * published by the Free Software Foundation.
 */
 
-#include <linux/of_gpio.h>
+#include <linux/platform_device.h>
+#include <linux/of_gpio_legacy.h>
 #include <linux/of.h>
 #include <linux/clk-provider.h>
 #include <linux/pm_runtime.h>
@@ -118,14 +119,16 @@ int decon_register_irq(struct decon_device *decon)
 {
 	struct device *dev = decon->dev;
 	struct platform_device *pdev;
-	struct resource *res;
+	int irq;
 	int ret = 0;
 
 	pdev = container_of(dev, struct platform_device, dev);
 
 	/* 1: FRAME START */
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	ret = devm_request_irq(dev, res->start, decon_irq_handler,
+	irq = platform_get_irq(pdev, 0);
+	if (irq < 0)
+		return irq;
+	ret = devm_request_irq(dev, irq, decon_irq_handler,
 			0, pdev->name, decon);
 	if (ret) {
 		decon_err("failed to install FRAME START irq\n");
@@ -133,8 +136,10 @@ int decon_register_irq(struct decon_device *decon)
 	}
 
 	/* 2: FRAME DONE */
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 1);
-	ret = devm_request_irq(dev, res->start, decon_irq_handler,
+	irq = platform_get_irq(pdev, 1);
+	if (irq < 0)
+		return irq;
+	ret = devm_request_irq(dev, irq, decon_irq_handler,
 			0, pdev->name, decon);
 	if (ret) {
 		decon_err("failed to install FRAME DONE irq\n");
@@ -142,8 +147,10 @@ int decon_register_irq(struct decon_device *decon)
 	}
 
 	/* 3: EXTRA: resource conflict, timeout and error irq */
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 2);
-	ret = devm_request_irq(dev, res->start, decon_irq_handler,
+	irq = platform_get_irq(pdev, 2);
+	if (irq < 0)
+		return irq;
+	ret = devm_request_irq(dev, irq, decon_irq_handler,
 			0, pdev->name, decon);
 	if (ret) {
 		decon_err("failed to install EXTRA irq\n");
@@ -194,16 +201,16 @@ void dpu_update_fps(struct decon_device *decon, u32 fps)
 int decon_get_out_sd(struct decon_device *decon)
 {
 #if defined(CONFIG_EXYNOS_COMMON_PANEL)
-	int decon_error_cb(struct decon_device *decon,
+	int decon_error_cb(void *data,
 			struct disp_check_cb_info *info);
-	int decon_error_cb_by_fb_blank(struct decon_device *decon,
+	int decon_error_cb_by_fb_blank(void *data,
 			struct disp_check_cb_info *info);
 
 	struct disp_error_cb_info decon_error_cb_info = {
 #if defined(CONFIG_SUPPORT_ERRFG_RECOVERY_BY_FB_BLANK)
-		.error_cb = (disp_error_cb *)decon_error_cb_by_fb_blank,
+		.error_cb = decon_error_cb_by_fb_blank,
 #else
-		.error_cb = (disp_error_cb *)decon_error_cb,
+		.error_cb = decon_error_cb,
 #endif
 		.data = decon,
 	};
@@ -543,9 +550,10 @@ void decon_destroy_fsync_thread(struct decon_device *decon)
 		kthread_stop(decon->fsync.thread);
 }
 
-int decon_error_cb(struct decon_device *decon,
+int decon_error_cb(void *data,
 		struct disp_check_cb_info *info)
 {
+	struct decon_device *decon = data;
 	int ret = 0;
 	int retry = 0;
 	int status = 0;
@@ -674,11 +682,12 @@ int decon_error_cb(struct decon_device *decon,
 	return ret;
 }
 
-int decon_error_cb_by_fb_blank(struct decon_device *decon,
+int decon_error_cb_by_fb_blank(void *data,
 		struct disp_check_cb_info *info)
 {
+	struct decon_device *decon = data;
 	int ret = 0;
-	struct fb_info *fb_info = registered_fb[0];
+	struct fb_info *fb_info = decon_get_fbinfo();
 
 	if (decon == NULL || info == NULL) {
 		decon_warn("%s invalid param\n", __func__);
@@ -1239,7 +1248,7 @@ int decon_pan_display(struct fb_var_screeninfo *var, struct fb_info *info)
 	if (decon_check_limitation(decon, decon->dt.dft_win, &config) < 0)
 		return -EINVAL;
 
-	#if defined(CONFIG_EXYNOS_BTS)
+	#if 0 /* CONFIG_EXYNOS_BTS is a module in 5.10, so this is left out there */
 	    decon->bts.ops->bts_acquire_bw(decon);
 	#endif
 

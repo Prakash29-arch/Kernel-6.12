@@ -9,6 +9,9 @@
  * published by the Free Software Foundation.
 */
 
+#include <linux/aperture.h>
+#include <linux/samsung-dma-buf.h>
+#include <linux/of.h>
 #include <linux/kernel.h>
 #include <linux/version.h>
 #include <linux/module.h>
@@ -64,17 +67,17 @@
 #include "displayport.h"
 #endif
 
-int decon_log_level = 6;
+int decon_log_level = 4; /* errors + warnings only (was 6, info) */
 module_param(decon_log_level, int, 0644);
-int dpu_bts_log_level = 6;
+int dpu_bts_log_level = 4; /* errors + warnings only (was 6, info) */
 module_param(dpu_bts_log_level, int, 0644);
-int win_update_log_level = 6;
+int win_update_log_level = 4; /* errors + warnings only (was 6, info) */
 module_param(win_update_log_level, int, 0644);
-int dpu_mres_log_level = 6;
+int dpu_mres_log_level = 4; /* errors + warnings only (was 6, info) */
 module_param(dpu_mres_log_level, int, 0644);
-int dpu_fence_log_level = 6;
+int dpu_fence_log_level = 4; /* errors + warnings only (was 6, info) */
 module_param(dpu_fence_log_level, int, 0644);
-int dpu_dma_buf_log_level = 6;
+int dpu_dma_buf_log_level = 4; /* errors + warnings only (was 6, info) */
 module_param(dpu_dma_buf_log_level, int, 0644);
 int decon_systrace_enable;
 unsigned int decon_trivial;
@@ -372,7 +375,7 @@ static void decon_free_unused_buf(struct decon_device *decon,
 	decon_info("%s, win[%d]plane[%d]\n", __func__, win, plane);
 
 	if (!IS_ERR_OR_NULL(dma->attachment) && !IS_ERR_OR_NULL(dma->sg_table))
-		dma_buf_unmap_attachment(dma->attachment,
+		dma_buf_unmap_attachment_unlocked(dma->attachment,
 				dma->sg_table, DMA_TO_DEVICE);
 	if (dma->dma_buf && !IS_ERR_OR_NULL(dma->attachment))
 		dma_buf_detach(dma->dma_buf, dma->attachment);
@@ -393,7 +396,7 @@ static void decon_free_dma_buf(struct decon_device *decon,
 		dma->fence = NULL;
 	}
 	if (!IS_ERR_OR_NULL(dma->attachment) && !IS_ERR_OR_NULL(dma->sg_table))
-		dma_buf_unmap_attachment(dma->attachment, dma->sg_table,
+		dma_buf_unmap_attachment_unlocked(dma->attachment, dma->sg_table,
 				DMA_TO_DEVICE);
 	if (dma->dma_buf && !IS_ERR_OR_NULL(dma->attachment))
 		dma_buf_detach(dma->dma_buf, dma->attachment);
@@ -541,6 +544,22 @@ int decon_tui_protection(bool tui_en)
 	return ret;
 }
 
+/*
+ * v4l2_subdev_call() of 6.12 keeps its own on/off flag for .s_stream and drops
+ * a call that does not change it. That flag knows nothing of the bootloader's
+ * screen, which dsim_probe() takes over, nor of the DOZE and ULPS ioctls, so
+ * the first screen-off would be dropped. dsim_enable() and dsim_disable()
+ * check the real state themselves: call them directly, as 5.10 did.
+ */
+static int decon_out_sd_s_stream(struct v4l2_subdev *sd, int enable)
+{
+	if (!sd)
+		return -ENODEV;
+	if (!sd->ops->video || !sd->ops->video->s_stream)
+		return -ENOIOCTLCMD;
+	return sd->ops->video->s_stream(sd, enable);
+}
+
 int decon_set_out_sd_state(struct decon_device *decon, enum decon_state state)
 {
 	int i, ret = 0;
@@ -557,7 +576,7 @@ int decon_set_out_sd_state(struct decon_device *decon, enum decon_state state)
 				decon_state_names[prev_state],
 				decon_state_names[state], i);
 		if (state == DECON_STATE_OFF) {
-			ret = v4l2_subdev_call(decon->out_sd[i], video, s_stream, 0);
+			ret = decon_out_sd_s_stream(decon->out_sd[i], 0);
 			if (ret) {
 				decon_err("stopping stream failed for %s\n",
 						decon->out_sd[i]->name);
@@ -582,7 +601,7 @@ int decon_set_out_sd_state(struct decon_device *decon, enum decon_state state)
 					goto err;
 				}
 			} else {
-				ret = v4l2_subdev_call(decon->out_sd[i], video, s_stream, 1);
+				ret = decon_out_sd_s_stream(decon->out_sd[i], 1);
 				if (ret) {
 					decon_err("starting stream failed for %s\n",
 							decon->out_sd[i]->name);
@@ -1472,10 +1491,10 @@ static unsigned int decon_map_ion_handle(struct decon_device *decon,
 		goto err_buf_map_attach;
 	}
 
-	dma->sg_table = dma_buf_map_attachment(dma->attachment,
+	dma->sg_table = dma_buf_map_attachment_unlocked(dma->attachment,
 			DMA_TO_DEVICE);
 	if (IS_ERR_OR_NULL(dma->sg_table)) {
-		decon_err("dma_buf_map_attachment() failed: %ld\n",
+		decon_err("dma_buf_map_attachment_unlocked() failed: %ld\n",
 				PTR_ERR(dma->sg_table));
 		goto err_buf_map_attachment;
 	}
@@ -1870,7 +1889,7 @@ static void decon_dump_afbc_handle(struct decon_device *decon,
 				dma_bufs[win_id][0].dma_buf;
 			decon_info("DMA%d(WIN%d): dmabuf=0x%p\n",
 				DPU_CH2DMA(i), win_id, decon->d.dmabuf[win_id][0]);
-			v_addr = dma_buf_vmap(dma_bufs[win_id][0].dma_buf);
+			v_addr = samsung_dma_buf_vmap(dma_bufs[win_id][0].dma_buf);
 			if (IS_ERR_OR_NULL(v_addr)) {
 				decon_err("%s: failed to map afbc buffer\n",
 						__func__);
@@ -2073,9 +2092,8 @@ static void decon_acquire_old_bufs(struct decon_device *decon,
 {
 	int i, j;
 
-	for (i = 0; i < decon->dt.max_win; i++) {
-		for (j = 0; j < MAX_PLANE_CNT; ++j)
-			memset(&dma_bufs[i][j], 0, sizeof(struct decon_dma_buf_data));
+	for (i = 0; i < min_t(int, decon->dt.max_win, MAX_DECON_WIN); i++) {
+		memset(dma_bufs[i], 0, sizeof(dma_bufs[i]));
 		plane_cnt[i] = 0;
 	}
 
@@ -2195,7 +2213,7 @@ static int decon_set_hdr_info(struct decon_device *decon,
 		decon_err("hdr metadata address is NULL\n");
 		return -EINVAL;
 	}
-	video_meta = (struct exynos_video_meta *)dma_buf_vmap(
+	video_meta = (struct exynos_video_meta *)samsung_dma_buf_vmap(
 			regs->dma_buf_data[win_num][mp_idx].dma_buf);
 	if (IS_ERR_OR_NULL(video_meta)) {
 		decon_err("Failed to get virtual address (err %pK)\n", video_meta);
@@ -2210,7 +2228,7 @@ static int decon_set_hdr_info(struct decon_device *decon,
 	 * Also current hdr_static_info is not copied.
 	 */
 	if (hdr_cmp == 0) {
-		dma_buf_vunmap(regs->dma_buf_data[win_num][mp_idx].dma_buf, video_meta);
+		samsung_dma_buf_vunmap(regs->dma_buf_data[win_num][mp_idx].dma_buf, video_meta);
 		return 0;
 	}
 #if defined(CONFIG_EXYNOS_DISPLAYPORT)
@@ -2223,7 +2241,7 @@ static int decon_set_hdr_info(struct decon_device *decon,
 	memcpy(&decon->prev_hdr_info,
 			&video_meta->shdr_static_info,
 			sizeof(struct exynos_hdr_static_info));
-	dma_buf_vunmap(regs->dma_buf_data[win_num][mp_idx].dma_buf, video_meta);
+	samsung_dma_buf_vunmap(regs->dma_buf_data[win_num][mp_idx].dma_buf, video_meta);
 
 	return 0;
 
@@ -2234,7 +2252,7 @@ err_hdr_io:
 	 */
 	decon_err("hdr metadata info subdev call is failed\n");
 
-	dma_buf_vunmap(regs->dma_buf_data[win_num][mp_idx].dma_buf, video_meta);
+	samsung_dma_buf_vunmap(regs->dma_buf_data[win_num][mp_idx].dma_buf, video_meta);
 
 	return -EFAULT;
 #endif
@@ -3916,9 +3934,9 @@ static int decon_fb_alloc_memory(struct decon_device *decon, struct decon_win *w
                 pr_err("failed to allocate test buffer memory\n");
                 return PTR_ERR(buf);
         }
-	vaddr = dma_buf_vmap(buf);
+	vaddr = samsung_dma_buf_vmap(buf);
 	if (IS_ERR_OR_NULL(vaddr)) {
-		dev_err(decon->dev, "dma_buf_vmap() failed\n");
+		dev_err(decon->dev, "samsung_dma_buf_vmap() failed\n");
 		goto err_map;
 	}
 
@@ -3926,7 +3944,7 @@ static int decon_fb_alloc_memory(struct decon_device *decon, struct decon_win *w
 
 	fbi->screen_base = vaddr;
 
-	dma_buf_vunmap(buf, vaddr);
+	samsung_dma_buf_vunmap(buf, vaddr);
 
 	fbi->screen_base = NULL;
 
@@ -4005,9 +4023,9 @@ static int decon_fb_test_alloc_memory(struct decon_device *decon, u32 size)
                 return PTR_ERR(buf);
 	}
 
-	vaddr = dma_buf_vmap(buf);
+	vaddr = samsung_dma_buf_vmap(buf);
 	if (IS_ERR_OR_NULL(vaddr)) {
-		dev_err(decon->dev, "dma_buf_vmap() failed\n");
+		dev_err(decon->dev, "samsung_dma_buf_vmap() failed\n");
 		goto err_map;
 	}
 
@@ -4015,7 +4033,7 @@ static int decon_fb_test_alloc_memory(struct decon_device *decon, u32 size)
 
 	fbi->screen_base = vaddr;
 
-	dma_buf_vunmap(buf, vaddr);
+	samsung_dma_buf_vunmap(buf, vaddr);
 	fbi->screen_base = NULL;
 
 	if (decon->dt.out_type == DECON_OUT_DP) {
@@ -4116,7 +4134,7 @@ static int decon_acquire_window(struct decon_device *decon, int idx)
 	fbinfo->var.height	= lcd_info->height;
 	fbinfo->var.yres_virtual = lcd_info->yres * 2;
 	fbinfo->fbops		= &decon_fb_ops;
-	fbinfo->flags		= FBINFO_FLAG_DEFAULT;
+	fbinfo->flags		= 0;
 	fbinfo->pseudo_palette  = &win->pseudo_palette;
 	/* 'divide by 8' means converting bit to byte number */
 	fbinfo->fix.line_length = fbinfo->var.xres * fbinfo->var.bits_per_pixel / 8;
@@ -4154,6 +4172,9 @@ static int decon_acquire_windows(struct decon_device *decon)
 		}
 	}
 
+	/* simplefb shows the bootloader's picture until here */
+	aperture_remove_all_conflicting_devices("decon");
+
 	ret = register_framebuffer(decon->win[decon->dt.dft_win]->fbinfo);
 	if (ret) {
 		decon_err("failed to register framebuffer\n");
@@ -4162,6 +4183,18 @@ static int decon_acquire_windows(struct decon_device *decon)
 
 	return 0;
 }
+
+/* registered_fb[] is private to fbdev in 6.12 */
+struct fb_info *decon_get_fbinfo(void)
+{
+	struct decon_device *decon = get_decon_drvdata(0);
+
+	if (!decon || !decon->win[decon->dt.dft_win])
+		return NULL;
+
+	return decon->win[decon->dt.dft_win]->fbinfo;
+}
+EXPORT_SYMBOL(decon_get_fbinfo);
 
 static void decon_parse_dt(struct decon_device *decon)
 {
@@ -4319,6 +4352,7 @@ static int decon_init_resources(struct decon_device *decon,
 	decon->res.ss_regs = dpu_get_sysreg_addr();
 	if (IS_ERR_OR_NULL(decon->res.ss_regs)) {
 		decon_err("failed to get sysreg addr\n");
+		ret = -EINVAL;
 		goto err;
 	}
 
@@ -4565,6 +4599,26 @@ decon_init_done:
 }
 
 /* --------- DRIVER INITIALIZATION ---------- */
+static bool decon_subdevs_ready(struct decon_device *decon)
+{
+	struct dsim_device *dsim;
+	int i;
+
+	if (!bts_ready())
+		return false;
+
+	for (i = 0; i < min_t(int, decon->dt.dpp_cnt, SOC_DPP_CNT); i++)
+		if (!get_dpp_drvdata(i))
+			return false;
+
+	if (decon->dt.out_type != DECON_OUT_DSI)
+		return true;
+
+	dsim = get_dsim_drvdata(decon->dt.out_idx[0]);
+
+	return dsim && smp_load_acquire(&dsim->probed);
+}
+
 static int decon_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -4585,6 +4639,12 @@ static int decon_probe(struct platform_device *pdev)
 
 	decon->dev = dev;
 	decon_parse_dt(decon);
+
+	/* 5.10 loads the modules in order, a built-in DECON may come too early */
+	if (!decon_subdevs_ready(decon)) {
+		ret = -EPROBE_DEFER;
+		goto err;
+	}
 
 	decon_drvdata[decon->id] = decon;
 
@@ -4742,13 +4802,12 @@ err_fsync:
 err_vsync:
 	iounmap(decon->res.ss_regs);
 err_res:
-	kfree(decon);
+	decon_drvdata[decon->id] = NULL;
 err:
-	decon_err("decon probe fail");
-	return ret;
+	return dev_err_probe(dev, ret, "decon probe fail\n");
 }
 
-static int decon_remove(struct platform_device *pdev)
+static void decon_remove(struct platform_device *pdev)
 {
 	struct decon_device *decon = platform_get_drvdata(pdev);
 	int i;
@@ -4757,7 +4816,7 @@ static int decon_remove(struct platform_device *pdev)
 
 	pm_runtime_disable(&pdev->dev);
 	decon_put_clocks(decon);
-	unregister_framebuffer(decon->win[0]->fbinfo);
+	unregister_framebuffer(decon->win[decon->dt.dft_win]->fbinfo);
 
 	if (decon->up.thread)
 		kthread_stop(decon->up.thread);
@@ -4769,7 +4828,6 @@ static int decon_remove(struct platform_device *pdev)
 	kfree(decon->d.event_log);
 
 	decon_info("remove sucessful\n");
-	return 0;
 }
 
 static void decon_shutdown(struct platform_device *pdev)

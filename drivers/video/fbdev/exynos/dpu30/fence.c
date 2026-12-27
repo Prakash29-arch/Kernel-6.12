@@ -26,7 +26,7 @@ void decon_create_timeline(struct decon_device *decon, char *name)
 {
 	decon->fence.context = dma_fence_context_alloc(1);
 	spin_lock_init(&decon->fence.lock);
-	strlcpy(decon->fence.name, name, sizeof(decon->fence.name));
+	strscpy(decon->fence.name, name, sizeof(decon->fence.name));
 }
 
 static int decon_get_valid_fd(void)
@@ -162,7 +162,10 @@ int decon_create_fence(struct decon_device *decon, struct sync_file **sync_file)
 	fd = decon_get_valid_fd();
 	if (fd < 0) {
 		decon_err("%s: failed to get unused fd\n", __func__);
+		/* drops the last reference to the fence */
 		fput((*sync_file)->file);
+		*sync_file = NULL;
+		return fd;
 	}
 
 	dpu_save_fence_info(fd, fence, &retire);

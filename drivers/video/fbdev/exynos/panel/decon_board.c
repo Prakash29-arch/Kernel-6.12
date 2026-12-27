@@ -7,13 +7,16 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/platform_device.h>
+#include <linux/pinctrl/consumer.h>
+#include <linux/sched/clock.h>
 #include <linux/blkdev.h>
 #include <linux/ctype.h>
 #include <linux/delay.h>
 #include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/of.h>
-#include <linux/of_gpio.h>
+#include <linux/of_gpio_legacy.h>
 #include <linux/of_platform.h>
 #include <linux/regulator/consumer.h>
 #include <linux/regulator/driver.h>
@@ -381,7 +384,7 @@ struct regulator_bulk_data *find_regulator_in_regulator_list(const char *name)
 		}
 	}
 
-	dbg_info("(%s) need to get.\n", __func__, __LINE__, name);
+	dbg_info("(%s) need to get.\n", name);
 
 	return NULL;
 }

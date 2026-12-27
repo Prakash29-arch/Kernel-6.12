@@ -1,7 +1,5 @@
 config EXYNOS_DPU30
 	tristate "Samsung Exynos Display Sub-system (DPP, DECON, MIPI, DISPLAYPORT)"
-	select EXYNOS_IOMMU
-	select MEDIA_CAMERA_SUPPORT
 	select PHY_EXYNOS_MIPI_DSIM
 	depends on FB
 
@@ -17,13 +15,6 @@ config EXYNOS_MIPI_DSIM
 	default y
 	help
 	  Enable MIPI-DSI driver.
-
-config EXYNOS_DISPLAYPORT
-	bool "Samsung Exynos DISPLAYPORT driver"
-	depends on EXYNOS_DPU30
-	default n
-	help
-	  Enable DISPLAYPORT driver.
 
 config EXYNOS_WINDOW_UPDATE
         bool "Support Window Update Mode"

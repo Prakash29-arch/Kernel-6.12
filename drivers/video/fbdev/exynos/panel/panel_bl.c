@@ -923,7 +923,12 @@ int panel_bl_probe(struct panel_device *panel)
 	int ret = 0;
 	struct panel_bl_device *panel_bl = &panel->panel_bl;
 
-	mutex_lock(&panel_bl->lock);
+	/*
+	 * fb_blank() takes this lock below the fb notifier lock, and registering
+	 * takes them the other way round. The backlight is registered once, and
+	 * the notifier can not reach it before that, so they never meet.
+	 */
+	mutex_lock_nested(&panel_bl->lock, SINGLE_DEPTH_NESTING);
 	if (!panel_bl->bd) {
 		panel_bl->bd = backlight_device_register("panel", panel->dev, panel_bl,
 				&panel_backlight_ops, NULL);

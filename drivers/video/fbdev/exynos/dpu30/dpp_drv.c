@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
 */
 
+#include <linux/platform_device.h>
 #include <linux/module.h>
 #include <linux/clk-provider.h>
 #include <linux/clk.h>
@@ -21,7 +22,7 @@
 #include "decon.h"
 #include "format.h"
 
-int dpp_log_level = 6;
+int dpp_log_level = 4; /* errors + warnings only (was 6, info) */
 
 struct dpp_device *dpp_drvdata[SOC_DPP_CNT];
 
@@ -625,7 +626,12 @@ static long dpp_subdev_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg
                         ret = -EINVAL;
                         break;
                 }
-		dpp->dpp_config = (struct dpp_config *)arg;
+		/*
+		 * The caller's structure is on its stack, but the irq and the
+		 * op_timer handlers read it later: keep a copy.
+		 */
+		dpp->dpp_config_copy = *(struct dpp_config *)arg;
+		dpp->dpp_config = &dpp->dpp_config_copy;
 		ret = dpp_set_config(dpp);
 		if (ret)
 			dpp_err("failed to configure dpp%d\n", dpp->id);
@@ -965,6 +971,7 @@ irq_end:
 static int dpp_init_resources(struct dpp_device *dpp, struct platform_device *pdev)
 {
 	struct resource *res;
+	int irq;
 	int ret;
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
@@ -976,7 +983,7 @@ static int dpp_init_resources(struct dpp_device *dpp, struct platform_device *pd
 			(u32)res->start, (u32)res->end);
 
 	dpp->res.dma_regs = devm_ioremap_resource(dpp->dev, res);
-	if (!dpp->res.dma_regs) {
+	if (IS_ERR(dpp->res.dma_regs)) {
 		dpp_err("failed to remap DPU_DMA SFR region\n");
 		return -EINVAL;
 	}
@@ -992,7 +999,7 @@ static int dpp_init_resources(struct dpp_device *dpp, struct platform_device *pd
 				(u32)res->start, (u32)res->end);
 
 		dpp->res.dma_com_regs = devm_ioremap_resource(dpp->dev, res);
-		if (!dpp->res.dma_com_regs) {
+		if (IS_ERR(dpp->res.dma_com_regs)) {
 			dpp_err("failed to remap DPU_DMA COMMON SFR region\n");
 			return -EINVAL;
 		}
@@ -1007,7 +1014,7 @@ static int dpp_init_resources(struct dpp_device *dpp, struct platform_device *pd
 					(u32)res->start, (u32)res->end);
 
 			dpp->res.hdr_regs = devm_ioremap_resource(dpp->dev, res);
-			if (!dpp->res.hdr_regs) {
+			if (IS_ERR(dpp->res.hdr_regs)) {
 				dpp_err("failed to remap WCG/HDR SFR region\n");
 				return -EINVAL;
 			}
@@ -1024,22 +1031,22 @@ static int dpp_init_resources(struct dpp_device *dpp, struct platform_device *pd
 					(u32)res->start, (u32)res->end);
 
 			dpp->res.hdr_regs = devm_ioremap_resource(dpp->dev, res);
-			if (!dpp->res.hdr_regs) {
+			if (IS_ERR(dpp->res.hdr_regs)) {
 				dpp_err("failed to remap WCG/HDR SFR region\n");
 				return -EINVAL;
 			}
 		}
 	}
 
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	if (!res) {
+	irq = platform_get_irq(pdev, 0);
+	if (irq < 0) {
 		dpp_err("failed to get dpu dma irq resource\n");
-		return -ENOENT;
+		return irq;
 	}
-	dpp_info("dma irq no = %lld\n", res->start);
+	dpp_info("dma irq no = %d\n", irq);
 
-	dpp->res.dma_irq = res->start;
-	ret = devm_request_irq(dpp->dev, res->start, dma_irq_handler, 0,
+	dpp->res.dma_irq = irq;
+	ret = devm_request_irq(dpp->dev, irq, dma_irq_handler, 0,
 			pdev->name, dpp);
 	if (ret) {
 		dpp_err("failed to install DPU DMA irq\n");
@@ -1058,7 +1065,7 @@ static int dpp_init_resources(struct dpp_device *dpp, struct platform_device *pd
 				(u32)res->start, (u32)res->end);
 
 		dpp->res.regs = devm_ioremap_resource(dpp->dev, res);
-		if (!dpp->res.regs) {
+		if (IS_ERR(dpp->res.regs)) {
 			dpp_err("failed to remap DPP SFR region\n");
 			return -EINVAL;
 		}
@@ -1066,15 +1073,15 @@ static int dpp_init_resources(struct dpp_device *dpp, struct platform_device *pd
 
 
 	if (test_bit(DPP_ATTR_DPP, &dpp->attr)) {
-		res = platform_get_resource(pdev, IORESOURCE_IRQ, 1);
-		if (!res) {
+		irq = platform_get_irq(pdev, 1);
+		if (irq < 0) {
 			dpp_err("failed to get dpp irq resource\n");
-			return -ENOENT;
+			return irq;
 		}
-		dpp_info("dpp irq no = %lld\n", res->start);
+		dpp_info("dpp irq no = %d\n", irq);
 
-		dpp->res.irq = res->start;
-		ret = devm_request_irq(dpp->dev, res->start, dpp_irq_handler, 0,
+		dpp->res.irq = irq;
+		ret = devm_request_irq(dpp->dev, irq, dpp_irq_handler, 0,
 				pdev->name, dpp);
 		if (ret) {
 			dpp_err("failed to install DPP irq\n");
@@ -1152,15 +1159,14 @@ static int dpp_probe(struct platform_device *pdev)
 	return 0;
 
 err_clk:
-	kfree(dpp);
+	dpp_drvdata[dpp->id] = NULL;
 err:
 	return ret;
 }
 
-static int dpp_remove(struct platform_device *pdev)
+static void dpp_remove(struct platform_device *pdev)
 {
 	dpp_info("%s driver unloaded\n", pdev->name);
-	return 0;
 }
 
 static int dpp_runtime_suspend(struct device *dev)
