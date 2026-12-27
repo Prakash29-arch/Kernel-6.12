@@ -61,7 +61,7 @@
 #include <linux/blkdev.h>
 #include <linux/swap.h> /* for mark_page_accessed() */
 #include <asm/current.h>
-#include <asm/unaligned.h>
+#include <linux/unaligned.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
 #include <linux/aio.h>
 #endif
@@ -113,7 +113,7 @@ static inline int wbc_to_write_flags(struct writeback_control *wbc)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0)
 static inline void __sdfat_write_submit_bio_2(int flags, struct bio *bio)
 {
-	bio_set_op_attrs(bio, REQ_OP_WRITE, flags);
+	bio->bi_opf = REQ_OP_WRITE | flags;
 	submit_bio(bio);
 }
 #else /* LINUX_VERSION_CODE < KERNEL_VERSION(4,8,0) */
@@ -277,7 +277,7 @@ static void __page_write_endio(struct page *page, int err)
 		struct address_space *mapping;
 
 		SetPageError(page);
-		mapping = page_mapping(page);
+		mapping = folio_mapping(page_folio(page));
 		if (mapping)
 			mapping_set_error(mapping, err);
 	}
@@ -449,9 +449,10 @@ static void clean_buffers(struct page *page, unsigned int first_unmapped)
 		try_to_free_buffers(page_folio(page));
 }
 
-static int sdfat_mpage_writepage(struct page *page,
+static int sdfat_mpage_writepage(struct folio *folio,
 		struct writeback_control *wbc, void *data)
 {
+	struct page *page = &folio->page;
 	struct mpage_data *mpd = data;
 	struct bio *bio = mpd->bio;
 	struct address_space *mapping = page->mapping;

@@ -81,8 +81,7 @@ s32 bdev_close_dev(struct super_block *sb)
 
 static inline s32 block_device_ejected(struct super_block *sb)
 {
-	struct inode *bd_inode = sb->s_bdev->bd_inode;
-	struct backing_dev_info *bdi = inode_to_bdi(bd_inode);
+	struct backing_dev_info *bdi = sb->s_bdev->bd_disk->bdi;
 
 	return (bdi->dev == NULL);
 }

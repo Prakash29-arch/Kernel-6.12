@@ -110,6 +110,7 @@
 
 #ifdef CONFIG_IO_RECORD
 #include <linux/io_record.h>
+#include <linux/delayacct.h>
 #endif
 
 /* NOTE:
@@ -517,6 +518,68 @@ static int proc_pid_stack(struct seq_file *m, struct pid_namespace *ns,
 	kfree(entries);
 
 	return err;
+}
+#endif
+
+#ifdef CONFIG_IO_RECORD
+static u64 task_blkio_nsecs(struct task_struct *task)
+{
+	u64 ret = 0;
+#ifdef CONFIG_TASK_DELAY_ACCT
+	unsigned long flags;
+
+	if (!task->delays)
+		return 0;
+
+	raw_spin_lock_irqsave(&task->delays->lock, flags);
+	ret = task->delays->blkio_delay + task->delays->swapin_delay;
+	raw_spin_unlock_irqrestore(&task->delays->lock, flags);
+#endif
+	return ret;
+}
+
+/* bytes read, bytes read from the device, and time spent waiting for it */
+static int proc_pid_ioinfo(struct seq_file *m, struct pid_namespace *ns,
+			   struct pid *pid, struct task_struct *task)
+{
+	struct task_io_accounting acct = task->ioac;
+	unsigned long flags;
+	int result;
+
+	result = down_read_killable(&task->signal->exec_update_lock);
+	if (result)
+		return result;
+
+	if (!ptrace_may_access(task, PTRACE_MODE_READ_FSCREDS)) {
+		result = -EACCES;
+		goto out_unlock;
+	}
+
+	if (lock_task_sighand(task, &flags)) {
+		struct task_struct *t;
+
+		acct = task->signal->ioac;
+		__for_each_thread(task->signal, t)
+			task_io_accounting_add(&acct, &t->ioac);
+
+		unlock_task_sighand(task, &flags);
+	}
+
+#ifdef CONFIG_TASK_XACCT
+	seq_printf(m, "%llu\n", (unsigned long long)acct.rchar);
+#else
+	seq_puts(m, "0\n");
+#endif
+#ifdef CONFIG_TASK_IO_ACCOUNTING
+	seq_printf(m, "%llu\n", (unsigned long long)acct.read_bytes);
+#else
+	seq_puts(m, "0\n");
+#endif
+	seq_printf(m, "%llu\n", (unsigned long long)task_blkio_nsecs(task));
+
+out_unlock:
+	up_read(&task->signal->exec_update_lock);
+	return result;
 }
 #endif
 
@@ -3485,9 +3548,11 @@ static const struct pid_entry tgid_base_stuff[] = {
 	REG("cmdline",    S_IRUGO, proc_pid_cmdline_ops),
 	ONE("stat",       S_IRUGO, proc_tgid_stat),
 	ONE("statm",      S_IRUGO, proc_pid_statm),
+	ONE("statlmkd",	S_IRUGO, proc_pid_statlmkd),
 	REG("maps",       S_IRUGO, proc_pid_maps_operations),
 #ifdef CONFIG_IO_RECORD
 	REG("filemap_list", 0444, proc_pid_filemap_list_ops),
+	ONE("ioinfo",	S_IRUGO, proc_pid_ioinfo),
 	REG("io_record_control", 0666, proc_pid_io_record_ops),
 #endif
 #ifdef CONFIG_NUMA
@@ -3844,6 +3909,7 @@ static const struct pid_entry tid_base_stuff[] = {
 	REG("cmdline",   S_IRUGO, proc_pid_cmdline_ops),
 	ONE("stat",      S_IRUGO, proc_tid_stat),
 	ONE("statm",     S_IRUGO, proc_pid_statm),
+	ONE("statlmkd",	S_IRUGO, proc_pid_statlmkd),
 	REG("maps",      S_IRUGO, proc_pid_maps_operations),
 #ifdef CONFIG_PROC_CHILDREN
 	REG("children",  S_IRUGO, proc_tid_children_operations),

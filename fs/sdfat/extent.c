@@ -72,7 +72,7 @@ s32 extent_cache_init(void)
 {
 	extent_cache_cachep = kmem_cache_create("sdfat_extent_cache",
 				sizeof(struct extent_cache),
-				0, SLAB_RECLAIM_ACCOUNT|SLAB_MEM_SPREAD,
+				0, SLAB_RECLAIM_ACCOUNT,
 				init_once);
 	if (!extent_cache_cachep)
 		return -ENOMEM;

@@ -281,30 +281,52 @@ static inline int is_exception(char *comm)
 	return 0;
 }
 
-static inline void sys_umount_trace_print(struct mount *mnt, int flags)
+/* What the message needs, copied while the mount is still referenced */
+struct sys_umount_trace {
+	char id[sizeof_field(struct super_block, s_id)];
+	unsigned long magic;
+	dev_t dev;
+	int mnt_flags;
+};
+
+static inline void sys_umount_trace_save(struct sys_umount_trace *t,
+					 struct mount *mnt)
 {
 	struct super_block *sb = mnt->mnt.mnt_sb;
-	int mnt_flags = mnt->mnt.mnt_flags;
+
+	strscpy(t->id, sb->s_id, sizeof(t->id));
+	t->magic = sb->s_magic;
+	t->dev = sb->s_bdev ? sb->s_bdev->bd_dev : 0;
+	t->mnt_flags = mnt->mnt.mnt_flags;
+}
+
+static inline void sys_umount_trace_print(const struct sys_umount_trace *t,
+					  int flags)
+{
 
 #ifndef NTFS3_SUPER_MAGIC
 #define NTFS3_SUPER_MAGIC       (0x7366746EUL)
 #endif /* NTFS3_SUPER_MAGIC */
 	/* We don`t want to see what zygote`s umount */
-	if (((sb->s_magic == MSDOS_SUPER_MAGIC) ||
-		(sb->s_magic == EXFAT_SUPER_MAGIC) ||
-		(sb->s_magic == NTFS3_SUPER_MAGIC)) &&
+	if (((t->magic == MSDOS_SUPER_MAGIC) ||
+		(t->magic == EXFAT_SUPER_MAGIC) ||
+		(t->magic == NTFS3_SUPER_MAGIC)) &&
 		((current_uid().val == 0) && !is_exception(current->comm))) {
-		struct block_device *bdev = sb->s_bdev;
-		dev_t bd_dev = bdev ? bdev->bd_dev : 0;
-
 		ST_LOG("[SYS](%s[%d:%d]): umount(mf:0x%x, f:0x%x, %s)\n",
-			sb->s_id, MAJOR(bd_dev), MINOR(bd_dev), mnt_flags,
+			t->id, MAJOR(t->dev), MINOR(t->dev), t->mnt_flags,
 			flags, umount_exit_str[sys_umount_trace_status]);
 	}
 }
 #else
-static inline void sys_umount_trace_print(__always_unused struct mount *mnt,
-		__always_unused int flags)
+struct sys_umount_trace { };
+
+static inline void sys_umount_trace_save(struct sys_umount_trace *t,
+					 struct mount *mnt)
+{
+}
+
+static inline void sys_umount_trace_print(const struct sys_umount_trace *t,
+					  int flags)
 {
 }
 #endif
@@ -2107,17 +2129,21 @@ static int can_umount(const struct path *path, int flags)
 int path_umount(struct path *path, int flags)
 {
 	struct mount *mnt = real_mount(path->mnt);
+	struct sys_umount_trace trace;
 	int ret;
 
 	ret = can_umount(path, flags);
 	if (!ret)
 		ret = do_umount(mnt, flags);
 
+	/* the mount and its super block can be gone after mntput */
+	sys_umount_trace_save(&trace, mnt);
+
 	/* we mustn't call path_put() as that would clear mnt_expiry_mark */
 	dput(path->dentry);
 	mntput_no_expire(mnt);
 	if (!ret)
-		sys_umount_trace_print(mnt, flags);
+		sys_umount_trace_print(&trace, flags);
 	return ret;
 }
 

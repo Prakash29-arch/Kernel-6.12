@@ -1373,6 +1373,13 @@ show_pad:
 	return 0;
 }
 
+static void smaps_rollup_gather(struct vm_area_struct *vma,
+		struct mem_size_stats *mss, unsigned long start)
+{
+
+	smap_gather_stats(vma, mss, start);
+}
+
 static int show_smaps_rollup(struct seq_file *m, void *v)
 {
 	struct proc_maps_private *priv = m->private;
@@ -1405,7 +1412,7 @@ static int show_smaps_rollup(struct seq_file *m, void *v)
 
 	vma_start = vma->vm_start;
 	do {
-		smap_gather_stats(vma, &mss, 0);
+		smaps_rollup_gather(vma, &mss, 0);
 		last_vma_end = vma->vm_end;
 
 		/*
@@ -1471,14 +1478,14 @@ static int show_smaps_rollup(struct seq_file *m, void *v)
 
 			/* Case 1 and 2 above */
 			if (vma->vm_start >= last_vma_end) {
-				smap_gather_stats(vma, &mss, 0);
+				smaps_rollup_gather(vma, &mss, 0);
 				last_vma_end = vma->vm_end;
 				continue;
 			}
 
 			/* Case 4 above */
 			if (vma->vm_end > last_vma_end) {
-				smap_gather_stats(vma, &mss, last_vma_end);
+				smaps_rollup_gather(vma, &mss, last_vma_end);
 				last_vma_end = vma->vm_end;
 			}
 		}

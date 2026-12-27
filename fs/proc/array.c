@@ -682,6 +682,29 @@ int proc_tgid_stat(struct seq_file *m, struct pid_namespace *ns,
 	return do_task_stat(m, ns, pid, task, 1);
 }
 
+/* size, resident and swapped pages in one read, for lmkd */
+int proc_pid_statlmkd(struct seq_file *m, struct pid_namespace *ns,
+			struct pid *pid, struct task_struct *task)
+{
+	struct mm_struct *mm = get_task_mm(task);
+
+	if (mm) {
+		unsigned long size = mm->total_vm;
+		unsigned long resident = get_mm_rss(mm);
+		unsigned long swapresident = get_mm_counter(mm, MM_SWAPENTS);
+
+		mmput(mm);
+
+		seq_put_decimal_ull(m, "", size);
+		seq_put_decimal_ull(m, " ", resident);
+		seq_put_decimal_ull(m, " ", swapresident);
+		seq_putc(m, '\n');
+	} else {
+		seq_write(m, "0 0 0\n", 6);
+	}
+	return 0;
+}
+
 int proc_pid_statm(struct seq_file *m, struct pid_namespace *ns,
 			struct pid *pid, struct task_struct *task)
 {

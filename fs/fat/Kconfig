@@ -129,3 +129,8 @@ config FAT_KUNIT_TEST
 	  to the KUnit documentation in Documentation/dev-tools/kunit
 
 	  If unsure, say N
+
+config FAT_SUPPORT_STLOG
+	bool "Enable storage log"
+	default y
+	depends on FAT_FS && PROC_STLOG

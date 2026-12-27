@@ -36,7 +36,7 @@
 #include "sdfat.h"
 #include "core.h"
 #include <asm/byteorder.h>
-#include <asm/unaligned.h>
+#include <linux/unaligned.h>
 
 /*----------------------------------------------------------------------*/
 /*  Constant & Macro Definitions                                        */
@@ -1362,7 +1362,7 @@ s32 mount_fat16(struct super_block *sb, pbr_t *p_pbr)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
 static u8 bdev_get_partno(struct block_device *bdev)
 {
-	return bdev->bd_partno;
+	return bdev_partno(bdev);
 }
 #else
 static struct block_device *bdev_whole(struct block_device *bdev)

@@ -53,7 +53,7 @@
 #include <linux/swap.h> /* for mark_page_accessed() */
 #include <linux/vmalloc.h>
 #include <asm/current.h>
-#include <asm/unaligned.h>
+#include <linux/unaligned.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 16, 0)
 #include <linux/iversion.h>
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
@@ -149,7 +149,7 @@ static int __sdfat_cmpi(const struct dentry *dentry, unsigned int len,
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
 static void sdfat_setattr_copy(struct inode *inode, struct iattr *attr)
 {
-	setattr_copy(&init_user_ns, inode, attr);
+	setattr_copy(&nop_mnt_idmap, inode, attr);
 }
 #else
 static void sdfat_setattr_copy(struct inode *inode, struct iattr *attr)
@@ -421,7 +421,7 @@ get_new:
 	if (!memcmp(nb->sfn, DOS_CUR_DIR_NAME, DOS_NAME_LENGTH)) {
 		inum = inode->i_ino;
 	} else if (!memcmp(nb->sfn, DOS_PAR_DIR_NAME, DOS_NAME_LENGTH)) {
-		inum = parent_ino(filp->f_path.dentry);
+		inum = d_parent_ino(filp->f_path.dentry);
 	} else {
 		loff_t i_pos = ((loff_t) SDFAT_I(inode)->fid.start_clu << 32) |
 			((SDFAT_I(inode)->fid.rwoffset-1) & 0xffffffff);
@@ -948,13 +948,13 @@ static u32 sdfat_make_inode_generation(void)
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-static int sdfat_getattr(struct user_namespace *mnt_uerns,
+static int sdfat_getattr(struct mnt_idmap *idmap,
 		const struct path *path, struct kstat *stat,
 		unsigned int request_mask, unsigned int query_flags)
 {
 	struct inode *inode = d_backing_inode(path->dentry);
 
-	generic_fillattr(&init_user_ns, inode, stat);
+	generic_fillattr(&nop_mnt_idmap, request_mask, inode, stat);
 	stat->blksize = SDFAT_SB(inode->i_sb)->fsi.cluster_size;
 	return 0;
 }
@@ -984,10 +984,10 @@ static int sdfat_getattr(struct vfsmount *mnt, struct dentry *dentry, struct kst
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
 static int sdfat_setattr_prepare(struct dentry *dentry, struct iattr *attr)
 {
-	return setattr_prepare(&init_user_ns, dentry, attr);
+	return setattr_prepare(&nop_mnt_idmap, dentry, attr);
 }
 
-static int sdfat_rename(struct user_namespace *mnt_userns,
+static int sdfat_rename(struct mnt_idmap *idmap,
 			struct inode *old_dir, struct dentry *old_dentry,
 			struct inode *new_dir, struct dentry *new_dentry,
 			unsigned int flags)
@@ -1037,7 +1037,7 @@ static int sdfat_rename(struct inode *old_dir, struct dentry *old_dentry,
 
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-static int sdfat_mkdir(struct user_namespace *mnt_userns, struct inode *dir,
+static int sdfat_mkdir(struct mnt_idmap *idmap, struct inode *dir,
 		       struct dentry *dentry, umode_t mode)
 {
 	return __sdfat_mkdir(dir, dentry);
@@ -1248,7 +1248,7 @@ static void *sdfat_follow_link(struct dentry *dentry, struct nameidata *nd)
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-static int sdfat_symlink(struct user_namespace *mnt_userns,
+static int sdfat_symlink(struct mnt_idmap *idmap,
 			   struct inode *dir, struct dentry *dentry,
 			   const char *target)
 {
@@ -1256,7 +1256,7 @@ static int sdfat_symlink(struct user_namespace *mnt_userns,
 }
 
 
-static int sdfat_setattr(struct user_namespace *mnt_userns,
+static int sdfat_setattr(struct mnt_idmap *idmap,
 			   struct dentry *dentry, struct iattr *attr)
 {
 	return __sdfat_setattr(dentry, attr);
@@ -1275,7 +1275,7 @@ static int sdfat_setattr(struct dentry *dentry, struct iattr *attr)
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-static int sdfat_create(struct user_namespace *mnt_userns, struct inode *dir,
+static int sdfat_create(struct mnt_idmap *idmap, struct inode *dir,
 			struct dentry *dentry, umode_t mode, bool excl)
 {
 	return __sdfat_create(dir, dentry);
@@ -2482,7 +2482,7 @@ static void __sdfat_writepage_end_io(struct bio *bio, int err)
 		struct sdfat_sb_info *sbi = SDFAT_SB(sb);
 
 		sbi->stat_n_pages_written++;
-		if (page->mapping->host == sb->s_bdev->bd_inode)
+		if (page->mapping->host == sb->s_bdev->bd_mapping->host)
 			sbi->stat_n_bdev_pages_written++;
 
 		/* 4 MB = 1024 pages => 0.4 sec (approx.)
@@ -2536,11 +2536,13 @@ static int __sdfat_file_fsync(struct file *filp, loff_t start, loff_t end, int d
 }
 
 
+/* sdfat_iterate() writes the inode's fid: it needs the exclusive lock */
+WRAP_DIR_ITER(sdfat_iterate)
 static const struct file_operations sdfat_dir_operations = {
 	.llseek     = generic_file_llseek,
 	.read       = generic_read_dir,
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0)
-	.iterate    = sdfat_iterate,
+	.iterate_shared = shared_sdfat_iterate,
 #else /* LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0) */
 	.readdir    = sdfat_readdir,
 #endif
@@ -2570,7 +2572,9 @@ static int __sdfat_create(struct inode *dir, struct dentry *dentry)
 	__lock_d_revalidate(dentry);
 
 	inode_inc_iversion(dir);
-	dir->i_ctime = dir->i_mtime = dir->i_atime = ts;
+	inode_set_ctime_to_ts(dir, ts);
+	inode_set_mtime_to_ts(dir, ts);
+	inode_set_atime_to_ts(dir, ts);
 	if (IS_DIRSYNC(dir))
 		(void) sdfat_sync_inode(dir);
 	else
@@ -2583,7 +2587,9 @@ static int __sdfat_create(struct inode *dir, struct dentry *dentry)
 		goto out;
 	}
 	inode_inc_iversion(inode);
-	inode->i_mtime = inode->i_atime = inode->i_ctime = ts;
+	inode_set_mtime_to_ts(inode, ts);
+	inode_set_atime_to_ts(inode, ts);
+	inode_set_ctime_to_ts(inode, ts);
 	/* timestamp is already written, so mark_inode_dirty() is unneeded. */
 
 	d_instantiate(dentry, inode);
@@ -2739,14 +2745,16 @@ static int sdfat_unlink(struct inode *dir, struct dentry *dentry)
 	__lock_d_revalidate(dentry);
 
 	inode_inc_iversion(dir);
-	dir->i_mtime = dir->i_atime = ts;
+	inode_set_mtime_to_ts(dir, ts);
+	inode_set_atime_to_ts(dir, ts);
 	if (IS_DIRSYNC(dir))
 		(void) sdfat_sync_inode(dir);
 	else
 		mark_inode_dirty(dir);
 
 	clear_nlink(inode);
-	inode->i_mtime = inode->i_atime = ts;
+	inode_set_mtime_to_ts(inode, ts);
+	inode_set_atime_to_ts(inode, ts);
 	sdfat_detach(inode);
 	dentry->d_time = (unsigned long)inode_peek_iversion(dir);
 out:
@@ -2792,7 +2800,9 @@ static int __sdfat_symlink(struct inode *dir, struct dentry *dentry,
 	__lock_d_revalidate(dentry);
 
 	inode_inc_iversion(dir);
-	dir->i_ctime = dir->i_mtime = dir->i_atime = ts;
+	inode_set_ctime_to_ts(dir, ts);
+	inode_set_mtime_to_ts(dir, ts);
+	inode_set_atime_to_ts(dir, ts);
 	if (IS_DIRSYNC(dir))
 		(void) sdfat_sync_inode(dir);
 	else
@@ -2805,7 +2815,9 @@ static int __sdfat_symlink(struct inode *dir, struct dentry *dentry,
 		goto out;
 	}
 	inode_inc_iversion(inode);
-	inode->i_mtime = inode->i_atime = inode->i_ctime = ts;
+	inode_set_mtime_to_ts(inode, ts);
+	inode_set_atime_to_ts(inode, ts);
+	inode_set_ctime_to_ts(inode, ts);
 	/* timestamp is already written, so mark_inode_dirty() is unneeded. */
 
 	SDFAT_I(inode)->target = kmalloc((len+1), GFP_NOFS);
@@ -2846,7 +2858,9 @@ static int __sdfat_mkdir(struct inode *dir, struct dentry *dentry)
 	__lock_d_revalidate(dentry);
 
 	inode_inc_iversion(dir);
-	dir->i_ctime = dir->i_mtime = dir->i_atime = ts;
+	inode_set_ctime_to_ts(dir, ts);
+	inode_set_mtime_to_ts(dir, ts);
+	inode_set_atime_to_ts(dir, ts);
 	if (IS_DIRSYNC(dir))
 		(void) sdfat_sync_inode(dir);
 	else
@@ -2860,7 +2874,9 @@ static int __sdfat_mkdir(struct inode *dir, struct dentry *dentry)
 		goto out;
 	}
 	inode_inc_iversion(inode);
-	inode->i_mtime = inode->i_atime = inode->i_ctime = ts;
+	inode_set_mtime_to_ts(inode, ts);
+	inode_set_atime_to_ts(inode, ts);
+	inode_set_ctime_to_ts(inode, ts);
 	/* timestamp is already written, so mark_inode_dirty() is unneeded. */
 
 	d_instantiate(dentry, inode);
@@ -2897,7 +2913,8 @@ static int sdfat_rmdir(struct inode *dir, struct dentry *dentry)
 	__lock_d_revalidate(dentry);
 
 	inode_inc_iversion(dir);
-	dir->i_mtime = dir->i_atime = ts;
+	inode_set_mtime_to_ts(dir, ts);
+	inode_set_atime_to_ts(dir, ts);
 	if (IS_DIRSYNC(dir))
 		(void) sdfat_sync_inode(dir);
 	else
@@ -2905,7 +2922,8 @@ static int sdfat_rmdir(struct inode *dir, struct dentry *dentry)
 	drop_nlink(dir);
 
 	clear_nlink(inode);
-	inode->i_mtime = inode->i_atime = ts;
+	inode_set_mtime_to_ts(inode, ts);
+	inode_set_atime_to_ts(inode, ts);
 	sdfat_detach(inode);
 	dentry->d_time = (unsigned long)inode_peek_iversion(dir);
 out:
@@ -2945,7 +2963,9 @@ static int __sdfat_rename(struct inode *old_dir, struct dentry *old_dentry,
 	__lock_d_revalidate(new_dentry);
 
 	inode_inc_iversion(new_dir);
-	new_dir->i_ctime = new_dir->i_mtime = new_dir->i_atime = ts;
+	inode_set_ctime_to_ts(new_dir, ts);
+	inode_set_mtime_to_ts(new_dir, ts);
+	inode_set_atime_to_ts(new_dir, ts);
 	if (IS_DIRSYNC(new_dir))
 		(void) sdfat_sync_inode(new_dir);
 	else
@@ -2966,7 +2986,8 @@ static int __sdfat_rename(struct inode *old_dir, struct dentry *old_dentry,
 	}
 
 	inode_inc_iversion(old_dir);
-	old_dir->i_ctime = old_dir->i_mtime = ts;
+	inode_set_ctime_to_ts(old_dir, ts);
+	inode_set_mtime_to_ts(old_dir, ts);
 	if (IS_DIRSYNC(old_dir))
 		(void) sdfat_sync_inode(old_dir);
 	else
@@ -2985,7 +3006,7 @@ static int __sdfat_rename(struct inode *old_dir, struct dentry *old_dentry,
 				__func__);
 			WARN_ON(new_inode->i_nlink == 0);
 		}
-		new_inode->i_ctime = ts;
+		inode_set_ctime_to_ts(new_inode, ts);
 #if 0
 		(void) sdfat_sync_inode(new_inode);
 #endif
@@ -3009,7 +3030,7 @@ static int sdfat_cont_expand(struct inode *inode, loff_t size)
 	if (err)
 		return err;
 
-	inode->i_ctime = inode->i_mtime = current_time(inode);
+	inode_set_mtime_to_ts(inode, inode_set_ctime_current(inode));
 	mark_inode_dirty(inode);
 
 	if (!IS_SYNC(inode))
@@ -3234,7 +3255,7 @@ static const struct file_operations sdfat_file_operations = {
 	.release     = sdfat_file_release,
 	.unlocked_ioctl  = sdfat_generic_ioctl,
 	.fsync       = sdfat_file_fsync,
-	.splice_read = generic_file_splice_read,
+	.splice_read = filemap_splice_read,
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)
 	.splice_write   = iter_file_splice_write,
 #endif
@@ -3270,7 +3291,7 @@ static void sdfat_truncate(struct inode *inode, loff_t old_size)
 	if (err)
 		goto out;
 
-	inode->i_ctime = inode->i_mtime = current_time(inode);
+	inode_set_mtime_to_ts(inode, inode_set_ctime_current(inode));
 	if (IS_DIRSYNC(inode))
 		(void) sdfat_sync_inode(inode);
 	else
@@ -3884,7 +3905,30 @@ confused:
 #ifdef CONFIG_SDFAT_TRACE_IO
 	SDFAT_SB(sb)->stat_n_pages_confused++;
 #endif
-	ret = block_write_full_page(page, sdfat_get_block, wbc);
+	ret = block_write_full_folio(page_folio(page), wbc, sdfat_get_block);
+	return ret;
+}
+
+/* generic_writepages() for ->writepage() above */
+static int sdfat_writepage_folio(struct folio *folio,
+				 struct writeback_control *wbc, void *data)
+{
+	struct address_space *mapping = data;
+	int ret = sdfat_writepage(&folio->page, wbc);
+
+	mapping_set_error(mapping, ret);
+	return ret;
+}
+
+static int sdfat_generic_writepages(struct address_space *mapping,
+				    struct writeback_control *wbc)
+{
+	struct blk_plug plug;
+	int ret;
+
+	blk_start_plug(&plug);
+	ret = write_cache_pages(mapping, wbc, sdfat_writepage_folio, mapping);
+	blk_finish_plug(&plug);
 	return ret;
 }
 
@@ -3903,7 +3947,7 @@ static int sdfat_da_writepages(struct address_space *mapping,
 	if (SDFAT_SB(mapping->host->i_sb)->options.adj_req)
 		return sdfat_mpage_writepages(mapping, wbc, sdfat_get_block);
 #endif
-	return generic_writepages(mapping, wbc);
+	return sdfat_generic_writepages(mapping, wbc);
 }
 
 static int sdfat_writepages(struct address_space *mapping,
@@ -3947,7 +3991,7 @@ static int sdfat_check_writable(struct super_block *sb)
 
 static int __sdfat_write_begin(struct file *file, struct address_space *mapping,
 				 loff_t pos, unsigned int len,
-				 unsigned int flags, struct page **pagep,
+				 unsigned int flags, struct folio **foliop,
 				 void **fsdata, get_block_t *get_block,
 				 loff_t *bytes, const char *fname)
 {
@@ -3960,12 +4004,12 @@ static int __sdfat_write_begin(struct file *file, struct address_space *mapping,
 	if (unlikely(ret < 0))
 		return ret;
 
-	*pagep = NULL;
+	*foliop = NULL;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 19, 0)
-	ret = cont_write_begin(file, mapping, pos, len, pagep, fsdata,
+	ret = cont_write_begin(file, mapping, pos, len, foliop, fsdata,
 					get_block, bytes);
 #else
-	ret = cont_write_begin(file, mapping, pos, len, flags, pagep, fsdata,
+	ret = cont_write_begin(file, mapping, pos, len, flags, foliop, fsdata,
 					get_block, bytes);
 #endif
 
@@ -3978,10 +4022,10 @@ static int __sdfat_write_begin(struct file *file, struct address_space *mapping,
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 19, 0)
 static int sdfat_da_write_begin(struct file *file, struct address_space *mapping,
 				 loff_t pos, unsigned int len,
-				 struct page **pagep, void **fsdata)
+				 struct folio **foliop, void **fsdata)
 {
 	return __sdfat_write_begin(file, mapping, pos, len, 0,
-				pagep, fsdata, sdfat_da_prep_block,
+				foliop, fsdata, sdfat_da_prep_block,
 				&SDFAT_I(mapping->host)->i_size_aligned,
 				__func__);
 }
@@ -3989,20 +4033,20 @@ static int sdfat_da_write_begin(struct file *file, struct address_space *mapping
 
 static int sdfat_write_begin(struct file *file, struct address_space *mapping,
 				 loff_t pos, unsigned int len,
-				 struct page **pagep, void **fsdata)
+				 struct folio **foliop, void **fsdata)
 {
 	return __sdfat_write_begin(file, mapping, pos, len, 0,
-				pagep, fsdata, sdfat_get_block,
+				foliop, fsdata, sdfat_get_block,
 				&SDFAT_I(mapping->host)->i_size_ondisk,
 				__func__);
 }
 #else /* LINUX_VERSION_CODE < KERNEL_VERSION(5, 19, 0) */
 static int sdfat_da_write_begin(struct file *file, struct address_space *mapping,
 				 loff_t pos, unsigned int len, unsigned int flags,
-				 struct page **pagep, void **fsdata)
+				 struct folio **foliop, void **fsdata)
 {
 	return __sdfat_write_begin(file, mapping, pos, len, flags,
-				pagep, fsdata, sdfat_da_prep_block,
+				foliop, fsdata, sdfat_da_prep_block,
 				&SDFAT_I(mapping->host)->i_size_aligned,
 				__func__);
 }
@@ -4010,10 +4054,10 @@ static int sdfat_da_write_begin(struct file *file, struct address_space *mapping
 
 static int sdfat_write_begin(struct file *file, struct address_space *mapping,
 				 loff_t pos, unsigned int len, unsigned int flags,
-				 struct page **pagep, void **fsdata)
+				 struct folio **foliop, void **fsdata)
 {
 	return __sdfat_write_begin(file, mapping, pos, len, flags,
-				pagep, fsdata, sdfat_get_block,
+				foliop, fsdata, sdfat_get_block,
 				&SDFAT_I(mapping->host)->i_size_ondisk,
 				__func__);
 }
@@ -4021,13 +4065,13 @@ static int sdfat_write_begin(struct file *file, struct address_space *mapping,
 
 static int sdfat_write_end(struct file *file, struct address_space *mapping,
 				   loff_t pos, unsigned int len, unsigned int copied,
-				   struct page *pagep, void *fsdata)
+				   struct folio *folio, void *fsdata)
 {
 	struct inode *inode = mapping->host;
 	FILE_ID_T *fid = &(SDFAT_I(inode)->fid);
 	int err;
 
-	err = generic_write_end(file, mapping, pos, len, copied, pagep, fsdata);
+	err = generic_write_end(file, mapping, pos, len, copied, folio, fsdata);
 
 	/* FOR GRACEFUL ERROR HANDLING */
 	if (SDFAT_I(inode)->i_size_aligned < i_size_read(inode)) {
@@ -4041,7 +4085,7 @@ static int sdfat_write_end(struct file *file, struct address_space *mapping,
 		sdfat_write_failed(mapping, pos+len);
 
 	if (!(err < 0) && !(fid->attr & ATTR_ARCHIVE)) {
-		inode->i_mtime = inode->i_ctime = current_time(inode);
+		inode_set_mtime_to_ts(inode, inode_set_ctime_current(inode));
 		fid->attr |= ATTR_ARCHIVE;
 		mark_inode_dirty(inode);
 	}
@@ -4169,6 +4213,7 @@ static void sdfat_detach(struct inode *inode)
 /* doesn't deal with root inode */
 static int sdfat_fill_inode(struct inode *inode, const FILE_ID_T *fid)
 {
+	sdfat_timespec_t ts;
 	struct sdfat_sb_info *sbi = SDFAT_SB(inode->i_sb);
 	FS_INFO_T *fsi = &(sbi->fsi);
 	DIR_ENTRY_T info;
@@ -4241,9 +4286,12 @@ static int sdfat_fill_inode(struct inode *inode, const FILE_ID_T *fid)
 	inode->i_blocks = ((i_size_read(inode) + (fsi->cluster_size - 1))
 		   & ~((loff_t)fsi->cluster_size - 1)) >> inode->i_blkbits;
 
-	sdfat_time_fat2unix(sbi, &inode->i_mtime, &info.ModifyTimestamp);
-	sdfat_time_fat2unix(sbi, &inode->i_ctime, &info.CreateTimestamp);
-	sdfat_time_fat2unix(sbi, &inode->i_atime, &info.AccessTimestamp);
+	sdfat_time_fat2unix(sbi, &ts, &info.ModifyTimestamp);
+	inode_set_mtime_to_ts(inode, ts);
+	sdfat_time_fat2unix(sbi, &ts, &info.CreateTimestamp);
+	inode_set_ctime_to_ts(inode, ts);
+	sdfat_time_fat2unix(sbi, &ts, &info.AccessTimestamp);
+	inode_set_atime_to_ts(inode, ts);
 
 	__init_dfr_info(inode);
 
@@ -4324,6 +4372,7 @@ static void sdfat_destroy_inode(struct inode *inode)
 
 static int __sdfat_write_inode(struct inode *inode, int sync)
 {
+	sdfat_timespec_t ts;
 	struct super_block *sb = inode->i_sb;
 	struct sdfat_sb_info *sbi = SDFAT_SB(sb);
 	DIR_ENTRY_T info;
@@ -4334,9 +4383,12 @@ static int __sdfat_write_inode(struct inode *inode, int sync)
 	info.Attr = sdfat_make_attr(inode);
 	info.Size = i_size_read(inode);
 
-	sdfat_time_unix2fat(sbi, &inode->i_mtime, &info.ModifyTimestamp);
-	sdfat_time_unix2fat(sbi, &inode->i_ctime, &info.CreateTimestamp);
-	sdfat_time_unix2fat(sbi, &inode->i_atime, &info.AccessTimestamp);
+	ts = inode_get_mtime(inode);
+	sdfat_time_unix2fat(sbi, &ts, &info.ModifyTimestamp);
+	ts = inode_get_ctime(inode);
+	sdfat_time_unix2fat(sbi, &ts, &info.CreateTimestamp);
+	ts = inode_get_atime(inode);
+	sdfat_time_unix2fat(sbi, &ts, &info.AccessTimestamp);
 
 	if (!__support_write_inode_sync(sb))
 		sync = 0;
@@ -5218,7 +5270,9 @@ static int sdfat_read_root(struct inode *inode)
 	SDFAT_I(inode)->i_size_ondisk = i_size_read(inode);
 
 	sdfat_save_attr(inode, ATTR_SUBDIR);
-	inode->i_mtime = inode->i_atime = inode->i_ctime = ts;
+	inode_set_mtime_to_ts(inode, ts);
+	inode_set_atime_to_ts(inode, ts);
+	inode_set_ctime_to_ts(inode, ts);
 	set_nlink(inode, info.NumSubdirs + 2);
 	return 0;
 }
@@ -5427,7 +5481,7 @@ static int __init sdfat_init_inodecache(void)
 {
 	sdfat_inode_cachep = kmem_cache_create("sdfat_inode_cache",
 				sizeof(struct sdfat_inode_info),
-				0, (SLAB_RECLAIM_ACCOUNT|SLAB_MEM_SPREAD),
+				0, (SLAB_RECLAIM_ACCOUNT),
 				init_once);
 	if (!sdfat_inode_cachep)
 		return -ENOMEM;

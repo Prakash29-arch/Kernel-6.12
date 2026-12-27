@@ -29,7 +29,7 @@
 /************************************************************************/
 
 #include <linux/swap.h> /* for mark_page_accessed() */
-#include <asm/unaligned.h>
+#include <linux/unaligned.h>
 
 #include "sdfat.h"
 #include "core.h"

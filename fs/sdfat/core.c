@@ -40,7 +40,7 @@
 #include "sdfat.h"
 #include "core.h"
 #include <asm/byteorder.h>
-#include <asm/unaligned.h>
+#include <linux/unaligned.h>
 
 
 /*************************************************************************
