@@ -102,7 +102,7 @@ static void __dump_stack(const char *log_lvl)
  */
 asmlinkage __visible void dump_stack_lvl(const char *log_lvl)
 {
-	bool in_panic = this_cpu_in_panic();
+	bool in_panic = panic_on_this_cpu();
 	unsigned long flags;
 
 	/*
@@ -127,7 +127,7 @@ EXPORT_SYMBOL(dump_stack_lvl);
 #if IS_ENABLED(CONFIG_SEC_DEBUG_AUTO_COMMENT)
 void dump_stack_auto_comment(void)
 {
-	bool in_panic = this_cpu_in_panic();
+	bool in_panic = panic_on_this_cpu();
 	unsigned long flags;
 
 	/*
