@@ -30,6 +30,9 @@
 #include "avc.h"
 #include "avc_ss.h"
 #include "classmap.h"
+#ifdef CONFIG_SECURITY_SEATD
+#include "sea_signal.h"
+#endif
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/avc.h>
@@ -43,6 +46,9 @@
 #else
 #define avc_cache_stats_incr(field)	do {} while (0)
 #endif
+
+#undef CREATE_TRACE_POINTS
+#include <trace/hooks/avc.h>
 
 struct avc_entry {
 	u32			ssid;
@@ -430,6 +436,7 @@ static void avc_node_free(struct rcu_head *rhead)
 
 static void avc_node_delete(struct avc_node *node)
 {
+	trace_android_rvh_selinux_avc_node_delete(node);
 	hlist_del_rcu(&node->list);
 	call_rcu(&node->rhead, avc_node_free);
 	atomic_dec(&selinux_avc.avc_cache.active_nodes);
@@ -445,6 +452,7 @@ static void avc_node_kill(struct avc_node *node)
 
 static void avc_node_replace(struct avc_node *new, struct avc_node *old)
 {
+	trace_android_rvh_selinux_avc_node_replace(old, new);
 	hlist_replace_rcu(&old->list, &new->list);
 	call_rcu(&old->rhead, avc_node_free);
 	atomic_dec(&selinux_avc.avc_cache.active_nodes);
@@ -551,8 +559,10 @@ static struct avc_node *avc_lookup(u32 ssid, u32 tsid, u16 tclass)
 	avc_cache_stats_incr(lookups);
 	node = avc_search_node(ssid, tsid, tclass);
 
-	if (node)
+	if (node) {
+		trace_android_rvh_selinux_avc_lookup(node, ssid, tsid, tclass);
 		return node;
+	}
 
 	avc_cache_stats_incr(misses);
 	return NULL;
@@ -632,6 +642,7 @@ static void avc_insert(u32 ssid, u32 tsid, u16 tclass,
 		}
 	}
 	hlist_add_head_rcu(&node->list, head);
+	trace_android_rvh_selinux_avc_insert(node);
 found:
 	spin_unlock_irqrestore(lock, flag);
 }
@@ -992,12 +1003,21 @@ static noinline int avc_denied(u32 ssid, u32 tsid,
 			       u8 driver, u8 xperm, unsigned int flags,
 			       struct av_decision *avd)
 {
+#ifdef CONFIG_SECURITY_SEATD
+	if (!(avd->flags & AVD_FLAGS_PERMISSIVE))
+		sea_detect_sensitive_domain(ssid, tsid, requested, avd);
+#endif
+
 	if (flags & AVC_STRICT)
 		return -EACCES;
 
 	if (enforcing_enabled() &&
 	    !(avd->flags & AVD_FLAGS_PERMISSIVE))
 		return -EACCES;
+
+#ifdef CONFIG_SECURITY_SEATD
+	sea_detect_permissive(ssid, avd);
+#endif
 
 	avc_update_node(AVC_CALLBACK_GRANT, requested, driver,
 			xperm, ssid, tsid, tclass, avd->seqno, NULL, flags);

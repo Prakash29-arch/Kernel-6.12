@@ -75,6 +75,12 @@
 
 #include <asm/unistd.h>
 #include <asm/mmu_context.h>
+#include <trace/hooks/dtask.h>
+#include <trace/hooks/mm.h>
+
+#ifdef CONFIG_SECURITY_DEFEX
+#include <linux/defex.h>
+#endif
 
 #include "exit.h"
 
@@ -568,6 +574,7 @@ static void exit_mm(void)
 	task_unlock(current);
 	mmap_read_unlock(mm);
 	mm_update_next_owner(mm);
+	trace_android_vh_exit_mm(mm);
 	mmput(mm);
 	if (test_thread_flag(TIF_MEMDIE))
 		exit_oom_victim();
@@ -883,8 +890,12 @@ void __noreturn do_exit(long code)
 
 	synchronize_group_exit(tsk, code);
 
+#ifdef CONFIG_SECURITY_DEFEX
+	task_defex_zero_creds(current);
+#endif
 	WARN_ON(tsk->plug);
 
+	profile_task_exit(tsk);
 	kcov_task_exit(tsk);
 	kmsan_task_exit(tsk);
 
@@ -894,6 +905,7 @@ void __noreturn do_exit(long code)
 
 	io_uring_files_cancel();
 	exit_signals(tsk);  /* sets PF_EXITING */
+	trace_android_vh_exit_check(current);
 
 	seccomp_filter_release(tsk);
 
@@ -1085,6 +1097,7 @@ do_group_exit(int exit_code)
 		}
 		spin_unlock_irq(&sighand->siglock);
 	}
+	trace_android_vh_do_group_exit(current);
 
 	do_exit(exit_code);
 	/* NOTREACHED */

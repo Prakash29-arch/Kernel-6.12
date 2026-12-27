@@ -548,7 +548,7 @@ void d_drop(struct dentry *dentry)
 	__d_drop(dentry);
 	spin_unlock(&dentry->d_lock);
 }
-EXPORT_SYMBOL(d_drop);
+EXPORT_SYMBOL_NS(d_drop, ANDROID_GKI_VFS_EXPORT_ONLY);
 
 static inline void dentry_unlist(struct dentry *dentry)
 {
@@ -930,7 +930,7 @@ repeat:
 	spin_unlock(&ret->d_lock);
 	return ret;
 }
-EXPORT_SYMBOL(dget_parent);
+EXPORT_SYMBOL_NS(dget_parent, ANDROID_GKI_VFS_EXPORT_ONLY);
 
 static struct dentry * __d_find_any_alias(struct inode *inode)
 {
@@ -1812,7 +1812,7 @@ void d_set_d_op(struct dentry *dentry, const struct dentry_operations *op)
 		dentry->d_flags |= DCACHE_OP_REAL;
 
 }
-EXPORT_SYMBOL(d_set_d_op);
+EXPORT_SYMBOL_NS(d_set_d_op, ANDROID_GKI_VFS_EXPORT_ONLY);
 
 static unsigned d_flags_for_inode(struct inode *inode)
 {
@@ -2433,7 +2433,7 @@ void d_rehash(struct dentry * entry)
 	__d_rehash(entry);
 	spin_unlock(&entry->d_lock);
 }
-EXPORT_SYMBOL(d_rehash);
+EXPORT_SYMBOL_NS(d_rehash, ANDROID_GKI_VFS_EXPORT_ONLY);
 
 static inline unsigned start_dir_add(struct inode *dir)
 {
@@ -2456,11 +2456,19 @@ static inline void end_dir_add(struct inode *dir, unsigned int n,
 
 static void d_wait_lookup(struct dentry *dentry)
 {
+	unsigned long state = TASK_UNINTERRUPTIBLE;
+
 	if (d_in_lookup(dentry)) {
 		DECLARE_WAITQUEUE(wait, current);
+
+#ifdef CONFIG_FREEZABLE_IN_LOOKUP
+		if (dentry->d_sb->s_iflags & SB_I_FREEZABLE_IN_LOOKUP)
+			state |= TASK_FREEZABLE;
+#endif
+
 		add_wait_queue(dentry->d_wait, &wait);
 		do {
-			set_current_state(TASK_UNINTERRUPTIBLE);
+			set_current_state(state);
 			spin_unlock(&dentry->d_lock);
 			schedule();
 			spin_lock(&dentry->d_lock);

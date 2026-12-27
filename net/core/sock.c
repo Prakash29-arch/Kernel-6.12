@@ -141,17 +141,32 @@
 #include <net/bpf_sk_storage.h>
 
 #include <trace/events/sock.h>
+#include <trace/hooks/sched.h>
+#include <trace/hooks/net.h>
 
 #include <net/tcp.h>
 #include <net/busy_poll.h>
 #include <net/phonet/phonet.h>
 
+// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA {
+#ifdef CONFIG_KNOX_NCM
+#include <linux/pid.h>
+#define PROCESS_NAME_LEN_NAP	128
+#define DOMAIN_NAME_LEN_NAP		255
+#endif
+// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA }
 #include <linux/ethtool.h>
 
 #include "dev.h"
 
 static DEFINE_MUTEX(proto_list_mutex);
 static LIST_HEAD(proto_list);
+
+// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA {
+#ifdef CONFIG_KNOX_NCM
+extern unsigned int check_ncm_flag(void);
+#endif
+// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA }
 
 static void sock_def_write_space_wfree(struct sock *sk);
 static void sock_def_write_space(struct sock *sk);
@@ -758,6 +773,175 @@ out:
 	return ret;
 }
 
+// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA {
+#ifdef CONFIG_KNOX_NCM
+/** The function sets the domain name associated with the socket. **/
+static int sock_set_domain_name(struct sock *sk, sockptr_t optval, int optlen)
+{
+	int ret = -EADDRNOTAVAIL;
+	char domain[DOMAIN_NAME_LEN_NAP];
+
+	ret = -EINVAL;
+	if (optlen < 0)
+		goto out;
+
+	if (optlen > DOMAIN_NAME_LEN_NAP - 1)
+		optlen = DOMAIN_NAME_LEN_NAP - 1;
+
+	memset(domain, 0, sizeof(domain));
+
+	ret = -EFAULT;
+	if (copy_from_sockptr(domain, optval, optlen))
+		goto out;
+
+	if (SOCK_NPA_VENDOR_DATA_GET(sk)) {
+		memcpy(SOCK_NPA_VENDOR_DATA_GET(sk)->domain_name, domain,
+		       sizeof(SOCK_NPA_VENDOR_DATA_GET(sk)->domain_name) - 1);
+		ret = 0;
+	}
+
+out:
+	return ret;
+}
+
+/** The function sets the uid associated with the dns socket. **/
+static int sock_set_dns_uid(struct sock *sk, sockptr_t optval, int optlen)
+{
+	int ret = -EADDRNOTAVAIL;
+
+	if (optlen < 0)
+		goto out;
+
+	if (optlen == sizeof(uid_t)) {
+		uid_t dns_uid;
+
+		ret = -EFAULT;
+		if (copy_from_sockptr(&dns_uid, optval, sizeof(dns_uid)))
+			goto out;
+
+		if (SOCK_NPA_VENDOR_DATA_GET(sk)) {
+			memcpy(&SOCK_NPA_VENDOR_DATA_GET(sk)->knox_dns_uid, &dns_uid,
+			       sizeof(SOCK_NPA_VENDOR_DATA_GET(sk)->knox_dns_uid));
+			ret = 0;
+		}
+	}
+
+out:
+	return ret;
+}
+
+/** The function sets the pid and the process name associated with the dns socket. **/
+static int sock_set_dns_pid(struct sock *sk, sockptr_t optval, int optlen)
+{
+	int ret = -EADDRNOTAVAIL;
+	struct pid *pid_struct = NULL;
+	struct task_struct *task = NULL;
+	int process_returnvalue = -1;
+	pid_t dns_pid;
+	char full_process_name[PROCESS_NAME_LEN_NAP] = { 0 };
+
+	if (optlen < 0)
+		goto out;
+	if (optlen != sizeof(pid_t))
+		goto out;
+
+	ret = -EFAULT;
+	if (copy_from_sockptr(&dns_pid, optval, sizeof(dns_pid)))
+		goto out;
+	if (!SOCK_NPA_VENDOR_DATA_GET(sk))
+		goto out;
+	ret = 0;
+	memcpy(&SOCK_NPA_VENDOR_DATA_GET(sk)->knox_dns_pid, &dns_pid,
+	       sizeof(SOCK_NPA_VENDOR_DATA_GET(sk)->knox_dns_pid));
+	if (!check_ncm_flag())
+		goto out;
+	pid_struct = find_get_pid(dns_pid);
+	if (pid_struct) {
+		task = pid_task(pid_struct, PIDTYPE_PID);
+		if (task) {
+			process_returnvalue = get_cmdline(task, full_process_name,
+							  sizeof(full_process_name) - 1);
+			if (process_returnvalue > 0) {
+				memcpy(SOCK_NPA_VENDOR_DATA_GET(sk)->dns_process_name,
+				       full_process_name,
+				       sizeof(SOCK_NPA_VENDOR_DATA_GET(sk)->dns_process_name) - 1);
+			} else {
+				memcpy(SOCK_NPA_VENDOR_DATA_GET(sk)->dns_process_name, task->comm,
+				       sizeof(task->comm) - 1);
+			}
+		}
+	}
+
+out:
+	return ret;
+}
+
+/** This function used to set parent data like process_name ,uid and pid. **/
+void set_parent_process_name(struct sock *sk, struct task_struct *task)
+{
+	int parent_returnvalue = -1;
+	char full_parent_process_name[PROCESS_NAME_LEN_NAP] = { 0 };
+	struct task_struct *parent_task;
+	struct pid *parent_pid_struct = NULL;
+
+	parent_pid_struct = find_get_pid(task->parent->tgid);
+	if (!parent_pid_struct)
+		return;
+	parent_task = pid_task(parent_pid_struct, PIDTYPE_PID);
+	if (!parent_task)
+		return;
+	parent_returnvalue = get_cmdline(parent_task, full_parent_process_name,
+					 sizeof(full_parent_process_name) - 1);
+	if (parent_returnvalue > 0) {
+		memcpy(SOCK_NPA_VENDOR_DATA_GET(sk)->parent_process_name, full_parent_process_name,
+		       sizeof(SOCK_NPA_VENDOR_DATA_GET(sk)->parent_process_name) - 1);
+	} else {
+		memcpy(SOCK_NPA_VENDOR_DATA_GET(sk)->parent_process_name, parent_task->comm,
+		       sizeof(parent_task->comm) - 1);
+	}
+	SOCK_NPA_VENDOR_DATA_GET(sk)->knox_puid = parent_task->cred->uid.val;
+	SOCK_NPA_VENDOR_DATA_GET(sk)->knox_ppid = parent_task->tgid;
+}
+
+/** This function used to set process name in sock **/
+void set_process_name(struct sock *sk)
+{
+	int process_returnvalue = -1;
+	char full_process_name[PROCESS_NAME_LEN_NAP] = { 0 };
+	struct pid *pid_struct = NULL;
+	struct task_struct *task = NULL;
+
+	pid_struct = find_get_pid(current->tgid);
+	if (!pid_struct)
+		return;
+	task = pid_task(pid_struct, PIDTYPE_PID);
+	if (!task)
+		return;
+	if (task->parent)
+		set_parent_process_name(sk, task);
+	process_returnvalue = get_cmdline(task, full_process_name,
+					  sizeof(full_process_name) - 1);
+	if (process_returnvalue > 0) {
+		memcpy(SOCK_NPA_VENDOR_DATA_GET(sk)->process_name, full_process_name,
+		       sizeof(SOCK_NPA_VENDOR_DATA_GET(sk)->process_name) - 1);
+	} else {
+		memcpy(SOCK_NPA_VENDOR_DATA_GET(sk)->process_name, task->comm,
+		       sizeof(task->comm) - 1);
+	}
+}
+/**This function is used to get process metadata. **/
+void set_npa_process_metadata(struct sock *sk)
+{
+	if (!SOCK_NPA_VENDOR_DATA_GET(sk))
+		return;
+	SOCK_NPA_VENDOR_DATA_GET(sk)->knox_uid = current->cred->uid.val;
+	SOCK_NPA_VENDOR_DATA_GET(sk)->knox_pid = current->tgid;
+	if (check_ncm_flag())
+		set_process_name(sk);
+}
+#endif
+// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA }
+
 bool sk_mc_loop(const struct sock *sk)
 {
 	if (dev_recursion_level())
@@ -1186,6 +1370,16 @@ int sk_setsockopt(struct sock *sk, int level, int optname,
 
 	if (optname == SO_BINDTODEVICE)
 		return sock_setbindtodevice(sk, optval, optlen);
+	// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA {
+#ifdef CONFIG_KNOX_NCM
+	if (optname == SO_SET_DOMAIN_NAME)
+		return sock_set_domain_name(sk, optval, optlen);
+	if (optname == SO_SET_DNS_UID)
+		return sock_set_dns_uid(sk, optval, optlen);
+	if (optname == SO_SET_DNS_PID)
+		return sock_set_dns_pid(sk, optval, optlen);
+#endif
+	// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA }
 
 	if (optlen < sizeof(int))
 		return -EINVAL;
@@ -2136,6 +2330,11 @@ static void sock_copy(struct sock *nsk, const struct sock *osk)
 #ifdef CONFIG_SECURITY_NETWORK
 	void *sptr = nsk->sk_security;
 #endif
+	// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA {
+#ifdef CONFIG_KNOX_NCM
+	u64 android_vendor_data_npa = nsk->android_oem_data1;
+#endif
+	// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA }
 
 	/* If we move sk_tx_queue_mapping out of the private section,
 	 * we must check if sk_tx_queue_clear() is called after
@@ -2156,6 +2355,11 @@ static void sock_copy(struct sock *nsk, const struct sock *osk)
 	nsk->sk_security = sptr;
 	security_sk_clone(osk, nsk);
 #endif
+	// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA {
+#ifdef CONFIG_KNOX_NCM
+	nsk->android_oem_data1 = android_vendor_data_npa;
+#endif
+	// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA }
 }
 
 static struct sock *sk_prot_alloc(struct proto *prot, gfp_t priority,
@@ -2175,8 +2379,20 @@ static struct sock *sk_prot_alloc(struct proto *prot, gfp_t priority,
 		sk = kmalloc(prot->obj_size, priority);
 
 	if (sk != NULL) {
+		// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA {
+#ifdef CONFIG_KNOX_NCM
+		sk->android_oem_data1 = (u64)NULL;
+#endif
+		// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA }
 		if (security_sk_alloc(sk, family, priority))
 			goto out_free;
+
+		// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA {
+#ifdef CONFIG_KNOX_NCM
+		sk->android_oem_data1 =
+		      (u64)kzalloc(sizeof(struct sock_npa_vendor_data), GFP_NOWAIT);
+#endif
+		// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA }
 
 		if (!try_module_get(prot->owner))
 			goto out_free_sec;
@@ -2186,6 +2402,14 @@ static struct sock *sk_prot_alloc(struct proto *prot, gfp_t priority,
 
 out_free_sec:
 	security_sk_free(sk);
+	// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA {
+#ifdef CONFIG_KNOX_NCM
+	if (SOCK_NPA_VENDOR_DATA_GET(sk)) {
+		kfree(SOCK_NPA_VENDOR_DATA_GET(sk));
+		sk->android_oem_data1 = (u64)NULL;
+	}
+#endif
+	// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA }
 out_free:
 	if (slab != NULL)
 		kmem_cache_free(slab, sk);
@@ -2204,7 +2428,16 @@ static void sk_prot_free(struct proto *prot, struct sock *sk)
 
 	cgroup_sk_free(&sk->sk_cgrp_data);
 	mem_cgroup_sk_free(sk);
+	trace_android_vh_sk_free(sk);
 	security_sk_free(sk);
+	// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA {
+#ifdef CONFIG_KNOX_NCM
+	if (SOCK_NPA_VENDOR_DATA_GET(sk)) {
+		kfree(SOCK_NPA_VENDOR_DATA_GET(sk));
+		sk->android_oem_data1 = (u64)NULL;
+	}
+#endif
+	// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA }
 
 	sk_owner_put(sk);
 
@@ -2231,6 +2464,11 @@ struct sock *sk_alloc(struct net *net, int family, gfp_t priority,
 	sk = sk_prot_alloc(prot, priority | __GFP_ZERO, family);
 	if (sk) {
 		sk->sk_family = family;
+		// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA {
+#ifdef CONFIG_KNOX_NCM
+		set_npa_process_metadata(sk);
+#endif
+		// SEC_PRODUCT_FEATURE_KNOX_SUPPORT_NPA }
 		/*
 		 * See comment in struct sock definition to understand
 		 * why we need sk_prot_creator -acme
@@ -2252,6 +2490,7 @@ struct sock *sk_alloc(struct net *net, int family, gfp_t priority,
 		refcount_set(&sk->sk_wmem_alloc, 1);
 
 		mem_cgroup_sk_alloc(sk);
+		trace_android_vh_sk_alloc(sk);
 		cgroup_sk_alloc(&sk->sk_cgrp_data);
 		sock_update_classid(&sk->sk_cgrp_data);
 		sock_update_netprioidx(&sk->sk_cgrp_data);
@@ -2405,6 +2644,7 @@ struct sock *sk_clone_lock(const struct sock *sk, const gfp_t priority)
 		goto out;
 
 	sock_copy(newsk, sk);
+	trace_android_vh_sk_clone_lock(newsk);
 
 	newsk->sk_prot_creator = prot;
 
@@ -2524,7 +2764,7 @@ void sk_free_unlock_clone(struct sock *sk)
 }
 EXPORT_SYMBOL_GPL(sk_free_unlock_clone);
 
-static u32 sk_dst_gso_max_size(struct sock *sk, const struct net_device *dev)
+static u32 sk_dst_gso_max_size(struct sock *sk, struct dst_entry *dst)
 {
 	bool is_ipv6 = false;
 	u32 max_size;
@@ -2534,8 +2774,8 @@ static u32 sk_dst_gso_max_size(struct sock *sk, const struct net_device *dev)
 		   !ipv6_addr_v4mapped(&sk->sk_v6_rcv_saddr));
 #endif
 	/* pairs with the WRITE_ONCE() in netif_set_gso(_ipv4)_max_size() */
-	max_size = is_ipv6 ? READ_ONCE(dev->gso_max_size) :
-			READ_ONCE(dev->gso_ipv4_max_size);
+	max_size = is_ipv6 ? READ_ONCE(dst_dev(dst)->gso_max_size) :
+			READ_ONCE(dst_dev(dst)->gso_ipv4_max_size);
 	if (max_size > GSO_LEGACY_MAX_SIZE && !sk_is_tcp(sk))
 		max_size = GSO_LEGACY_MAX_SIZE;
 
@@ -2544,12 +2784,9 @@ static u32 sk_dst_gso_max_size(struct sock *sk, const struct net_device *dev)
 
 void sk_setup_caps(struct sock *sk, struct dst_entry *dst)
 {
-	const struct net_device *dev;
 	u32 max_segs = 1;
 
-	rcu_read_lock();
-	dev = dst_dev_rcu(dst);
-	sk->sk_route_caps = dev->features;
+	sk->sk_route_caps = dst_dev(dst)->features;
 	if (sk_is_tcp(sk)) {
 		struct inet_connection_sock *icsk = inet_csk(sk);
 
@@ -2565,14 +2802,13 @@ void sk_setup_caps(struct sock *sk, struct dst_entry *dst)
 			sk->sk_route_caps &= ~NETIF_F_GSO_MASK;
 		} else {
 			sk->sk_route_caps |= NETIF_F_SG | NETIF_F_HW_CSUM;
-			sk->sk_gso_max_size = sk_dst_gso_max_size(sk, dev);
+			sk->sk_gso_max_size = sk_dst_gso_max_size(sk, dst);
 			/* pairs with the WRITE_ONCE() in netif_set_gso_max_segs() */
-			max_segs = max_t(u32, READ_ONCE(dev->gso_max_segs), 1);
+			max_segs = max_t(u32, READ_ONCE(dst_dev(dst)->gso_max_segs), 1);
 		}
 	}
 	sk->sk_gso_max_segs = max_segs;
 	sk_dst_set(sk, dst);
-	rcu_read_unlock();
 }
 EXPORT_SYMBOL_GPL(sk_setup_caps);
 
@@ -3442,6 +3678,7 @@ void __receive_sock(struct file *file)
 	if (sock) {
 		sock_update_netprioidx(&sock->sk->sk_cgrp_data);
 		sock_update_classid(&sock->sk->sk_cgrp_data);
+		trace_android_vh_receive_sock(sock->sk);
 	}
 }
 
@@ -3480,9 +3717,19 @@ void sock_def_readable(struct sock *sk)
 
 	rcu_read_lock();
 	wq = rcu_dereference(sk->sk_wq);
-	if (skwq_has_sleeper(wq))
+
+	if (skwq_has_sleeper(wq)) {
+		int done = 0;
+
+		trace_android_vh_do_wake_up_sync(&wq->wait, &done, sk);
+		if (done)
+			goto out;
+
 		wake_up_interruptible_sync_poll(&wq->wait, EPOLLIN | EPOLLPRI |
 						EPOLLRDNORM | EPOLLRDBAND);
+	}
+
+out:
 	sk_wake_async_rcu(sk, SOCK_WAKE_WAITD, POLL_IN);
 	rcu_read_unlock();
 }

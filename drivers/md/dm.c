@@ -32,6 +32,7 @@
 #include <linux/part_stat.h>
 #include <linux/blk-crypto.h>
 #include <linux/blk-crypto-profile.h>
+#include <linux/dm-ioctl.h>
 
 #define DM_MSG_PREFIX "core"
 
@@ -455,6 +456,14 @@ static int dm_blk_ioctl(struct block_device *bdev, blk_mode_t mode,
 	struct mapped_device *md = bdev->bd_disk->private_data;
 	int r, srcu_idx;
 
+	if (cmd == DM_BLK_SET_RELIABLE_WRITE) {
+		set_bit(DMF_RELIABLE_WRITE, &md->flags);
+		return 0;
+	} else if (cmd == DM_BLK_CLEAR_RELIABLE_WRITE) {
+		clear_bit(DMF_RELIABLE_WRITE, &md->flags);
+		return 0;
+	}
+
 	r = dm_prepare_ioctl(md, &srcu_idx, &bdev);
 	if (r < 0)
 		goto out;
@@ -488,9 +497,32 @@ u64 dm_start_time_ns_from_clone(struct bio *bio)
 }
 EXPORT_SYMBOL_GPL(dm_start_time_ns_from_clone);
 
-static inline bool bio_is_flush_with_data(struct bio *bio)
+static bool dm_table_has_one_device(struct dm_table *map)
 {
-	return ((bio->bi_opf & REQ_PREFLUSH) && bio->bi_iter.bi_size);
+	struct list_head *devices = dm_table_get_devices(map);
+
+	return !list_empty(devices) && devices->next == devices->prev;
+}
+
+static bool bio_should_be_requeued(struct mapped_device *md, struct bio *bio)
+{
+	struct dm_table *map;
+
+	guard(rcu)();
+
+	map = (struct dm_table *)rcu_dereference(md->map);
+
+	/*
+	 * .flush_bypasses_map is set on targets where it is safe to skip the
+	 * map function and submit bios directly to the underlying block
+	 * devices.
+	 *
+	 * If we have just one underlying device (i.e. there is one linear
+	 * target or multiple linear targets pointing to the same device), we
+	 * can send the flush with data directly to it.
+	 */
+	return bio->bi_opf & REQ_PREFLUSH && bio->bi_iter.bi_size &&
+		!(map->flush_bypasses_map && dm_table_has_one_device(map));
 }
 
 static inline unsigned int dm_io_sectors(struct dm_io *io, struct bio *bio)
@@ -499,7 +531,7 @@ static inline unsigned int dm_io_sectors(struct dm_io *io, struct bio *bio)
 	 * If REQ_PREFLUSH set, don't account payload, it will be
 	 * submitted (and accounted) after this flush completes.
 	 */
-	if (bio_is_flush_with_data(bio))
+	if (bio_should_be_requeued(io->md, bio))
 		return 0;
 	if (unlikely(dm_io_flagged(io, DM_IO_WAS_SPLIT)))
 		return io->sectors;
@@ -690,12 +722,14 @@ struct dm_table *dm_get_live_table(struct mapped_device *md,
 
 	return srcu_dereference(md->map, &md->io_barrier);
 }
+EXPORT_SYMBOL_GPL(dm_get_live_table);
 
 void dm_put_live_table(struct mapped_device *md,
 		       int srcu_idx) __releases(md->io_barrier)
 {
 	srcu_read_unlock(&md->io_barrier, srcu_idx);
 }
+EXPORT_SYMBOL_GPL(dm_put_live_table);
 
 void dm_sync_table(struct mapped_device *md)
 {
@@ -974,7 +1008,7 @@ static void __dm_io_complete(struct dm_io *io, bool first_stage)
 	if (requeued)
 		return;
 
-	if (bio_is_flush_with_data(bio)) {
+	if (bio_should_be_requeued(md, bio)) {
 		/*
 		 * Preflush done for flush with data, reissue
 		 * without REQ_PREFLUSH.
@@ -1589,8 +1623,15 @@ static void __send_empty_flush(struct clone_info *ci)
 		struct list_head *devices = dm_table_get_devices(t);
 		unsigned int len = 0;
 		struct dm_dev_internal *dd;
+		struct request_queue *last_rq = NULL;
+
 		list_for_each_entry(dd, devices, list) {
 			struct bio *clone;
+
+			if (last_rq == bdev_get_queue(dd->dm_dev->bdev))
+				continue;
+
+			last_rq = bdev_get_queue(dd->dm_dev->bdev);
 			/*
 			 * Note that the structure dm_target_io is not
 			 * associated with any target (because the device may be
@@ -1823,9 +1864,8 @@ static inline bool dm_zone_bio_needs_split(struct bio *bio)
 
 static inline bool dm_zone_plug_bio(struct mapped_device *md, struct bio *bio)
 {
-	if (!bio_needs_zone_write_plugging(bio))
-		return false;
-	return blk_zone_plug_bio(bio, 0);
+	return bio_needs_zone_write_plugging(bio) &&
+		blk_zone_plug_bio(bio, 0, -1);
 }
 
 static blk_status_t __send_zone_reset_all_emulated(struct clone_info *ci,
@@ -2006,12 +2046,15 @@ static void dm_split_and_process_bio(struct mapped_device *md,
 	}
 	init_clone_info(&ci, io, map, bio, is_abnormal);
 
-	if (bio->bi_opf & REQ_PREFLUSH) {
+	if (unlikely((bio->bi_opf & REQ_PREFLUSH) != 0)) {
+		if (map->flush_bypasses_map && dm_table_has_one_device(map))
+			goto send_preflush_with_data;
 		__send_empty_flush(&ci);
 		/* dm_io_complete submits any data associated with flush */
 		goto out;
 	}
 
+send_preflush_with_data:
 	if (static_branch_unlikely(&zoned_enabled) &&
 	    (bio_op(bio) == REQ_OP_ZONE_RESET_ALL)) {
 		error = __send_zone_reset_all(&ci);
@@ -2061,6 +2104,11 @@ static void dm_submit_bio(struct bio *bio)
 			    dm_device_name(md));
 		bio_io_error(bio);
 		goto out;
+	}
+
+	if (test_bit(DMF_RELIABLE_WRITE, &md->flags)
+		&& (bio_op(bio) == REQ_OP_WRITE)) {
+		bio->bi_opf |= REQ_RELIABLE;
 	}
 
 	/* If suspended, queue this IO for later */
