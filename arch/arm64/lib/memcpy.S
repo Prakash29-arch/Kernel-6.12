@@ -58,6 +58,17 @@
 */
 
 SYM_FUNC_START(__pi_memcpy)
+#ifndef __KVM_NVHE_HYPERVISOR__
+	/*
+	 * The unaligned accesses below fault in Device memory. The linear map
+	 * (bit VA_BITS_MIN-1 clear) only covers RAM; everything else, such as
+	 * ioremap(), goes to the version that aligns its accesses.
+	 */
+	orr	A_l, dstin, src
+	tbz	A_l, #(CONFIG_ARM64_VA_BITS - 1), L(linear)
+	b	__memmove_aligned
+L(linear):
+#endif
 	add	srcend, src, count
 	add	dstend, dstin, count
 	cmp	count, 128

@@ -10,56 +10,71 @@
  * files/head:/src/aarch64/
  */
 
+/*
+ * The memcpy()/memmove() of Linux 5.10, for addresses outside the linear map.
+ *
+ * The current memcpy() copies with overlapping unaligned loads and stores.
+ * That is fine in RAM, but faults in Device memory (ioremap()), and the
+ * vendor drivers of the 5.10 kernel also use memcpy() there. This version
+ * aligns the source first, so it works for them as it did on 5.10.
+ */
+
 #include <linux/linkage.h>
 #include <asm/assembler.h>
 #include <asm/cache.h>
 
-/*
- * Move a buffer from src to test (alignment handled by the hardware).
- * If dest <= src, call memcpy, otherwise copy in reverse order.
- *
- * Parameters:
- *	x0 - dest
- *	x1 - src
- *	x2 - n
- * Returns:
- *	x0 - dest
- */
-dstin	.req	x0
-src	.req	x1
-count	.req	x2
-tmp1	.req	x3
-tmp1w	.req	w3
-tmp2	.req	x4
-tmp2w	.req	w4
-tmp3	.req	x5
-tmp3w	.req	w5
-dst	.req	x6
+	.macro ldrb1 reg, ptr, val
+	ldrb  \reg, [\ptr], \val
+	.endm
 
-A_l	.req	x7
-A_h	.req	x8
-B_l	.req	x9
-B_h	.req	x10
-C_l	.req	x11
-C_h	.req	x12
-D_l	.req	x13
-D_h	.req	x14
+	.macro strb1 reg, ptr, val
+	strb \reg, [\ptr], \val
+	.endm
 
-SYM_FUNC_START_ALIAS(__memmove)
-SYM_FUNC_START_WEAK_PI(memmove)
+	.macro ldrh1 reg, ptr, val
+	ldrh  \reg, [\ptr], \val
+	.endm
+
+	.macro strh1 reg, ptr, val
+	strh \reg, [\ptr], \val
+	.endm
+
+	.macro ldr1 reg, ptr, val
+	ldr \reg, [\ptr], \val
+	.endm
+
+	.macro str1 reg, ptr, val
+	str \reg, [\ptr], \val
+	.endm
+
+	.macro ldp1 reg1, reg2, ptr, val
+	ldp \reg1, \reg2, [\ptr], \val
+	.endm
+
+	.macro stp1 reg1, reg2, ptr, val
+	stp \reg1, \reg2, [\ptr], \val
+	.endm
+
+
+SYM_FUNC_START_LOCAL(__memcpy_forward)
+#include "copy_template.S"
+	ret
+SYM_FUNC_END(__memcpy_forward)
+
+SYM_FUNC_START(__memmove_aligned)
 	cmp	dstin, src
-	b.lo	__memcpy
+	b.lo	__memcpy_forward
 	add	tmp1, src, count
 	cmp	dstin, tmp1
-	b.hs	__memcpy		/* No overlap.  */
+	b.hs	__memcpy_forward		/* No overlap.  */
 
 	add	dst, dstin, count
 	add	src, src, count
 	cmp	count, #16
-	b.lo	.Ltail15  /*probably non-alignment accesses.*/
+	b.lo	.Lback_tail15  /*probably non-alignment accesses.*/
 
 	ands	tmp2, src, #15     /* Bytes to reach alignment.  */
-	b.eq	.LSrcAligned
+	b.eq	.Lback_SrcAligned
 	sub	count, count, tmp2
 	/*
 	* process the aligned offset length to make the src aligned firstly.
@@ -78,25 +93,25 @@ SYM_FUNC_START_WEAK_PI(memmove)
 	ldr	tmp1w, [src, #-4]!
 	str	tmp1w, [dst, #-4]!
 3:
-	tbz	tmp2, #3, .LSrcAligned
+	tbz	tmp2, #3, .Lback_SrcAligned
 	ldr	tmp1, [src, #-8]!
 	str	tmp1, [dst, #-8]!
 
-.LSrcAligned:
+.Lback_SrcAligned:
 	cmp	count, #64
-	b.ge	.Lcpy_over64
+	b.ge	.Lback_cpy_over64
 
 	/*
 	* Deal with small copies quickly by dropping straight into the
 	* exit block.
 	*/
-.Ltail63:
+.Lback_tail63:
 	/*
 	* Copy up to 48 bytes of data. At this point we only need the
 	* bottom 6 bits of count to be accurate.
 	*/
 	ands	tmp1, count, #0x30
-	b.eq	.Ltail15
+	b.eq	.Lback_tail15
 	cmp	tmp1w, #0x20
 	b.eq	1f
 	b.lt	2f
@@ -109,7 +124,7 @@ SYM_FUNC_START_WEAK_PI(memmove)
 	ldp	A_l, A_h, [src, #-16]!
 	stp	A_l, A_h, [dst, #-16]!
 
-.Ltail15:
+.Lback_tail15:
 	tbz	count, #3, 1f
 	ldr	tmp1, [src, #-8]!
 	str	tmp1, [dst, #-8]!
@@ -122,16 +137,16 @@ SYM_FUNC_START_WEAK_PI(memmove)
 	ldrh	tmp1w, [src, #-2]!
 	strh	tmp1w, [dst, #-2]!
 3:
-	tbz	count, #0, .Lexitfunc
+	tbz	count, #0, .Lback_exitfunc
 	ldrb	tmp1w, [src, #-1]
 	strb	tmp1w, [dst, #-1]
 
-.Lexitfunc:
+.Lback_exitfunc:
 	ret
 
-.Lcpy_over64:
+.Lback_cpy_over64:
 	subs	count, count, #128
-	b.ge	.Lcpy_body_large
+	b.ge	.Lback_cpy_body_large
 	/*
 	* Less than 128 bytes to copy, so handle 64 bytes here and then jump
 	* to the tail.
@@ -146,7 +161,7 @@ SYM_FUNC_START_WEAK_PI(memmove)
 	stp	D_l, D_h, [dst, #-64]!
 
 	tst	count, #0x3f
-	b.ne	.Ltail63
+	b.ne	.Lback_tail63
 	ret
 
 	/*
@@ -154,7 +169,7 @@ SYM_FUNC_START_WEAK_PI(memmove)
 	* 64 bytes per line this ensures the entire loop is in one line.
 	*/
 	.p2align	L1_CACHE_SHIFT
-.Lcpy_body_large:
+.Lback_cpy_body_large:
 	/* pre-load 64 bytes data. */
 	ldp	A_l, A_h, [src, #-16]
 	ldp	B_l, B_h, [src, #-32]
@@ -181,9 +196,6 @@ SYM_FUNC_START_WEAK_PI(memmove)
 	stp	D_l, D_h, [dst, #-64]!
 
 	tst	count, #0x3f
-	b.ne	.Ltail63
+	b.ne	.Lback_tail63
 	ret
-SYM_FUNC_END_PI(memmove)
-EXPORT_SYMBOL(memmove)
-SYM_FUNC_END_ALIAS(__memmove)
-EXPORT_SYMBOL(__memmove)
+SYM_FUNC_END(__memmove_aligned)
