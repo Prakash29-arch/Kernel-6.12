@@ -16,6 +16,8 @@
 /*
  * Header structure must be byte-packed, since the table is provided to
  * bootloader.
+ *
+ * This is the layout of the A13's 5.10 kernel, because its bootloader reads it.
  */
 struct kernel_info {
 	/* For kallsyms */
@@ -28,8 +30,8 @@ struct kernel_info {
 	__u16 bit_per_long;
 	__u16 module_name_len;
 	__u16 symbol_len;
+	__u64 _addresses_pa;	/* always 0, 6.12 has offsets only */
 	__u64 _relative_pa;
-	__u64 _text_pa;
 	__u64 _stext_pa;
 	__u64 _etext_pa;
 	__u64 _sinittext_pa;
@@ -40,7 +42,6 @@ struct kernel_info {
 	__u64 _token_table_pa;
 	__u64 _token_index_pa;
 	__u64 _markers_pa;
-	__u64 _seqs_of_names_pa;
 
 	/* For frame pointer */
 	__u32 thread_size;
@@ -56,8 +57,11 @@ struct kernel_info {
 
 	/* For module kallsyms */
 	__u32 enabled_modules_tree_lookup;
-	__u32 mod_mem_offset;
+	__u32 mod_core_layout_offset;
+	__u32 mod_init_layout_offset;
 	__u32 mod_kallsyms_offset;
+	__u64 module_start_va;
+	__u64 module_end_va;
 } __packed;
 
 struct kernel_all_info {

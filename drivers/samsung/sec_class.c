@@ -53,7 +53,7 @@ EXPORT_SYMBOL(sec_device_destroy);
 
 static int __init sec_class_create(void)
 {
-	sec_class = class_create(THIS_MODULE, "sec");
+	sec_class = class_create("sec");
 
 	if (IS_ERR(sec_class)) {
 		pr_err("Failed to create class(sec) %ld\n", PTR_ERR(sec_class));

@@ -11,6 +11,7 @@
  *	Andrew F. Davis <afd@ti.com>
  */
 
+#include <linux/vmalloc.h>
 #include <linux/debugfs.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-direct.h>
@@ -477,7 +478,7 @@ static void *samsung_heap_do_vmap(struct samsung_dma_buffer *buffer)
 	return vaddr;
 }
 
-static void *samsung_heap_vmap(struct dma_buf *dmabuf)
+static int samsung_heap_vmap(struct dma_buf *dmabuf, struct iosys_map *map)
 {
 	struct samsung_dma_buffer *buffer = dmabuf->priv;
 	void *vaddr;
@@ -502,10 +503,15 @@ static void *samsung_heap_vmap(struct dma_buf *dmabuf)
 out:
 	mutex_unlock(&buffer->lock);
 
-	return vaddr;
+	if (IS_ERR(vaddr))
+		return PTR_ERR(vaddr);
+
+	iosys_map_set_vaddr(map, vaddr);
+
+	return 0;
 }
 
-static void samsung_heap_vunmap(struct dma_buf *dmabuf, void *vaddr)
+static void samsung_heap_vunmap(struct dma_buf *dmabuf, struct iosys_map *map)
 {
 	struct samsung_dma_buffer *buffer = dmabuf->priv;
 

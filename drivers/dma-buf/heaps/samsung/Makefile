@@ -1,3 +1,4 @@
+subdir-ccflags-y += -Wno-format
 # SPDX-License-Identifier: GPL-2.0
 obj-$(CONFIG_DMABUF_HEAPS_SAMSUNG_HPA) += hpa_heap.o
 obj-$(CONFIG_DMABUF_CONTAINER)  += dma-buf-container.o

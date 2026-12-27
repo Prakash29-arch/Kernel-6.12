@@ -93,14 +93,15 @@ int tzdev_platform_smc_call(struct tzdev_smc_data *data)
 	register unsigned long _r5 __asm__(REGISTERS_NAME "5") = data->args[5];
 	register unsigned long _r6 __asm__(REGISTERS_NAME "6") = data->args[6];
 
-	__asm__ __volatile("sub sp, sp, #16\n"
-			"str %0, [sp]\n" : : "r" (data));
-
+	/*
+	 * Tell the compiler what the secure side may change. 5.10 kept "data"
+	 * by moving the stack pointer between two asm statements, which only
+	 * works as long as the compiler does not use the stack in between.
+	 */
 	__asm__ __volatile__(ARCH_EXTENSION SMC(0): "+r"(_r0) , "+r" (_r1) , "+r" (_r2),
-			"+r" (_r3), "+r" (_r4), "+r" (_r5), "+r" (_r6) : : "memory");
-
-	__asm__ __volatile("ldr %0, [sp]\n"
-			"add sp, sp, #16\n" : : "r" (data));
+			"+r" (_r3), "+r" (_r4), "+r" (_r5), "+r" (_r6) : :
+			"x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14",
+			"x15", "x16", "x17", "cc", "memory");
 
 	data->args[0] = _r0;
 	data->args[1] = _r1;

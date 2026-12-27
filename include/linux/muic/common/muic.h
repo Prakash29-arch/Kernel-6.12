@@ -358,7 +358,7 @@ struct muic_platform_data {
 	void (*jig_uart_cb)(int jig_state);
 
 	/* muic GPIO control function */
-#if IS_MODULE(CONFIG_MUIC_NOTIFIER)
+#if IS_ENABLED(CONFIG_MUIC_NOTIFIER)
 	int (*init_gpio_cb)(int switch_sel);
 #else
 	int (*init_gpio_cb)(void);

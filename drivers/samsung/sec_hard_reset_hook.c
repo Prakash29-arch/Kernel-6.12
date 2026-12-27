@@ -17,7 +17,7 @@
 #include <linux/module.h>
 #ifdef CONFIG_OF
 #include <linux/of.h>
-#include <linux/of_gpio.h>
+#include <linux/of_gpio_legacy.h>
 #endif
 #include <linux/moduleparam.h>
 #include "sec_key_notifier.h"
@@ -120,7 +120,7 @@ static bool is_pressed_gpio_key(int gpio, bool active_low)
 #if IS_ENABLED(CONFIG_SEC_PMIC_PWRKEY)
 static bool is_pressed_pmic_key(int gpio, bool active_low)
 {
-	if (pmic_key_is_pwron())
+	if (pmic_key_is_pwron && pmic_key_is_pwron())
 		return true;
 	return false;
 }

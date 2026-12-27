@@ -155,10 +155,13 @@ void dlog_keyword_hash_exit(void)
 	int i;
 	int num_ht = 0;
 	struct dlog_keyword *hash_cur;
+	struct hlist_node *tmp;
 
 	do {
-		hash_for_each(ht[num_ht].table, i, hash_cur, hlist)
+		hash_for_each_safe(ht[num_ht].table, i, tmp, hash_cur, hlist) {
+			hash_del(&hash_cur->hlist);
 			kfree(hash_cur);
+		}
 	} while (++num_ht < DLOG_HT_MAX);
 }
 

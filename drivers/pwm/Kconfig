@@ -551,6 +551,14 @@ config PWM_RZ_MTU3
 	  To compile this driver as a module, choose M here: the module
 	  will be called pwm-rz-mtu3.
 
+config PWM_EXYNOS3830
+	tristate "Exynos3830 PWM driver (from the vendor 5.10 kernel)"
+	depends on OF && ARCH_EXYNOS
+	depends on !PWM_SAMSUNG
+	help
+	  Samsung's own PWM driver for the Exynos3830 (Exynos 850), with the
+	  vendor clocks and register save and restore over suspend.
+
 config PWM_SAMSUNG
 	tristate "Samsung PWM support"
 	depends on PLAT_SAMSUNG || ARCH_S5PV210 || ARCH_EXYNOS || COMPILE_TEST

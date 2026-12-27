@@ -17,6 +17,7 @@
 #include <linux/proc_fs.h>
 #include <linux/blkdev.h>
 #include <linux/uio.h>
+#include <linux/file.h>
 #include <linux/vmalloc.h>
 #include <linux/mount.h>
 #include <linux/sec_debug.h>
@@ -62,7 +63,7 @@ enum data_member {
 	NR_DATA_MEMBER
 };
 
-static struct block_device *sdg_bdev;
+static struct file *sdg_bdev;
 static const char *bdev_path;
 static struct dprt_header *part_header;
 static struct dprt_member members[DPRT_MAX_MEMBERS];
@@ -71,29 +72,7 @@ static int sdg_data_this_offset;
 
 static ssize_t sdg_part_read(void *buf, size_t bytes, loff_t pos)
 {
-	struct block_device *bdev;
-	struct file file;
-	struct kiocb kiocb;
-	struct iov_iter iter;
-	struct kvec iov = {.iov_base = buf, .iov_len = bytes};
-
-	bdev = sdg_bdev;
-
-	pr_debug("%s: start\n", __func__);
-
-	memset(&file, 0, sizeof(struct file));
-	file.f_mapping = bdev->bd_inode->i_mapping;
-	file.f_flags = O_DSYNC | __O_SYNC | O_NOATIME;
-	file.f_inode = bdev->bd_inode;
-	file_ra_state_init(&file.f_ra, file.f_mapping);
-
-	init_sync_kiocb(&kiocb, &file);
-	kiocb.ki_pos = pos;
-	iov_iter_kvec(&iter, READ, &iov, 1, bytes);
-
-	pr_debug("%s: end\n", __func__);
-
-	return generic_file_read_iter(&kiocb, &iter);
+	return kernel_read(sdg_bdev, buf, bytes, &pos);
 }
 
 static int sdg_part_load_header(void)
@@ -222,49 +201,32 @@ fail:
 
 static int init_sdg_bdev(void)
 {
-	struct block_device *bdev;
-	fmode_t mode = FMODE_READ | FMODE_WRITE;
-	int err = 0;
+	struct file *bdev;
 
 	pr_debug("%s: start\n", __func__);
 
-	bdev = blkdev_get_by_path(bdev_path, mode, NULL);
+	/* only read from; 6.12 has no name_to_dev_t() for a second try */
+	bdev = bdev_file_open_by_path(bdev_path, BLK_OPEN_READ, NULL, NULL);
 	if (IS_ERR(bdev)) {
-		dev_t devt;
-
-		pr_err("%s: plan b\n", __func__);
-		devt = name_to_dev_t(bdev_path);
-		if (devt == 0) {
-			pr_err("'name_to_dev_t' failed!\n");
-			err = -EPROBE_DEFER;
-			goto err_blkdev;
-		}
-
-		bdev = blkdev_get_by_dev(devt, mode, NULL);
-		if (IS_ERR(bdev)) {
-			pr_err("'blkdev_get_by_dev' failed! (%ld)\n",
-					PTR_ERR(bdev));
-			err = -EPROBE_DEFER;
-			goto err_blkdev;
-		}
+		pr_err("can't find a block device - %s (%ld)\n", bdev_path,
+		       PTR_ERR(bdev));
+		return -EPROBE_DEFER;
 	}
 
 	sdg_bdev = bdev;
 
 	if (sdg_part_load_header()) {
+		fput(sdg_bdev);
 		sdg_bdev = NULL;
 		return -1;
 	}
 	if (sdg_part_load_members()) {
+		fput(sdg_bdev);
 		sdg_bdev = NULL;
 		return -1;
 	}
 
 	return 0;
-
-err_blkdev:
-	pr_err("can't find a block device - %s\n", bdev_path);
-	return err;
 }
 
 static struct dprt_member *get_sdg_part_member_by_name(const char *name)
@@ -443,14 +405,17 @@ EXPORT_SYMBOL(secdbg_part_init_bdev_path);
 
 static const struct proc_ops dpart_dhst_file_ops = {
 	.proc_read = secdbg_part_dhst_read,
+	.proc_lseek = default_llseek,
 };
 
 static const struct proc_ops dpart_bore_file_ops = {
 	.proc_read = secdbg_part_bore_read,
+	.proc_lseek = default_llseek,
 };
 
 static const struct proc_ops dpart_summ_file_ops = {
 	.proc_read = secdbg_part_summ_read,
+	.proc_lseek = default_llseek,
 };
 
 static int __init secdbg_dprt_init(void)

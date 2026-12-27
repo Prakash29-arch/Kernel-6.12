@@ -12,7 +12,9 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/panic_notifier.h>
 #include <linux/of.h>
+#include <soc/samsung/acpm_ipc_ctrl.h>
 #include <linux/module.h>
 #include <linux/regmap.h>
 #include <linux/mfd/syscon.h>
@@ -290,7 +292,7 @@ static void sec_power_off(void)
 		 * after exynos_acpm_reboot is called
 		 * power on status cannot be read */
 		if ((poweroff_try) || (!s2mpu12_read_pwron_status())) {
-#ifdef CONFIG_EXYNOS_ACPM
+#if 0 /* CONFIG_EXYNOS_ACPM is a module in 5.10, so this is left out there */
 			exynos_acpm_reboot();
 #endif
 			dbg_snapshot_scratch_clear();

@@ -3,6 +3,7 @@
 // Copyright (c) 2009 Samsung Electronics Co., Ltd.
 //      Jaswinder Singh <jassi.brar@samsung.com>
 
+#include <linux/pinctrl/consumer.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/workqueue.h>
@@ -20,7 +21,7 @@
 #include <linux/of_gpio.h>
 #include <soc/samsung/exynos-cpupm.h>
 
-#include <linux/platform_data/spi-s3c64xx.h>
+#include <linux/platform_data/spi-exynos3830.h>
 
 #include <linux/dma/dma-pl330.h>
 
@@ -199,8 +200,8 @@ static ssize_t
 spi_dbg_store(struct device *dev, struct device_attribute *attr,
 		const char *buf, size_t count)
 {
-	struct spi_master *master = dev_get_drvdata(dev);
-	struct s3c64xx_spi_driver_data *sdd = spi_master_get_devdata(master);
+	struct spi_controller *master = dev_get_drvdata(dev);
+	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(master);
 	struct s3c64xx_spi_info *sci = sdd->cntrlr_info;
 	struct s3c64xx_spi_info *check_sci;
 	int ret, input_cmd;
@@ -277,7 +278,7 @@ static void flush_fifo(struct s3c64xx_spi_driver_data *sdd)
 	loops = msecs_to_loops(1);
 	do {
 		val = readl(regs + S3C64XX_SPI_STATUS);
-	} while (TX_FIFO_LVL(val, sdd) && loops--);
+	} while (TX_FIFO_LVL(val, sdd) && --loops);
 
 	if (loops == 0)
 		dev_warn(&sdd->pdev->dev, "Timed out flushing TX FIFO\n");
@@ -290,7 +291,7 @@ static void flush_fifo(struct s3c64xx_spi_driver_data *sdd)
 			readl(regs + S3C64XX_SPI_RX_DATA);
 		else
 			break;
-	} while (loops--);
+	} while (--loops);
 
 	if (loops == 0)
 		dev_warn(&sdd->pdev->dev, "Timed out flushing RX FIFO\n");
@@ -420,9 +421,9 @@ static int acquire_dma(struct s3c64xx_spi_driver_data *sdd)
 static void exynos_usi_init(struct s3c64xx_spi_driver_data *sdd);
 static void s3c64xx_spi_hwinit(struct s3c64xx_spi_driver_data *sdd, int channel);
 
-static int s3c64xx_spi_prepare_transfer(struct spi_master *spi)
+static int s3c64xx_spi_prepare_transfer(struct spi_controller *spi)
 {
-	struct s3c64xx_spi_driver_data *sdd = spi_master_get_devdata(spi);
+	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(spi);
 	struct s3c64xx_spi_info *sci = sdd->cntrlr_info;
 #ifdef CONFIG_PM
 	int ret;
@@ -450,9 +451,9 @@ static int s3c64xx_spi_prepare_transfer(struct spi_master *spi)
 	return 0;
 }
 
-static int s3c64xx_spi_unprepare_transfer(struct spi_master *spi)
+static int s3c64xx_spi_unprepare_transfer(struct spi_controller *spi)
 {
-	struct s3c64xx_spi_driver_data *sdd = spi_master_get_devdata(spi);
+	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(spi);
 #ifdef CONFIG_PM
 	int ret;
 #endif
@@ -861,7 +862,7 @@ static int s3c64xx_spi_map_one_msg(struct s3c64xx_spi_driver_data *sdd,
 	struct s3c64xx_spi_info *sci = sdd->cntrlr_info;
 	struct device *dev = &sdd->pdev->dev;
 
-	if ((msg->is_dma_mapped) || (sci->dma_mode != DMA_MODE))
+	if (sci->dma_mode != DMA_MODE)
 		return 0;
 
 	if (xfer->len <= ((FIFO_LVL_MASK(sdd) >> 1) + 1))
@@ -900,7 +901,7 @@ static void s3c64xx_spi_unmap_one_msg(struct s3c64xx_spi_driver_data *sdd,
 	struct s3c64xx_spi_info *sci = sdd->cntrlr_info;
 	struct device *dev = &sdd->pdev->dev;
 
-	if ((msg->is_dma_mapped) || (sci->dma_mode != DMA_MODE))
+	if (sci->dma_mode != DMA_MODE)
 		return;
 
 	if (xfer->len <= ((FIFO_LVL_MASK(sdd) >> 1) + 1))
@@ -918,10 +919,10 @@ static void s3c64xx_spi_unmap_one_msg(struct s3c64xx_spi_driver_data *sdd,
 }
 
 
-static int s3c64xx_spi_transfer_one_message(struct spi_master *master,
+static int s3c64xx_spi_transfer_one_message(struct spi_controller *master,
 					    struct spi_message *msg)
 {
-	struct s3c64xx_spi_driver_data *sdd = spi_master_get_devdata(master);
+	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(master);
 	struct s3c64xx_spi_info *sci = sdd->cntrlr_info;
 	struct spi_device *spi = msg->spi;
 	struct s3c64xx_spi_csinfo *cs = spi->controller_data;
@@ -944,7 +945,7 @@ static int s3c64xx_spi_transfer_one_message(struct spi_master *master,
 		s3c64xx_spi_config(sdd);
 	}
 
-	if (!(msg->is_dma_mapped) && (sci->dma_mode == DMA_MODE))
+	if (sci->dma_mode == DMA_MODE)
 		s3c64xx_spi_dma_initialize(sdd, msg);
 
 	/* Configure feedback delay */
@@ -1066,8 +1067,7 @@ try_transfer:
 			goto out;
 		}
 
-		if (xfer->delay_usecs)
-			udelay(xfer->delay_usecs);
+		spi_transfer_delay_exec(xfer);
 
 		if (xfer->cs_change) {
 			/* Hint that the next mssg is gonna be
@@ -1209,14 +1209,14 @@ static int s3c64xx_spi_setup(struct spi_device *spi)
 	unsigned long flags;
 	int err;
 
-	sdd = spi_master_get_devdata(spi->master);
+	sdd = spi_controller_get_devdata(spi->controller);
 	if (!cs && spi->dev.of_node) {
 		cs = s3c64xx_get_slave_ctrldata(spi);
 		spi->controller_data = cs;
 	}
 
 	if (IS_ERR_OR_NULL(cs)) {
-		dev_err(&spi->dev, "No CS for SPI(%d)\n", spi->chip_select);
+		dev_err(&spi->dev, "No CS for SPI(%d)\n", spi_get_chipselect(spi, 0));
 		return -ENODEV;
 	}
 
@@ -1358,7 +1358,7 @@ static void s3c64xx_spi_cleanup(struct spi_device *spi)
 static irqreturn_t s3c64xx_spi_irq(int irq, void *data)
 {
 	struct s3c64xx_spi_driver_data *sdd = data;
-	struct spi_master *spi = sdd->master;
+	struct spi_controller *spi = sdd->master;
 	unsigned int val, clr = 0;
 
 	val = readl(sdd->regs + S3C64XX_SPI_STATUS);
@@ -1524,34 +1524,13 @@ static inline struct s3c64xx_spi_port_config *s3c64xx_spi_get_port_config(
 			 platform_get_device_id(pdev)->driver_data;
 }
 
-/*#if defined(CONFIG_CPU_IDLE)
-static int s3c64xx_spi_notifier(struct notifier_block *self,
-				unsigned long cmd, void *v)
-{
-	struct s3c64xx_spi_info *sci;
-
-	switch (cmd) {
-	case LPA_EXIT:
-		list_for_each_entry(sci, &drvdata_list, node)
-			sci->need_hw_init = 1;
-		break;
-	}
-
-	return NOTIFY_OK;
-}
-
-static struct notifier_block s3c64xx_spi_notifier_block = {
-	.notifier_call = s3c64xx_spi_notifier,
-};
-#endif *//* CONFIG_CPU_IDLE */
-
 static int s3c64xx_spi_probe(struct platform_device *pdev)
 {
 	struct resource	*mem_res;
 	struct resource	*res;
 	struct s3c64xx_spi_driver_data *sdd;
 	struct s3c64xx_spi_info *sci = dev_get_platdata(&pdev->dev);
-	struct spi_master *master;
+	struct spi_controller *master;
 	int ret, irq;
 	char clk_name[16];
 	int fifosize;
@@ -1588,7 +1567,7 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 		return irq;
 	}
 
-	master = spi_alloc_master(&pdev->dev,
+	master = spi_alloc_host(&pdev->dev,
 				sizeof(struct s3c64xx_spi_driver_data));
 	if (master == NULL) {
 		dev_err(&pdev->dev, "Unable to allocate SPI Master\n");
@@ -1597,7 +1576,7 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, master);
 
-	sdd = spi_master_get_devdata(master);
+	sdd = spi_controller_get_devdata(master);
 	sdd->port_conf = s3c64xx_spi_get_port_config(pdev);
 	sdd->master = master;
 	sdd->cntrlr_info = sci;
@@ -1606,7 +1585,7 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 	sdd->is_probed = 0;
 	sdd->ops = NULL;
 
-#ifdef CONFIG_EXYNOS_CPUPM
+#if 0 /* CONFIG_EXYNOS_CPUPM is a module in 5.10, so this is left out there */
 	sdd->idle_ip_index = exynos_get_idle_ip_index(dev_name(&pdev->dev));
 #endif
 
@@ -1724,7 +1703,7 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 		}
 	}
 #else
-#ifdef CONFIG_EXYNOS_CPUPM
+#if 0 /* CONFIG_EXYNOS_CPUPM is a module in 5.10, so this is left out there */
 	exynos_update_ip_idle_status(sdd->idle_ip_index, 0);
 #endif
 
@@ -1788,7 +1767,7 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 	pm_runtime_put_sync(&pdev->dev);
 #endif
 
-	if (spi_register_master(master)) {
+	if (spi_register_controller(master)) {
 		dev_err(&pdev->dev, "cannot register SPI master\n");
 		ret = -EBUSY;
 		goto err3;
@@ -1828,21 +1807,21 @@ err2:
 	clk_disable_unprepare(sdd->clk);
 err0:
 	platform_set_drvdata(pdev, NULL);
-	spi_master_put(master);
+	spi_controller_put(master);
 
 	return ret;
 }
 
-static int s3c64xx_spi_remove(struct platform_device *pdev)
+static void s3c64xx_spi_remove(struct platform_device *pdev)
 {
-	struct spi_master *master = spi_master_get(platform_get_drvdata(pdev));
-	struct s3c64xx_spi_driver_data *sdd = spi_master_get_devdata(master);
+	struct spi_controller *master = spi_controller_get(platform_get_drvdata(pdev));
+	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(master);
 
 #ifdef CONFIG_PM
 	pm_runtime_disable(&pdev->dev);
 #endif
 
-	spi_unregister_master(master);
+	spi_unregister_controller(master);
 
 	writel(0, sdd->regs + S3C64XX_SPI_INT_EN);
 
@@ -1850,21 +1829,19 @@ static int s3c64xx_spi_remove(struct platform_device *pdev)
 
 	clk_disable_unprepare(sdd->clk);
 
-#ifdef CONFIG_EXYNOS_CPUPM
+#if 0 /* CONFIG_EXYNOS_CPUPM is a module in 5.10, so this is left out there */
 	exynos_update_ip_idle_status(sdd->idle_ip_index, 1);
 #endif
 
 	platform_set_drvdata(pdev, NULL);
-	spi_master_put(master);
-
-	return 0;
+	spi_controller_put(master);
 }
 
 #ifdef CONFIG_PM
 static void s3c64xx_spi_pin_ctrl(struct device *dev, int state)
 {
-	struct spi_master *master = dev_get_drvdata(dev);
-	struct s3c64xx_spi_driver_data *sdd = spi_master_get_devdata(master);
+	struct spi_controller *master = dev_get_drvdata(dev);
+	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(master);
 	struct pinctrl_state *pin_stat;
 
 	switch(state)
@@ -1896,8 +1873,8 @@ static void s3c64xx_spi_pin_ctrl(struct device *dev, int state)
 
 static int s3c64xx_spi_runtime_suspend(struct device *dev)
 {
-	struct spi_master *master = dev_get_drvdata(dev);
-	struct s3c64xx_spi_driver_data *sdd = spi_master_get_devdata(master);
+	struct spi_controller *master = dev_get_drvdata(dev);
+	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(master);
 	struct s3c64xx_spi_info *sci = sdd->cntrlr_info;
 
 	//if (__clk_get_enable_count(sdd->clk))
@@ -1905,7 +1882,7 @@ static int s3c64xx_spi_runtime_suspend(struct device *dev)
 	//if (__clk_get_enable_count(sdd->src_clk))
 		clk_disable_unprepare(sdd->src_clk);
 
-#ifdef CONFIG_EXYNOS_CPUPM
+#if 0 /* CONFIG_EXYNOS_CPUPM is a module in 5.10, so this is left out there */
 	exynos_update_ip_idle_status(sdd->idle_ip_index, 1);
 #endif
 
@@ -1933,8 +1910,8 @@ static int s3c64xx_spi_runtime_suspend(struct device *dev)
 
 static int s3c64xx_spi_runtime_resume(struct device *dev)
 {
-	struct spi_master *master = dev_get_drvdata(dev);
-	struct s3c64xx_spi_driver_data *sdd = spi_master_get_devdata(master);
+	struct spi_controller *master = dev_get_drvdata(dev);
+	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(master);
 	struct s3c64xx_spi_info *sci = sdd->cntrlr_info;
 
 	s3c64xx_spi_pin_ctrl(dev, 1);
@@ -1946,7 +1923,7 @@ static int s3c64xx_spi_runtime_resume(struct device *dev)
 	}
 
 	if (sci->domain == DOMAIN_TOP) {
-#ifdef CONFIG_EXYNOS_CPUPM
+#if 0 /* CONFIG_EXYNOS_CPUPM is a module in 5.10, so this is left out there */
 		exynos_update_ip_idle_status(sdd->idle_ip_index, 0);
 #endif
 		clk_prepare_enable(sdd->src_clk);
@@ -1955,7 +1932,7 @@ static int s3c64xx_spi_runtime_resume(struct device *dev)
 
 #if defined(CONFIG_VIDEO_EXYNOS_PABLO_ISP)
 	else if (sci->domain == DOMAIN_CAM1 || sci->domain == DOMAIN_ISP) {
-#ifdef CONFIG_EXYNOS_CPUPM
+#if 0 /* CONFIG_EXYNOS_CPUPM is a module in 5.10, so this is left out there */
 		exynos_update_ip_idle_status(sdd->idle_ip_index, 0);
 #endif
 		clk_prepare_enable(sdd->src_clk);
@@ -1973,13 +1950,13 @@ static int s3c64xx_spi_runtime_resume(struct device *dev)
 #ifdef CONFIG_PM_SLEEP
 static int s3c64xx_spi_suspend_operation(struct device *dev)
 {
-	struct spi_master *master = dev_get_drvdata(dev);
-	struct s3c64xx_spi_driver_data *sdd = spi_master_get_devdata(master);
+	struct spi_controller *master = dev_get_drvdata(dev);
+	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(master);
 #ifndef CONFIG_PM
 	struct s3c64xx_spi_info *sci = sdd->cntrlr_info;
 #endif
 
-	int ret = spi_master_suspend(master);
+	int ret = spi_controller_suspend(master);
 	if (ret) {
 		dev_warn(dev, "cannot suspend master\n");
 		return ret;
@@ -1990,7 +1967,7 @@ static int s3c64xx_spi_suspend_operation(struct device *dev)
 		/* Disable the clock */
 		clk_disable_unprepare(sdd->src_clk);
 		clk_disable_unprepare(sdd->clk);
-#ifdef CONFIG_EXYNOS_CPUPM
+#if 0 /* CONFIG_EXYNOS_CPUPM is a module in 5.10, so this is left out there */
 		exynos_update_ip_idle_status(sdd->idle_ip_index, 1);
 #endif
 	}
@@ -2007,8 +1984,8 @@ static int s3c64xx_spi_suspend_operation(struct device *dev)
 
 static int s3c64xx_spi_resume_operation(struct device *dev)
 {
-	struct spi_master *master = dev_get_drvdata(dev);
-	struct s3c64xx_spi_driver_data *sdd = spi_master_get_devdata(master);
+	struct spi_controller *master = dev_get_drvdata(dev);
+	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(master);
 	struct s3c64xx_spi_info *sci = sdd->cntrlr_info;
 	int ret;
 
@@ -2019,7 +1996,7 @@ static int s3c64xx_spi_resume_operation(struct device *dev)
 
 	if (sci->domain == DOMAIN_TOP) {
 		/* Enable the clock */
-#ifdef CONFIG_EXYNOS_CPUPM
+#if 0 /* CONFIG_EXYNOS_CPUPM is a module in 5.10, so this is left out there */
 		exynos_update_ip_idle_status(sdd->idle_ip_index, 0);
 #endif
 		clk_prepare_enable(sdd->src_clk);
@@ -2039,14 +2016,14 @@ static int s3c64xx_spi_resume_operation(struct device *dev)
 		/* Disable the clock */
 		clk_disable_unprepare(sdd->src_clk);
 		clk_disable_unprepare(sdd->clk);
-#ifdef CONFIG_EXYNOS_CPUPM
+#if 0 /* CONFIG_EXYNOS_CPUPM is a module in 5.10, so this is left out there */
 		exynos_update_ip_idle_status(sdd->idle_ip_index, 1);
 #endif
 #endif
 	}
 
 	/* Start the queue running */
-	ret = spi_master_resume(master);
+	ret = spi_controller_resume(master);
 	if (ret)
 		dev_err(dev, "problem starting queue (%d)\n", ret);
 	else
@@ -2057,8 +2034,8 @@ static int s3c64xx_spi_resume_operation(struct device *dev)
 
 static int s3c64xx_spi_suspend(struct device *dev)
 {
-	struct spi_master *master = dev_get_drvdata(dev);
-	struct s3c64xx_spi_driver_data *sdd = spi_master_get_devdata(master);
+	struct spi_controller *master = dev_get_drvdata(dev);
+	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(master);
 	struct s3c64xx_spi_info *sci = sdd->cntrlr_info;
 
 	if (sci->dma_mode != DMA_MODE)
@@ -2071,8 +2048,8 @@ static int s3c64xx_spi_suspend(struct device *dev)
 
 static int s3c64xx_spi_suspend_noirq(struct device *dev)
 {
-	struct spi_master *master = dev_get_drvdata(dev);
-	struct s3c64xx_spi_driver_data *sdd = spi_master_get_devdata(master);
+	struct spi_controller *master = dev_get_drvdata(dev);
+	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(master);
 	struct s3c64xx_spi_info *sci = sdd->cntrlr_info;
 
 	if (sci->dma_mode == DMA_MODE)
@@ -2085,8 +2062,8 @@ static int s3c64xx_spi_suspend_noirq(struct device *dev)
 
 static int s3c64xx_spi_resume(struct device *dev)
 {
-	struct spi_master *master = dev_get_drvdata(dev);
-	struct s3c64xx_spi_driver_data *sdd = spi_master_get_devdata(master);
+	struct spi_controller *master = dev_get_drvdata(dev);
+	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(master);
 	struct s3c64xx_spi_info *sci = sdd->cntrlr_info;
 
 	if (sci->dma_mode != DMA_MODE)
@@ -2099,8 +2076,8 @@ static int s3c64xx_spi_resume(struct device *dev)
 
 static int s3c64xx_spi_resume_noirq(struct device *dev)
 {
-	struct spi_master *master = dev_get_drvdata(dev);
-	struct s3c64xx_spi_driver_data *sdd = spi_master_get_devdata(master);
+	struct spi_controller *master = dev_get_drvdata(dev);
+	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(master);
 	struct s3c64xx_spi_info *sci = sdd->cntrlr_info;
 
 	if (sci->dma_mode == DMA_MODE)

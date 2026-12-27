@@ -33,7 +33,7 @@ struct gpio_afc_pdata {
 struct gpio_afc_ddata {
 	struct device *dev;
 	struct gpio_afc_pdata *pdata;
-	struct wakeup_source ws;
+	struct wakeup_source *ws;
 	struct mutex mutex;
 	struct kthread_worker kworker;
 	struct kthread_work kwork;

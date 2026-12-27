@@ -124,7 +124,8 @@ static int tz_kthread_pool_wait_for_event(unsigned long cpu)
 	DEFINE_WAIT_FUNC(wait, tz_kthread_pool_wake_function);
 
 	for (;;) {
-		prepare_to_wait(&tz_cmd_waitqueue, &wait, TASK_UNINTERRUPTIBLE);
+		/* idle, not uninterruptible: these threads wait all the time and are no load */
+		prepare_to_wait(&tz_cmd_waitqueue, &wait, TASK_IDLE);
 		ret = tz_kthread_pool_should_wake(cpu);
 		if (ret != KTHREAD_SHOULD_SLEEP)
 			break;
@@ -237,12 +238,12 @@ static void tz_kthread_pool_park_all(void)
 	unsigned int cpu;
 	struct task_struct *tz_worker;
 
-	get_online_cpus();
+	cpus_read_lock();
 	for_each_online_cpu(cpu) {
 		tz_worker = *per_cpu_ptr(tz_kthread_pool_smp_hotplug.store, cpu);
 		kthread_park(tz_worker);
 	}
-	put_online_cpus();
+	cpus_read_unlock();
 }
 
 tzdev_early_initcall(tz_kthread_pool_init);

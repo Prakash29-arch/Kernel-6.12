@@ -6,6 +6,7 @@
  *              http://www.samsung.com
  */
 
+#include <linux/panic_notifier.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/of.h>
@@ -912,6 +913,15 @@ EXPORT_SYMBOL(secdbg_exin_set_decon);
 
 void secdbg_exin_set_batt(int cap, int volt, int temp, int curr)
 {
+	/*
+	 * The A13 bootloader's debug memory layout doesn't match what this
+	 * A14 kernel expects, so the extra-info buffer never comes up and
+	 * every battery update logged four "not ready"/"fail to find" lines.
+	 * Skip quietly when the buffer or its BAT slot isn't there.
+	 */
+	if (!sh_buf || !exin_ready || !search_item_by_key("BAT", SLOT_32, NR_MAIN_SLOT))
+		return;
+
 	clear_item_val("BAT");
 	set_item_val("BAT", "%03d/%04d/%04d/%06d", cap, volt, temp, curr);
 }
@@ -1137,7 +1147,7 @@ static void secdbg_exin_set_fault(enum secdbg_exin_fault_type type,
 	set_item_val("FAULT", "0x%lx", addr);
 	set_item_val("PC", "%pS", regs->pc);
 	set_item_val("LR", "%pS",
-			user_mode(regs) ? lr : ptrauth_strip_insn_pac(lr));
+			user_mode(regs) ? lr : ptrauth_strip_kernel_insn_pac(lr));
 
 	if (type == UNDEF_FAULT && addr >= kimage_voffset) {
 		paddr = virt_to_phys((void *)addr);
@@ -1410,29 +1420,35 @@ static void android_vh_watchdog_timer_softlockup(void *data,
 		panic("softlockup: hung tasks");
 	}
 }
-static void android_rvh_do_undefinstr(void *data,
-		struct pt_regs *regs, bool user)
+
+/* 6.12 has one hook for each of these where 5.10 had do_undefinstr/bad_mode */
+static void android_rvh_do_el1_undef(void *data,
+		struct pt_regs *regs, unsigned long esr)
 {
 	if (!user_mode(regs))
 		secdbg_exin_set_fault(UNDEF_FAULT, (unsigned long)regs->pc, regs);
 }
 
-static void android_rvh_bad_mode(void *data,
-		struct pt_regs *regs, unsigned int esr, int reason)
+static void android_rvh_do_el1_fpac(void *data,
+		struct pt_regs *regs, unsigned long esr)
 {
 	if (!user_mode(regs)) {
-		if (reason == 0xFA017) {
-			secdbg_exin_set_fault(PTRAUTH_FAULT, (unsigned long)regs->pc, regs);
-			secdbg_exin_set_esr(esr);
-		} else {
-			secdbg_exin_set_fault(BAD_MODE_FAULT, (unsigned long)regs->pc, regs);
-			secdbg_exin_set_esr(esr);
-		}
+		secdbg_exin_set_fault(PTRAUTH_FAULT, (unsigned long)regs->pc, regs);
+		secdbg_exin_set_esr(esr);
+	}
+}
+
+static void android_rvh_panic_unhandled(void *data,
+		struct pt_regs *regs, const char *vector, unsigned long esr)
+{
+	if (!user_mode(regs)) {
+		secdbg_exin_set_fault(BAD_MODE_FAULT, (unsigned long)regs->pc, regs);
+		secdbg_exin_set_esr(esr);
 	}
 }
 
 static void android_rvh_arm64_serror_panic(void *data,
-		struct pt_regs *regs, unsigned int esr)
+		struct pt_regs *regs, unsigned long esr)
 {
 	if (regs && !user_mode(regs)) {
 		secdbg_exin_set_fault(SERROR_FAULT, (unsigned long)regs->pc, regs);
@@ -1441,14 +1457,14 @@ static void android_rvh_arm64_serror_panic(void *data,
 }
 
 static void android_rvh_die_kernel_fault(void *data,
-		struct pt_regs *regs, unsigned int esr, unsigned long addr, const char *msg)
+		const char *msg, unsigned long addr, unsigned long esr, struct pt_regs *regs)
 {
 	secdbg_exin_set_fault(KERNEL_FAULT, addr, regs);
 	secdbg_exin_set_esr(esr);
 }
 
-static void android_rvh_do_sea(void *data, struct pt_regs *regs,
-		unsigned int esr, unsigned long addr, const char *msg)
+static void android_rvh_do_sea(void *data,
+		unsigned long addr, unsigned long esr, struct pt_regs *regs)
 {
 	if (!user_mode(regs)) {
 		secdbg_exin_set_fault(SEABORT_FAULT, addr, regs);
@@ -1456,15 +1472,9 @@ static void android_rvh_do_sea(void *data, struct pt_regs *regs,
 	}
 }
 
-static void android_rvh_do_mem_abort(void *data,
-		struct pt_regs *regs, unsigned int esr, unsigned long addr, const char *msg)
-{
-	secdbg_exin_set_fault(MEM_ABORT_FAULT, addr, regs);
-	secdbg_exin_set_esr(esr);
-}
-
+/* do_mem_abort() ends in die_kernel_fault() in 6.12, so that hook covers it */
 static void android_rvh_do_sp_pc_abort(void *data,
-		struct pt_regs *regs, unsigned int esr, unsigned long addr, bool user)
+		unsigned long addr, unsigned long esr, struct pt_regs *regs)
 {
 	if (!user_mode(regs)) {
 		secdbg_exin_set_fault(SP_PC_ABORT_FAULT, addr, regs);
@@ -1533,7 +1543,7 @@ static int secdbg_exin_die_handler(struct notifier_block *nb,
 
 	set_item_val("PC", "%pS", regs->pc);
 	set_item_val("LR", "%pS",
-			user_mode(regs) ? lr : ptrauth_strip_insn_pac(lr));
+			user_mode(regs) ? lr : ptrauth_strip_kernel_insn_pac(lr));
 
 	return NOTIFY_DONE;
 }
@@ -1546,12 +1556,12 @@ static struct notifier_block nb_die_block = {
 static void register_vendor_hooks(void)
 {
 	register_trace_android_vh_watchdog_timer_softlockup(android_vh_watchdog_timer_softlockup, NULL);
-	register_trace_android_rvh_do_undefinstr(android_rvh_do_undefinstr, NULL);
-	register_trace_android_rvh_bad_mode(android_rvh_bad_mode, NULL);
+	register_trace_android_rvh_do_el1_undef(android_rvh_do_el1_undef, NULL);
+	register_trace_android_rvh_do_el1_fpac(android_rvh_do_el1_fpac, NULL);
+	register_trace_android_rvh_panic_unhandled(android_rvh_panic_unhandled, NULL);
 	register_trace_android_rvh_arm64_serror_panic(android_rvh_arm64_serror_panic, NULL);
 	register_trace_android_rvh_die_kernel_fault(android_rvh_die_kernel_fault, NULL);
 	register_trace_android_rvh_do_sea(android_rvh_do_sea, NULL);
-	register_trace_android_rvh_do_mem_abort(android_rvh_do_mem_abort, NULL);
 	register_trace_android_rvh_do_sp_pc_abort(android_rvh_do_sp_pc_abort, NULL);
 	register_trace_android_rvh_report_bug(android_rvh_report_bug, NULL);
 	register_trace_android_vh_try_to_freeze_todo_unfrozen(android_vh_try_to_freeze_todo_unfrozen, NULL);

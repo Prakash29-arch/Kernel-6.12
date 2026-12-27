@@ -38,7 +38,7 @@ static int do_s3c2410wdt_builtin_expire_watchdog(void)
 	/* emergency reset with wdt reset */
 	wtcon = readl(wdt->reg_base + S3C2410_WTCON);
 #if !IS_ENABLED(CONFIG_SEC_DEBUG)
-	dev_info(wdt->dev, "WTCON: 0x%x\n", wtcon);
+	dev_info(wdt->dev, "WTCON: 0x%lx\n", wtcon);
 #endif
 
 	wtcon |= S3C2410_WTCON_RSTEN | S3C2410_WTCON_ENABLE;
@@ -124,10 +124,9 @@ static int s3c2410_builtin_wdt_probe(struct platform_device *pdev)
 
 	/* get the memory region for the watchdog timer */
 	wdt->reg_base = of_iomap(np, 0);
-	if (IS_ERR(wdt->reg_base)) {
-		ret = PTR_ERR(wdt->reg_base);
-		return ret;
-	}
+	of_node_put(np);
+	if (!wdt->reg_base)
+		return -ENOMEM;
 
 	wdt->dev = dev;
 	spin_lock_init(&wdt->lock);

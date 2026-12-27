@@ -307,7 +307,7 @@ static int dmabuf_trace_task_release(struct inode *inode, struct file *file)
 	if (!(task->task->flags & PF_EXITING)) {
 		pr_err("%s: Invalid to close '%d' on process '%s'(%x, %lx)\n",
 		       __func__, task->task->pid, task->task->comm,
-		       task->task->flags, task->task->state);
+		       task->task->flags, (unsigned long)READ_ONCE(task->task->__state));
 		dump_stack();
 	}
 

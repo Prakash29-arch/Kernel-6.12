@@ -227,10 +227,10 @@ static void secdbg_base_set_taskinfo(void)
 
 	task->ti.struct_size = sizeof(struct thread_info);
 	SET_MEMBER_TYPE_INFO(&task->ti.flags, struct thread_info, flags);
-	SET_MEMBER_TYPE_INFO(&task->ts.cpu, struct task_struct, cpu);
+	SET_MEMBER_TYPE_INFO(&task->ts.cpu, struct task_struct, thread_info.cpu);
 
 	task->ts.struct_size = sizeof(struct task_struct);
-	SET_MEMBER_TYPE_INFO(&task->ts.state, struct task_struct, state);
+	SET_MEMBER_TYPE_INFO(&task->ts.state, struct task_struct, __state);
 	SET_MEMBER_TYPE_INFO(&task->ts.exit_state, struct task_struct,
 					exit_state);
 	SET_MEMBER_TYPE_INFO(&task->ts.stack, struct task_struct, stack);
@@ -241,8 +241,7 @@ static void secdbg_base_set_taskinfo(void)
 	SET_MEMBER_TYPE_INFO(&task->ts.comm, struct task_struct, comm);
 	SET_MEMBER_TYPE_INFO(&task->ts.tasks_next, struct task_struct,
 					tasks.next);
-	SET_MEMBER_TYPE_INFO(&task->ts.thread_group_next,
-					struct task_struct, thread_group.next);
+	/* ts.thread_group_next stays empty: 6.12 has no task_struct.thread_group */
 	SET_MEMBER_TYPE_INFO(&task->ts.fp, struct task_struct,
 					thread.cpu_context.fp);
 	SET_MEMBER_TYPE_INFO(&task->ts.sp, struct task_struct,
@@ -264,10 +263,10 @@ static void secdbg_base_set_taskinfo(void)
 #if IS_ENABLED(CONFIG_SEC_DEBUG_DTASK)
 	SET_MEMBER_TYPE_INFO(&task->ts.ssdbg_wait__type,
 					struct task_struct,
-					android_vendor_data1[0]);
+					android_oem_data1[0]);
 	SET_MEMBER_TYPE_INFO(&task->ts.ssdbg_wait__data,
 					struct task_struct,
-					android_vendor_data1[1]);
+					android_oem_data1[1]);
 #endif
 
 	task->init_task = (uint64_t)&init_task;
@@ -426,7 +425,7 @@ static int secdbg_base_reserved_memory_setup(struct device *dev)
 	int page_size, mem_count = 0;
 	void *vaddr;
 	pgprot_t prot = __pgprot(PROT_NORMAL_NC);
-	unsigned long flags = VM_NO_GUARD | VM_MAP;
+	unsigned long flags = VM_MAP;
 	struct reserved_mem *rmem;
 	struct device_node *rmem_np;
 

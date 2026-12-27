@@ -26,7 +26,7 @@
 #include <linux/reboot.h>
 #include <linux/platform_device.h>
 #include <linux/of.h>
-#include <asm/stackprotector.h>
+#include <linux/stackprotector.h>
 
 #include <soc/samsung/debug-snapshot.h>
 #if IS_ENABLED(CONFIG_SOC_S5E3830)
@@ -2074,12 +2074,14 @@ static int sec_debug_set_force_error(const char *val, const struct kernel_param 
 	return 0;
 }
 
-static const struct kernel_param_ops sec_debug_force_error_ops = {
+static const struct kernel_param_ops __maybe_unused sec_debug_force_error_ops = {
 	.set	= sec_debug_set_force_error,
 	.get	= sec_debug_get_force_error,
 };
 
+#if !IS_ENABLED(CONFIG_SAMSUNG_PRODUCT_SHIP) || IS_ENABLED(CONFIG_SEC_FACTORY)
 module_param_cb(force_error, &sec_debug_force_error_ops, NULL, 0600);
+#endif
 
 static int secdbg_test_probe(struct platform_device *pdev)
 {

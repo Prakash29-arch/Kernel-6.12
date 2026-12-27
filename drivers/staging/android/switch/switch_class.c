@@ -93,7 +93,7 @@ void switch_set_state(struct switch_dev *sdev, int state)
 			kobject_uevent_env(&sdev->dev->kobj, KOBJ_CHANGE, envp);
 			free_page((unsigned long)prop_buf);
 		} else {
-			pr_err("out of memory in %d\n", __func__);
+			pr_err("out of memory in %s\n", __func__);
 			kobject_uevent(&sdev->dev->kobj, KOBJ_CHANGE);
 		}
 	}
@@ -103,7 +103,7 @@ EXPORT_SYMBOL_GPL(switch_set_state);
 static int create_switch_class(void)
 {
 	if (!switch_class) {
-		switch_class = class_create(THIS_MODULE, "switch");
+		switch_class = class_create("switch");
 		if (IS_ERR(switch_class))
 			return PTR_ERR(switch_class);
 		atomic_set(&device_count, 0);

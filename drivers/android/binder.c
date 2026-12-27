@@ -119,6 +119,13 @@ enum {
 	BINDER_DEBUG_PRIORITY_CAP           = 1U << 13,
 	BINDER_DEBUG_SPINLOCKS              = 1U << 14,
 };
+/*
+ * Binder debug messages are compiled out: failed and dead transactions are
+ * routine on Android, and every transaction tested the mask dozens of times.
+ * To debug binder, build with BINDER_DEBUG_ENABLED 1.
+ */
+#define BINDER_DEBUG_ENABLED 0
+
 static uint32_t binder_debug_mask = BINDER_DEBUG_USER_ERROR |
 	BINDER_DEBUG_FAILED_TRANSACTION | BINDER_DEBUG_DEAD_TRANSACTION;
 module_param_named(debug_mask, binder_debug_mask, uint, 0644);
@@ -147,7 +154,7 @@ static __printf(2, 3) void binder_debug(int mask, const char *format, ...)
 	struct va_format vaf;
 	va_list args;
 
-	if (binder_debug_mask & mask) {
+	if (BINDER_DEBUG_ENABLED && (binder_debug_mask & mask)) {
 		va_start(args, format);
 		vaf.va = &args;
 		vaf.fmt = format;
@@ -164,7 +171,7 @@ static __printf(1, 2) void binder_user_error(const char *format, ...)
 	struct va_format vaf;
 	va_list args;
 
-	if (binder_debug_mask & BINDER_DEBUG_USER_ERROR) {
+	if (BINDER_DEBUG_ENABLED && (binder_debug_mask & BINDER_DEBUG_USER_ERROR)) {
 		va_start(args, format);
 		vaf.va = &args;
 		vaf.fmt = format;
@@ -594,6 +601,7 @@ static void binder_wakeup_poll_threads_ilocked(struct binder_proc *proc,
 		thread = rb_entry(n, struct binder_thread, rb_node);
 		if (thread->looper & BINDER_LOOPER_STATE_POLL &&
 		    binder_available_for_proc_work_ilocked(thread)) {
+			trace_android_vh_binder_wakeup_ilocked(thread->task, sync, proc);
 			if (sync)
 				wake_up_interruptible_sync(&thread->wait);
 			else
@@ -653,6 +661,7 @@ static void binder_wakeup_thread_ilocked(struct binder_proc *proc,
 	assert_spin_locked(&proc->inner_lock);
 
 	if (thread) {
+		trace_android_vh_binder_wakeup_ilocked(thread->task, sync, proc);
 		if (sync)
 			wake_up_interruptible_sync(&thread->wait);
 		else

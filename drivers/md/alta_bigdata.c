@@ -14,13 +14,13 @@
 
 static DEFINE_MUTEX(alta_lock);
 
-char* alta_buf;
-size_t * alta_offset,alta_size;
+static char *alta_buf;
+static size_t *alta_offset, alta_size;
 
-struct kobject *kobj_ref;
+static struct kobject *kobj_ref;
 
 
-void set_print_buf(char * buf, size_t * offset, size_t size)
+static void set_print_buf(char * buf, size_t * offset, size_t size)
 {
     alta_buf = buf;
     alta_offset = offset;
@@ -30,7 +30,7 @@ void set_print_buf(char * buf, size_t * offset, size_t size)
 }
 
 
-void alta_print(const char *fmt, ...)
+static __printf(1, 2) void alta_print(const char *fmt, ...)
 {
     size_t offset = *alta_offset;
 
@@ -99,7 +99,7 @@ static void show_blks_cnt(void){
 }
 
 
-ssize_t alta_bigdata_read(struct file *filep, char __user *buf, size_t size, loff_t *offset){
+static ssize_t alta_bigdata_read(struct file *filep, char __user *buf, size_t size, loff_t *offset){
     ssize_t ret;
     size_t proc_offset = 0;
     char* proc_buf = kzalloc(ALTA_BUF_SIZE, GFP_KERNEL);
@@ -150,9 +150,10 @@ static ssize_t sysfs_show(struct kobject *kobj,
 
 static const struct proc_ops alta_proc_ops = {
     .proc_read           = alta_bigdata_read,
+    .proc_lseek           = default_llseek,
 };
 
-struct kobj_attribute alta_attr = __ATTR(dmv_info, 0444, sysfs_show, NULL);
+static struct kobj_attribute alta_attr = __ATTR(dmv_info, 0444, sysfs_show, NULL);
 
 static int __init alta_bigdata_init(void){
     if (proc_create("alta_bigdata",0444,NULL,&alta_proc_ops) == NULL) {
@@ -174,7 +175,6 @@ static int __init alta_bigdata_init(void){
 
 bad_sysfs:
     kobject_put(kobj_ref);
-    sysfs_remove_file(kernel_kobj, &alta_attr.attr);
 
 bad_proc:
     free_b_info();
@@ -185,7 +185,6 @@ bad_proc:
 
 static void __exit alta_bigdata_exit(void){
     kobject_put(kobj_ref);
-    sysfs_remove_file(kernel_kobj, &alta_attr.attr);
 
     free_b_info();
     remove_proc_entry("alta_bigdata", NULL);

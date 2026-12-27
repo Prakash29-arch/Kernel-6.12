@@ -14,3 +14,4 @@ obj-				:=
 obj-$(CONFIG_SEC_PM_DEBUG)		+= sec_pm_debug.o
 
 ccflags-y := -Wformat
+obj-y					+= sec_thermistor/

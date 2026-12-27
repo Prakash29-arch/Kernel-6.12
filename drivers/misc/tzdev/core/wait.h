@@ -63,11 +63,9 @@ do {										\
 ({										\
 	DEFINE_WAIT_FUNC(wait, woken_wake_function);				\
 	add_wait_queue(&wq, &wait);						\
-	freezer_do_not_count();							\
 	while (!(condition))							\
-		wait_woken(&wait, TASK_UNINTERRUPTIBLE,				\
+		wait_woken(&wait, TASK_IDLE | TASK_FREEZABLE,		\
 			MAX_SCHEDULE_TIMEOUT);					\
-	freezer_count();							\
 	remove_wait_queue(&wq, &wait);						\
 })
 

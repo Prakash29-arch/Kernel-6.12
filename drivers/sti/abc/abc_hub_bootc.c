@@ -18,6 +18,7 @@
  *
  */
 
+#include <linux/of.h>
 #include <linux/sti/abc_hub.h>
 #include <linux/workqueue.h>
 #if IS_ENABLED(CONFIG_SEC_KUNIT)

@@ -29,9 +29,12 @@ ANDROID_KABI_DECLONLY(dma_map_ops);
 
 #include "of_private.h"
 
-static struct reserved_mem reserved_mem_array[MAX_RESERVED_REGIONS] __initdata;
-static struct reserved_mem *reserved_mem __refdata = reserved_mem_array;
-static int total_reserved_mem_cnt = MAX_RESERVED_REGIONS;
+/*
+ * Not the array of 6.12.123 that starts in __initdata and moves: Samsung's drivers
+ * keep the pointer that their setup function gets, and a region without a fixed
+ * address is set up before the move.
+ */
+static struct reserved_mem reserved_mem[MAX_RESERVED_REGIONS];
 static int reserved_mem_count;
 
 static int __init early_init_dt_alloc_reserved_memory_arch(phys_addr_t size,
@@ -60,59 +63,6 @@ static int __init early_init_dt_alloc_reserved_memory_arch(phys_addr_t size,
 	return err;
 }
 
-/*
- * alloc_reserved_mem_array() - allocate memory for the reserved_mem
- * array using memblock
- *
- * This function is used to allocate memory for the reserved_mem
- * array according to the total number of reserved memory regions
- * defined in the DT.
- * After the new array is allocated, the information stored in
- * the initial static array is copied over to this new array and
- * the new array is used from this point on.
- */
-static int __init alloc_reserved_mem_array(void)
-{
-	struct reserved_mem *new_array;
-	size_t alloc_size, copy_size, memset_size;
-	int ret;
-
-	if (!total_reserved_mem_cnt)
-		return 0;
-
-	alloc_size = array_size(total_reserved_mem_cnt, sizeof(*new_array));
-	if (alloc_size == SIZE_MAX) {
-		ret = -EOVERFLOW;
-		goto fail;
-	}
-
-	new_array = memblock_alloc(alloc_size, SMP_CACHE_BYTES);
-	if (!new_array) {
-		ret = -ENOMEM;
-		goto fail;
-	}
-
-	copy_size = array_size(reserved_mem_count, sizeof(*new_array));
-	if (copy_size == SIZE_MAX) {
-		memblock_free(new_array, alloc_size);
-		ret = -EOVERFLOW;
-		goto fail;
-	}
-
-	memset_size = alloc_size - copy_size;
-
-	memcpy(new_array, reserved_mem, copy_size);
-	memset(new_array + reserved_mem_count, 0, memset_size);
-
-	reserved_mem = new_array;
-	return 0;
-
-fail:
-	pr_err("Failed to allocate memory for reserved_mem array with err: %d", ret);
-	reserved_mem_count = 0;
-	return ret;
-}
-
 static void __init fdt_init_reserved_mem_node(struct reserved_mem *rmem);
 /*
  * fdt_reserved_mem_save_node() - save fdt node for second pass initialization
@@ -122,7 +72,7 @@ static void __init fdt_reserved_mem_save_node(unsigned long node, const char *un
 {
 	struct reserved_mem *rmem = &reserved_mem[reserved_mem_count];
 
-	if (reserved_mem_count == total_reserved_mem_cnt) {
+	if (reserved_mem_count == ARRAY_SIZE(reserved_mem)) {
 		pr_err("not enough space for all defined regions.\n");
 		return;
 	}
@@ -138,6 +88,16 @@ static void __init fdt_reserved_mem_save_node(unsigned long node, const char *un
 	reserved_mem_count++;
 	return;
 }
+
+/*
+ * Samsung groups the debug_snapshot regions in a node of their own. 5.10
+ * looked at every node below /reserved-memory, so do that here too. Seeing
+ * only the first level would leave those regions in use as normal memory.
+ */
+#define for_each_reserved_mem_node(child, fdt, node, depth)		\
+	for (depth = 0, child = fdt_next_node(fdt, node, &depth);	\
+	     child >= 0 && depth > 0;					\
+	     child = fdt_next_node(fdt, child, &depth))
 
 static int __init early_init_dt_reserve_memory(phys_addr_t base,
 					       phys_addr_t size, bool nomap)
@@ -243,7 +203,7 @@ void __init fdt_scan_reserved_mem_reg_nodes(void)
 	const void *fdt = initial_boot_params;
 	phys_addr_t base, size;
 	const __be32 *prop;
-	int node, child;
+	int node, child, depth;
 	int len;
 
 	if (!fdt)
@@ -255,16 +215,12 @@ void __init fdt_scan_reserved_mem_reg_nodes(void)
 		return;
 	}
 
-	/* Attempt dynamic allocation of a new reserved_mem array */
-	if (alloc_reserved_mem_array())
-		return;
-
 	if (__reserved_mem_check_root(node)) {
 		pr_err("Reserved memory: unsupported node format, ignoring\n");
 		return;
 	}
 
-	fdt_for_each_subnode(child, fdt, node) {
+	for_each_reserved_mem_node(child, fdt, node, depth) {
 		const char *uname;
 
 		prop = of_get_flat_dt_prop(child, "reg", &len);
@@ -302,8 +258,8 @@ static int __init __reserved_mem_alloc_size(unsigned long node, const char *unam
  */
 int __init fdt_scan_reserved_mem(void)
 {
-	int node, child;
-	int dynamic_nodes_cnt = 0, count = 0;
+	int node, child, depth;
+	int dynamic_nodes_cnt = 0;
 	int dynamic_nodes[MAX_RESERVED_REGIONS];
 	const void *fdt = initial_boot_params;
 
@@ -316,7 +272,7 @@ int __init fdt_scan_reserved_mem(void)
 		return -EINVAL;
 	}
 
-	fdt_for_each_subnode(child, fdt, node) {
+	for_each_reserved_mem_node(child, fdt, node, depth) {
 		const char *uname;
 		int err;
 
@@ -326,9 +282,6 @@ int __init fdt_scan_reserved_mem(void)
 		uname = fdt_get_name(fdt, child, NULL);
 
 		err = __reserved_mem_reserve_reg(child, uname);
-		if (!err)
-			count++;
-
 		/*
 		 * Save the nodes for the dynamically-placed regions
 		 * into an array which will be used for allocation right
@@ -350,15 +303,11 @@ int __init fdt_scan_reserved_mem(void)
 	}
 	for (int i = 0; i < dynamic_nodes_cnt; i++) {
 		const char *uname;
-		int err;
 
 		child = dynamic_nodes[i];
 		uname = fdt_get_name(fdt, child, NULL);
-		err = __reserved_mem_alloc_size(child, uname);
-		if (!err)
-			count++;
+		__reserved_mem_alloc_size(child, uname);
 	}
-	total_reserved_mem_cnt = count;
 	return 0;
 }
 
@@ -564,18 +513,24 @@ static int __init __rmem_cmp(const void *a, const void *b)
 
 static void __init __rmem_check_for_overlap(void)
 {
+	/*
+	 * The regions are initialised before this check. Drivers keep the
+	 * pointer their init function got, so the array itself must not move.
+	 */
+	static struct reserved_mem sorted[MAX_RESERVED_REGIONS] __initdata;
 	int i;
 
 	if (reserved_mem_count < 2)
 		return;
 
-	sort(reserved_mem, reserved_mem_count, sizeof(reserved_mem[0]),
+	memcpy(sorted, reserved_mem, sizeof(sorted));
+	sort(sorted, reserved_mem_count, sizeof(sorted[0]),
 	     __rmem_cmp, NULL);
 	for (i = 0; i < reserved_mem_count - 1; i++) {
 		struct reserved_mem *this, *next;
 
-		this = &reserved_mem[i];
-		next = &reserved_mem[i + 1];
+		this = &sorted[i];
+		next = &sorted[i + 1];
 
 		if (this->base + this->size > next->base) {
 			phys_addr_t this_end, next_end;

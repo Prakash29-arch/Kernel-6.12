@@ -14,8 +14,11 @@ static bool __is_might_sleep_bug(struct task_struct *tsk)
 	return (tsk == NULL);
 }
 
-static void _secdbg_trace_sched_bug(void *ignore, struct task_struct *tsk)
+/* 6.12 passes NULL to schedule_bug as well and has no dequeue_task_idle hook */
+static void _secdbg_trace_sched_bug(void *ignore, void *data)
 {
+	struct task_struct *tsk = data;
+
 	if (IS_ENABLED(CONFIG_SEC_DEBUG_ATOMIC_SLEEP_PANIC) &&
 			!__is_might_sleep_bug(tsk))
 		BUG();
@@ -26,7 +29,6 @@ int __init secdbg_atsl_init(void)
 	pr_info("%s\n", __func__);
 
 	register_trace_android_rvh_schedule_bug(_secdbg_trace_sched_bug, NULL);
-	register_trace_android_rvh_dequeue_task_idle(_secdbg_trace_sched_bug, NULL);
 
 	return 0;
 }

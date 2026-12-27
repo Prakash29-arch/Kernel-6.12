@@ -1600,6 +1600,24 @@ config SERIAL_ESP32_ACM
 	  snippet may be used:
 	    earlycon=esp32s3acm,mmio32,0x60038000
 
+config SERIAL_EXYNOS
+        bool "Exynos SoC serial support"
+        depends on PLAT_SAMSUNG || ARCH_EXYNOS
+        select SERIAL_CORE
+        help
+          Support for the on-chip UARTs on the Samsung Exynos series CPUs,
+          providing /dev/ttySAC0, 1 and 2 (note, some machines may not
+          provide all of these ports, depending on how the serial port
+          pins are configured.
+
+config SERIAL_EXYNOS_UARTS
+        int
+        depends on SERIAL_EXYNOS
+        default 16
+        help
+          Select the number of available UART ports for the Samsung
+          Exynos serial driver
+
 endmenu
 
 config SERIAL_MCTRL_GPIO

@@ -58,6 +58,8 @@ static struct genl_family slsi_kic_fam = {
 	.post_doit = slsi_kic_post_doit,
 	.ops = slsi_kic_ops,
 	.n_ops = SLSI_MAX_NUM_KIC_OPS,
+	/* The operations have no policy, see scsc_wlbtd.c. */
+	.resv_start_op = __SLSI_KIC_CMD_AFTER_LAST,
 	.mcgrps = slsi_kic_general_system_mcgrp,
 	.n_mcgrps = SLSI_MAX_NUM_MULTICAST_GROUP,
 };

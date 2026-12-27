@@ -21,6 +21,11 @@ enum tcp_state_change_reason {
 struct sock;
 struct sockaddr_in6;
 struct tcp_sock;
+struct packet_type;
+struct list_head;
+DECLARE_HOOK(android_vh_ptype_head,
+	TP_PROTO(const struct packet_type *pt, struct list_head *vendor_pt),
+	TP_ARGS(pt, vendor_pt));
 DECLARE_HOOK(android_vh_tcp_v4_connect,
 	TP_PROTO(struct sock *sk, struct sockaddr *uaddr), TP_ARGS(sk, uaddr));
 DECLARE_HOOK(android_vh_tcp_v6_connect,

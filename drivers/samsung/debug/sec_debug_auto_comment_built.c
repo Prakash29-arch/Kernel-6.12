@@ -176,6 +176,7 @@ static ssize_t secdbg_comm_auto_comment_proc_read(struct file *file, char __user
 
 static const struct proc_ops sec_reset_auto_comment_proc_fops = {
 	.proc_read = secdbg_comm_auto_comment_proc_read,
+	.proc_lseek = default_llseek,
 };
 
 static int __init secdbg_comm_auto_comment_proc_init(void)

@@ -6,6 +6,7 @@
  * Author: <hyesoo.yu@samsung.com> for Samsung
  */
 
+#include <linux/vmalloc.h>
 #include <linux/anon_inodes.h>
 #include <linux/cma.h>
 #include <linux/debugfs.h>
@@ -103,7 +104,7 @@ void hpa_event_record(enum hpa_event_type type, struct dma_buf *dmabuf, ktime_t 
 
 	event->begin = begin;
 	event->done = ktime_get();
-	strlcpy(event->heapname, dmabuf->exp_name, sizeof(event->heapname));
+	strscpy(event->heapname, dmabuf->exp_name, sizeof(event->heapname));
 	event->ino = file_inode(dmabuf->file)->i_ino;
 	event->size = dmabuf->size;
 	event->type = type;

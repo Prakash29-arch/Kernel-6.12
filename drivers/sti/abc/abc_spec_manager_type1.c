@@ -15,6 +15,7 @@
  * GNU General Public License for more details.
  *
  */
+#include <linux/of.h>
 #include <linux/sti/abc_spec_manager.h>
 #if IS_ENABLED(CONFIG_SEC_KUNIT)
 #include <linux/sti/abc_kunit.h>

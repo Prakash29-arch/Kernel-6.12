@@ -357,9 +357,9 @@ static int sec_reloc_gpio_probe(struct platform_device *pdev)
 			ARRAY_SIZE(__reloc_gpio_dev_builder));
 }
 
-static int sec_reloc_gpio_remove(struct platform_device *pdev)
+static void sec_reloc_gpio_remove(struct platform_device *pdev)
 {
-	return __reloc_gpio_remove(pdev, __reloc_gpio_dev_builder,
+	__reloc_gpio_remove(pdev, __reloc_gpio_dev_builder,
 			ARRAY_SIZE(__reloc_gpio_dev_builder));
 }
 

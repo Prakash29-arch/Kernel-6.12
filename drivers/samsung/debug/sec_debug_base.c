@@ -7,6 +7,7 @@
  *
  */
 
+#include <linux/panic_notifier.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/kdebug.h>
@@ -90,7 +91,7 @@ static int secdbg_base_die_handler(struct notifier_block *nb,
 		pr_auto(ASL5, "LR is at %pS\n",
 			compat_user_mode(regs) ?
 				(void *)regs->compat_lr :
-				(void *)ptrauth_strip_insn_pac(regs->regs[30]));
+				(void *)ptrauth_strip_kernel_insn_pac(regs->regs[30]));
 	}
 
 	return NOTIFY_DONE;
@@ -135,28 +136,6 @@ static struct notifier_block nb_die_block = {
 	.notifier_call = secdbg_base_die_handler,
 };
 
-#define UBSAN_TRAP_OOB_BRK_IMM		0x5512
-#define UBSAN_TRAP_OOBPTR_BRK_IMM	0x1
-
-static int ubsan_trap_handler(struct pt_regs *regs, unsigned int esr)
-{
-	if (IS_ENABLED(CONFIG_SEC_DEBUG_FAULT_MSG_ADV))
-		pr_auto(ASL1, "UBSAN Trap: Out-of-bounds (0x%x)\n", esr);
-
-	/* make kernel panic */
-	return DBG_HOOK_ERROR;
-}
-
-static struct break_hook ubsan_oob_hook = {
-	.fn = ubsan_trap_handler,
-	.imm = UBSAN_TRAP_OOB_BRK_IMM,
-};
-
-static struct break_hook ubsan_oobptr_hook = {
-	.fn = ubsan_trap_handler,
-	.imm = UBSAN_TRAP_OOBPTR_BRK_IMM,
-};
-
 static int __init secdbg_base_init(void)
 {
 	int ret;
@@ -168,9 +147,6 @@ static int __init secdbg_base_init(void)
 	secdbg_base_setup_hardlockup_handler();
 
 	secdbg_atsl_init();
-
-	register_kernel_break_hook(&ubsan_oob_hook);
-	register_kernel_break_hook(&ubsan_oobptr_hook);
 
 	ret = sec_dump_sink_init();
 	if (ret)

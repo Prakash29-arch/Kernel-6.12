@@ -29,7 +29,7 @@ TRACE_EVENT(tracing_mark_write,
                             __string(event, ev)
         ),
         TP_fast_assign(
-                            __assign_str(event, ev);
+                            __assign_str(event);
         ),
         TP_printk("%s", __get_str(event))
     );

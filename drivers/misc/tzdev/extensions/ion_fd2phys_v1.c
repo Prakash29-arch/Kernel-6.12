@@ -14,6 +14,8 @@
 #define pr_fmt(fmt) "IONFD2PHYS: " fmt
 /* #define DEBUG */
 
+#include <linux/vmalloc.h>
+#include <linux/samsung-dma-buf.h>
 #include <linux/uaccess.h>
 #include <linux/device.h>
 #include <linux/dma-buf.h>
@@ -66,7 +68,7 @@ static long __ionfd2phys_ioctl(int fd, size_t nr_pfns, sk_pfn_t *pfns)
 		return ret;
 	}
 
-	vaddr = dma_buf_vmap(d_buf);
+	vaddr = samsung_dma_buf_vmap(d_buf);
 	if (IS_ERR_OR_NULL(vaddr)) {
 		ret = PTR_ERR(vaddr);
 		pr_err("Failed to vmap dma buf %d\n", ret);
@@ -80,7 +82,7 @@ static long __ionfd2phys_ioctl(int fd, size_t nr_pfns, sk_pfn_t *pfns)
 		pfns[pfn] = vmalloc_to_pfn(addr);
 		addr += PAGE_SIZE;
 	}
-	dma_buf_vunmap(d_buf, vaddr);
+	samsung_dma_buf_vunmap(d_buf, vaddr);
 
 put_dma_buf:
 	dma_buf_put(d_buf);

@@ -217,7 +217,13 @@ static int dmabuf_page_pool_shrink(gfp_t gfp_mask, int nr_to_scan)
 	if (!nr_to_scan)
 		only_scan = 1;
 
-	mutex_lock(&pool_list_lock);
+	/*
+	 * An allocation that is refilling or draining a pool holds this lock;
+	 * skip the pools for this reclaim round instead of stalling on it.
+	 */
+	if (!mutex_trylock(&pool_list_lock))
+		return 0;
+
 	list_for_each_entry(pool, &pool_list, list) {
 		if (only_scan) {
 			nr_total += dmabuf_page_pool_do_shrink(pool,
@@ -252,16 +258,18 @@ static unsigned long dmabuf_page_pool_shrink_scan(struct shrinker *shrinker,
 	return dmabuf_page_pool_shrink(sc->gfp_mask, sc->nr_to_scan);
 }
 
-struct shrinker pool_shrinker = {
-	.count_objects = dmabuf_page_pool_shrink_count,
-	.scan_objects = dmabuf_page_pool_shrink_scan,
-	.seeks = DEFAULT_SEEKS,
-	.batch = 0,
-};
-
 static int dmabuf_page_pool_init_shrinker(void)
 {
-	return register_shrinker(&pool_shrinker);
+	struct shrinker *pool_shrinker = shrinker_alloc(0, "dmabuf-page-pool");
+
+	if (!pool_shrinker)
+		return -ENOMEM;
+
+	pool_shrinker->count_objects = dmabuf_page_pool_shrink_count;
+	pool_shrinker->scan_objects = dmabuf_page_pool_shrink_scan;
+	shrinker_register(pool_shrinker);
+
+	return 0;
 }
 module_init(dmabuf_page_pool_init_shrinker);
 MODULE_LICENSE("GPL v2");

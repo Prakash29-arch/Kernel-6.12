@@ -84,11 +84,7 @@ static struct list_head *__create_busy_info(struct task_struct *tsk, unsigned lo
 	return &info->node;
 }
 
-#ifdef SEC_DEBUG_LISTSORT_CONST
 static int __residency_cmp(void *priv, const struct list_head *a, const struct list_head *b)
-#else
-static int __residency_cmp(void *priv, struct list_head *a, struct list_head *b)
-#endif
 {
 	struct busy_info *busy_info_a;
 	struct busy_info *busy_info_b;
@@ -298,7 +294,7 @@ static int secdbg_scin_show_busy_task(unsigned int cpu, unsigned long long durat
 		pr_auto(ASL5, "CPU%u is not busy.", cpu);
 	}
 
-	if (main_busy_tsk->on_cpu && (main_busy_tsk->cpu == cpu)) {
+	if (main_busy_tsk->on_cpu && (task_cpu(main_busy_tsk) == cpu)) {
 		smp_call_function_single(cpu, show_callstack, NULL, 1);
 	} else {
 		secdbg_stra_show_callstack_auto(main_busy_tsk);

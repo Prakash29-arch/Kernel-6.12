@@ -77,7 +77,9 @@ long sysdep_get_user_pages(struct task_struct *task,
 		int write, int force, struct page **pages,
 		struct vm_area_struct **vmas)
 {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 5, 0)
+	return get_user_pages_remote(mm, start, nr_pages, gup_flags(write, force), pages, NULL);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 	return get_user_pages_remote(mm, start, nr_pages, gup_flags(write, force), pages, vmas, NULL);
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0)
 	return get_user_pages_remote(task, mm, start, nr_pages, gup_flags(write, force), pages, vmas, NULL);

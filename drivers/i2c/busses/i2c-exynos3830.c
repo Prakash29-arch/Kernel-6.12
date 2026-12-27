@@ -32,7 +32,7 @@
 #include <linux/slab.h>
 #include <linux/io.h>
 #include <linux/of.h>
-#include <linux/of_gpio.h>
+#include <linux/of_gpio_legacy.h>
 #include <linux/pinctrl/consumer.h>
 #include "../../pinctrl/core.h"
 
@@ -40,11 +40,9 @@
 
 #include <linux/platform_data/i2c-s3c2410.h>
 
-#ifdef CONFIG_CPU_IDLE
 #include <soc/samsung/exynos-pm.h>
 #include <soc/samsung/exynos-cpupm.h>
 static LIST_HEAD(drvdata_list);
-#endif
 
 /* see s3c2410x user guide, v1.1, section 9 (p447) for more info */
 
@@ -166,7 +164,6 @@ MODULE_DEVICE_TABLE(platform, s3c24xx_driver_ids);
 
 static int i2c_s3c_irq_nextbyte(struct s3c24xx_i2c *i2c, unsigned long iicstat);
 
-#ifdef CONFIG_OF
 static const struct of_device_id s3c24xx_i2c_match[] = {
 	{ .compatible = "samsung,s3c2410-i2c", .data = (void *)0 },
 	{ .compatible = "samsung,s3c2440-i2c", .data = (void *)QUIRK_S3C2440 },
@@ -182,7 +179,6 @@ static const struct of_device_id s3c24xx_i2c_match[] = {
 	{},
 };
 MODULE_DEVICE_TABLE(of, s3c24xx_i2c_match);
-#endif
 
 static void recover_i2c_gpio(struct s3c24xx_i2c *i2c)
 {
@@ -585,6 +581,7 @@ static int i2c_s3c_irq_nextbyte(struct s3c24xx_i2c *i2c, unsigned long iicstat)
 		/* fall through to the write state, as we will need to
 		 * send a byte as well */
 
+		fallthrough;
 	case STATE_WRITE:
 		/* we are writing data to the device... check for the
 		 * end of the message, and if so, work out what to do
@@ -660,8 +657,13 @@ static int i2c_s3c_irq_nextbyte(struct s3c24xx_i2c *i2c, unsigned long iicstat)
 		i2c->msg->buf[i2c->msg_ptr++] = byte;
 
 		/* Add actual length to read for smbus block read */
-		if (i2c->msg->flags & I2C_M_RECV_LEN && i2c->msg->len == 1)
+		if (i2c->msg->flags & I2C_M_RECV_LEN && i2c->msg->len == 1) {
+			if (byte == 0 || byte > I2C_SMBUS_BLOCK_MAX) {
+				s3c24xx_i2c_stop(i2c, -EPROTO);
+				break;
+			}
 			i2c->msg->len += byte;
+		}
  prepare_read:
 		if (is_msglast(i2c)) {
 			/* last byte of buffer */
@@ -902,7 +904,9 @@ static int s3c24xx_i2c_doxfer(struct s3c24xx_i2c *i2c,
 	i2c->state   = STATE_START;
 
 	/* (length * (bits + ack) * (s/ms) * / freq) * (tolerance) */
-	timeout_max = (i2c->msg->len * 9 * 1000 / i2c->clock_frequency) * 2;
+	timeout_max = 0;
+	if (i2c->clock_frequency)
+		timeout_max = (i2c->msg->len * 9 * 1000 / i2c->clock_frequency) * 2;
 	/* Minimum timout is 100ms */
 	if (timeout_max < 100)
 		timeout_max = 100;
@@ -990,9 +994,6 @@ static int s3c24xx_i2c_xfer(struct i2c_adapter *adap,
 	int retry;
 	int ret;
 
-#ifdef CONFIG_EXYNOS_CPUPM
-	exynos_update_ip_idle_status(i2c->idle_ip_index, 0);
-#endif
 	ret = clk_enable(i2c->clk);
 	if (ret)
 		return ret;
@@ -1007,9 +1008,6 @@ static int s3c24xx_i2c_xfer(struct i2c_adapter *adap,
 
 		if (ret != -EAGAIN) {
 			clk_disable(i2c->clk);
-#ifdef CONFIG_EXYNOS_CPUPM
-			exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
 			return ret;
 		}
 
@@ -1019,9 +1017,6 @@ static int s3c24xx_i2c_xfer(struct i2c_adapter *adap,
 	}
 
 	clk_disable(i2c->clk);
-#ifdef CONFIG_EXYNOS_CPUPM
-	exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
 	return -EREMOTEIO;
 }
 
@@ -1153,7 +1148,6 @@ static int s3c24xx_i2c_clockrate(struct s3c24xx_i2c *i2c, unsigned int *got)
 	return 0;
 }
 
-#ifdef CONFIG_OF
 static int s3c24xx_i2c_parse_dt_gpio(struct s3c24xx_i2c *i2c)
 {
 	int idx, gpio, ret;
@@ -1193,16 +1187,6 @@ static void s3c24xx_i2c_dt_gpio_free(struct s3c24xx_i2c *i2c)
 	for (idx = 0; idx < 2; idx++)
 		gpio_free(i2c->gpios[idx]);
 }
-#else
-static int s3c24xx_i2c_parse_dt_gpio(struct s3c24xx_i2c *i2c)
-{
-	return 0;
-}
-
-static void s3c24xx_i2c_dt_gpio_free(struct s3c24xx_i2c *i2c)
-{
-}
-#endif
 
 /* s3c24xx_i2c_init
  *
@@ -1251,7 +1235,6 @@ static int s3c24xx_i2c_init(struct s3c24xx_i2c *i2c)
 	return 0;
 }
 
-#ifdef CONFIG_OF
 /* s3c24xx_i2c_parse_dt
  *
  * Parse the device tree node and retreive the platform data.
@@ -1271,13 +1254,6 @@ s3c24xx_i2c_parse_dt(struct device_node *np, struct s3c24xx_i2c *i2c)
 	of_property_read_u32(np, "samsung,i2c-max-bus-freq",
 				(u32 *)&pdata->frequency);
 }
-#else
-static void
-s3c24xx_i2c_parse_dt(struct device_node *np, struct s3c24xx_i2c *i2c)
-{
-	return;
-}
-#endif
 
 /* s3c24xx_i2c_probe
  *
@@ -1323,16 +1299,13 @@ static int s3c24xx_i2c_probe(struct platform_device *pdev)
 	else
 		i2c->filter_on = 0;
 
-	strlcpy(i2c->adap.name, "s3c2410-i2c", sizeof(i2c->adap.name));
+	strscpy(i2c->adap.name, "s3c2410-i2c", sizeof(i2c->adap.name));
 	i2c->adap.owner = THIS_MODULE;
 	i2c->adap.algo = &s3c24xx_i2c_algorithm;
 	i2c->adap.retries = 2;
 	i2c->adap.class = I2C_CLASS_DEPRECATED;
 	i2c->tx_setup = 50;
 
-#ifdef CONFIG_EXYNOS_CPUPM
-	i2c->idle_ip_index = exynos_get_idle_ip_index(dev_name(&pdev->dev));
-#endif
 
 	init_waitqueue_head(&i2c->wait);
 
@@ -1364,8 +1337,10 @@ static int s3c24xx_i2c_probe(struct platform_device *pdev)
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	i2c->regs = devm_ioremap_resource(&pdev->dev, res);
 
-	if (IS_ERR(i2c->regs))
+	if (IS_ERR(i2c->regs)) {
+		clk_unprepare(i2c->clk);
 		return PTR_ERR(i2c->regs);
+	}
 
 	dev_dbg(&pdev->dev, "registers %p (%p)\n",
 		i2c->regs, res);
@@ -1382,6 +1357,7 @@ static int s3c24xx_i2c_probe(struct platform_device *pdev)
 	if (i2c->pdata->cfg_gpio) {
 		i2c->pdata->cfg_gpio(to_platform_device(i2c->dev));
 	} else if (IS_ERR(i2c->pctrl) && s3c24xx_i2c_parse_dt_gpio(i2c)) {
+		clk_unprepare(i2c->clk);
 		return -EINVAL;
 	}
 
@@ -1399,7 +1375,7 @@ static int s3c24xx_i2c_probe(struct platform_device *pdev)
 			return ret;
 		}
 
-	ret = devm_request_irq(&pdev->dev, i2c->irq, s3c24xx_i2c_irq, 0,
+		ret = devm_request_irq(&pdev->dev, i2c->irq, s3c24xx_i2c_irq, 0,
 				dev_name(&pdev->dev), i2c);
 
 		if (ret != 0) {
@@ -1431,9 +1407,7 @@ static int s3c24xx_i2c_probe(struct platform_device *pdev)
 	}
 
 
-#ifdef CONFIG_CPU_IDLE
 	list_add_tail(&i2c->node, &drvdata_list);
-#endif
 
 	dev_info(&pdev->dev, "%s: S3C I2C adapter\n", dev_name(&i2c->adap.dev));
 	return 0;
@@ -1444,23 +1418,20 @@ static int s3c24xx_i2c_probe(struct platform_device *pdev)
  * called when device is removed from the bus
 */
 
-static int s3c24xx_i2c_remove(struct platform_device *pdev)
+static void s3c24xx_i2c_remove(struct platform_device *pdev)
 {
 	struct s3c24xx_i2c *i2c = platform_get_drvdata(pdev);
 
-	clk_unprepare(i2c->clk);
+	list_del(&i2c->node);
+	i2c_del_adapter(&i2c->adap);
 
 	pm_runtime_disable(&pdev->dev);
-
-	i2c_del_adapter(&i2c->adap);
+	clk_unprepare(i2c->clk);
 
 	if (pdev->dev.of_node && IS_ERR(i2c->pctrl))
 		s3c24xx_i2c_dt_gpio_free(i2c);
-
-	return 0;
 }
 
-#ifdef CONFIG_PM_SLEEP
 static int s3c24xx_i2c_suspend_noirq(struct device *dev)
 {
 	struct s3c24xx_i2c *i2c = dev_get_drvdata(dev);
@@ -1480,9 +1451,7 @@ static int s3c24xx_i2c_resume_noirq(struct device *dev)
 
 	return 0;
 }
-#endif
 
-#ifdef CONFIG_PM
 static int s3c24xx_i2c_runtime_resume(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
@@ -1493,9 +1462,7 @@ static int s3c24xx_i2c_runtime_resume(struct device *dev)
 
 	return 0;
 }
-#endif
 
-#ifdef CONFIG_PM
 static const struct dev_pm_ops s3c24xx_i2c_dev_pm_ops = {
 	SET_NOIRQ_SYSTEM_SLEEP_PM_OPS(s3c24xx_i2c_suspend_noirq,
 				      s3c24xx_i2c_resume_noirq)
@@ -1503,9 +1470,6 @@ static const struct dev_pm_ops s3c24xx_i2c_dev_pm_ops = {
 };
 
 #define S3C24XX_DEV_PM_OPS (&s3c24xx_i2c_dev_pm_ops)
-#else
-#define S3C24XX_DEV_PM_OPS NULL
-#endif
 
 /* device driver for platform bus bits */
 

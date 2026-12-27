@@ -9,6 +9,7 @@
  *     (c) Copyright 1996 Alan Cox <alan@lxorguk.ukuu.org.uk>
  */
 
+#include <linux/panic_notifier.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/types.h>
@@ -135,7 +136,6 @@ static const struct s3c2410_wdt_variant drv_data_s3c2410 = {
 	.quirks = 0
 };
 
-#ifdef CONFIG_OF
 static const struct s3c2410_wdt_variant drv_data_s3c6410 = {
 	.pmu_reset_func = s3c2410wdt_mask_wdt_reset,
 	.auto_disable_func = s3c2410wdt_automatic_disable_wdt,
@@ -314,7 +314,6 @@ static const struct of_device_id s3c2410_wdt_match[] = {
 	{},
 };
 MODULE_DEVICE_TABLE(of, s3c2410_wdt_match);
-#endif
 
 static const struct platform_device_id s3c2410_wdt_ids[] = {
 	{
@@ -793,62 +792,6 @@ static irqreturn_t s3c2410wdt_irq(int irqno, void *param)
 	return IRQ_HANDLED;
 }
 
-#ifdef CONFIG_ARM_S3C24XX_CPUFREQ
-
-static int s3c2410wdt_cpufreq_transition(struct notifier_block *nb,
-					  unsigned long val, void *data)
-{
-	int ret;
-	struct s3c2410_wdt *wdt = freq_to_wdt(nb);
-
-	if (!s3c2410wdt_is_running(wdt))
-		goto done;
-
-	if (val == CPUFREQ_PRECHANGE) {
-		/* To ensure that over the change we don't cause the
-		 * watchdog to trigger, we perform an keep-alive if
-		 * the watchdog is running.
-		 */
-
-		s3c2410wdt_keepalive(&wdt->wdt_device);
-	} else if (val == CPUFREQ_POSTCHANGE) {
-		s3c2410wdt_stop(&wdt->wdt_device);
-
-		ret = s3c2410wdt_set_heartbeat(&wdt->wdt_device,
-						wdt->wdt_device.timeout);
-
-		if (ret >= 0)
-			s3c2410wdt_start(&wdt->wdt_device);
-		else
-			goto err;
-	}
-
-done:
-	return 0;
-
- err:
-	dev_err(wdt->dev, "cannot set new value for timeout %d\n",
-				wdt->wdt_device.timeout);
-	return ret;
-}
-
-static inline int s3c2410wdt_cpufreq_register(struct s3c2410_wdt *wdt)
-{
-	wdt->freq_transition.notifier_call = s3c2410wdt_cpufreq_transition;
-
-	return cpufreq_register_notifier(&wdt->freq_transition,
-					 CPUFREQ_TRANSITION_NOTIFIER);
-}
-
-static inline void s3c2410wdt_cpufreq_deregister(struct s3c2410_wdt *wdt)
-{
-	wdt->freq_transition.notifier_call = s3c2410wdt_cpufreq_transition;
-
-	cpufreq_unregister_notifier(&wdt->freq_transition,
-				    CPUFREQ_TRANSITION_NOTIFIER);
-}
-
-#else
 
 static inline int s3c2410wdt_cpufreq_register(struct s3c2410_wdt *wdt)
 {
@@ -858,7 +801,6 @@ static inline int s3c2410wdt_cpufreq_register(struct s3c2410_wdt *wdt)
 static inline void s3c2410wdt_cpufreq_deregister(struct s3c2410_wdt *wdt)
 {
 }
-#endif
 
 static inline unsigned int s3c2410wdt_get_bootstatus(struct s3c2410_wdt *wdt)
 {
@@ -1204,7 +1146,6 @@ inline void s3c2410wdt_reset_confirm(unsigned long mtime, int index)
 }
 EXPORT_SYMBOL(s3c2410wdt_reset_confirm);
 
-#ifdef CONFIG_PM_SLEEP
 static int s3c2410wdt_dev_suspend(struct device *dev)
 {
 	struct s3c2410_wdt *wdt = dev_get_drvdata(dev);
@@ -1286,14 +1227,9 @@ static int s3c2410wdt_dev_resume(struct device *dev)
 
 	return ret;
 }
-#else
-#define	s3c2410wdt_dev_suspend	NULL
-#define	s3c2410wdt_dev_resume	NULL
-#endif
 static SIMPLE_DEV_PM_OPS(s3c_wdt_pm_ops, s3c2410wdt_dev_suspend, s3c2410wdt_dev_resume);
 
-#ifdef CONFIG_PM
-static int s3c2410wdt_syscore_suspend(void)
+static int s3c2410wdt_syscore_suspend(void *data)
 {
 	struct s3c2410_wdt *wdt = s3c_wdt[LITTLE_CLUSTER];
 
@@ -1309,7 +1245,7 @@ static int s3c2410wdt_syscore_suspend(void)
 	return 0;
 }
 
-static void s3c2410wdt_syscore_resume(void)
+static void s3c2410wdt_syscore_resume(void *data)
 {
 	int ret;
 	unsigned int val;
@@ -1358,14 +1294,14 @@ static void s3c2410wdt_syscore_resume(void)
 		readl(wdt->reg_base + S3C2410_WTCNT));
 }
 
-#else
-#define s3c2410_wdt_syscore_suspend		NULL
-#define s3c2410_wdt_syscore_resume		NULL
-#endif
 
-static struct syscore_ops s3c2410wdt_syscore_ops = {
+static const struct syscore_ops s3c2410wdt_syscore_ops = {
 	.suspend	= s3c2410wdt_syscore_suspend,
 	.resume		= s3c2410wdt_syscore_resume,
+};
+
+static struct syscore s3c2410wdt_syscore = {
+	.ops = &s3c2410wdt_syscore_ops,
 };
 
 static int s3c2410wdt_pm_notifier(struct notifier_block *notifier,
@@ -1391,7 +1327,7 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct s3c2410_wdt *wdt;
-	struct resource *wdt_irq;
+	int wdt_irq;
 	unsigned int wtcon, disable_reg_val = 0, mask_reset_reg_val = 0;
 	unsigned int noncpu_int_reg_val = 0, noncpu_out_reg_val = 0;
 	int started = 0;
@@ -1402,6 +1338,7 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	wdt->dev = dev;
+	platform_set_drvdata(pdev, wdt);	/* used by the irq handler */
 	spin_lock_init(&wdt->lock);
 	wdt->wdt_device = s3c2410_wdd;
 
@@ -1435,14 +1372,15 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 						"samsung,syscon-phandle");
 		if (IS_ERR(wdt->pmureg)) {
 			dev_err(dev, "syscon regmap lookup failed.\n");
-			return PTR_ERR(wdt->pmureg);
+			ret = PTR_ERR(wdt->pmureg);
+			goto err;
 		}
 	}
 	if (wdt->drv_data->mask_reset_reg) {
 		ret = regmap_read(wdt->pmureg, wdt->drv_data->mask_reset_reg, &mask_reset_reg_val);
 		if (ret) {
 			dev_err(wdt->dev, "Couldn't get MASK_WDT_RESET register\n");
-			return PTR_ERR(wdt->pmureg);
+			goto err;
 		}
 
 		dev_info(wdt->dev, "MASK_WDT_RESET reg val: %x\n", mask_reset_reg_val);
@@ -1452,7 +1390,7 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 		ret = regmap_read(wdt->pmureg, wdt->drv_data->disable_reg, &disable_reg_val);
 		if (ret) {
 			dev_err(wdt->dev, "Couldn't get DISABLE_WDT register\n");
-			return PTR_ERR(wdt->pmureg);
+			goto err;
 		}
 
 		dev_info(wdt->dev, "DISABLE_WDT reg val: %x\n", disable_reg_val);
@@ -1462,7 +1400,7 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 		ret = regmap_read(wdt->pmureg, wdt->drv_data->noncpu_int_en, &noncpu_int_reg_val);
 		if (ret) {
 			dev_err(wdt->dev, "Couldn't get NONCPU_INT_EN register\n");
-			return PTR_ERR(wdt->pmureg);
+			goto err;
 		}
 
 		dev_info(wdt->dev, "NONCPU_INT_EN reg val: %x\n", noncpu_int_reg_val);
@@ -1473,10 +1411,9 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 	wdt->noncpu_int_reg_val = noncpu_int_reg_val;
 	wdt->noncpu_out_reg_val = noncpu_out_reg_val;
 
-	wdt_irq = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	if (wdt_irq == NULL) {
-		dev_err(dev, "no irq resource specified\n");
-		ret = -ENOENT;
+	wdt_irq = platform_get_irq(pdev, 0);
+	if (wdt_irq < 0) {
+		ret = wdt_irq;
 		goto err;
 	}
 
@@ -1507,7 +1444,7 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 	ret = clk_prepare_enable(wdt->gate_clock);
 	if (ret < 0) {
 		dev_err(dev, "failed to enable gate clock\n");
-		return ret;
+		goto err;
 	}
 
 	if (!of_property_read_u32(dev->of_node, "shutdown_wdt_timeout",
@@ -1547,7 +1484,7 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 			dev_info(dev, "default timer value is out of range, cannot start\n");
 	}
 
-	ret = devm_request_irq(dev, wdt_irq->start, s3c2410wdt_irq, 0,
+	ret = devm_request_irq(dev, wdt_irq, s3c2410wdt_irq, 0,
 				pdev->name, pdev);
 	if (ret != 0) {
 		dev_err(dev, "failed to install irq (%d)\n", ret);
@@ -1607,13 +1544,11 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 		s3c2410wdt_stop(&wdt->wdt_device);
 	}
 
-	platform_set_drvdata(pdev, wdt);
-
 	/* print out a statement of readiness */
 
 	wtcon = readl(wdt->reg_base + S3C2410_WTCON);
 	if (cluster_index == LITTLE_CLUSTER) {
-		register_syscore_ops(&s3c2410wdt_syscore_ops);
+		register_syscore(&s3c2410wdt_syscore);
 
 	/* register panic handler for watchdog reset */
 		wdt_block.nb_panic_block.notifier_call = s3c2410wdt_panic_handler;
@@ -1650,7 +1585,8 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 	return 0;
 
  err_unregister:
-	watchdog_unregister_device(&wdt->wdt_device);
+	if (cluster_index == LITTLE_CLUSTER)
+		watchdog_unregister_device(&wdt->wdt_device);
 
  err_cpufreq:
 	s3c2410wdt_cpufreq_deregister(wdt);
@@ -1660,29 +1596,8 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 	wdt->rate_clock = NULL;
 	wdt->gate_clock = NULL;
  err:
-	return ret;
-}
-
-static int s3c2410wdt_remove(struct platform_device *dev)
-{
-	int ret = 0;
-	struct s3c2410_wdt *wdt = platform_get_drvdata(dev);
-
-	if (wdt->drv_data->pmu_reset_func)
-		ret = wdt->drv_data->pmu_reset_func(wdt, true);
-	if (ret < 0)
-		return ret;
-
-	watchdog_unregister_device(&wdt->wdt_device);
-
-	s3c2410wdt_cpufreq_deregister(wdt);
-
-	clk_disable_unprepare(wdt->rate_clock);
-	wdt->rate_clock = NULL;
-	wdt->gate_clock = NULL;
-
-	unregister_pm_notifier(&s3c2410wdt_pm_nb);
-
+	/* the other cluster looks at this table */
+	s3c_wdt[cluster_index] = NULL;
 	return ret;
 }
 
@@ -1690,31 +1605,23 @@ static void s3c2410wdt_shutdown(struct platform_device *dev)
 {
 	struct s3c2410_wdt *wdt = platform_get_drvdata(dev);
 
-#ifdef CONFIG_S3C2410_SHUTDOWN_REBOOT
 	dev_emerg(wdt->dev, "%s: watchdog is still alive\n", __func__);
 	s3c2410wdt_keepalive_emergency(true, 0, wdt->shutdown_timeout);
-#else
-	/* Only little cluster watchdog excute mask function */
-	if ((wdt->cluster == LITTLE_CLUSTER) && (wdt->drv_data->pmu_reset_func))
-		wdt->drv_data->pmu_reset_func(wdt, true);
-
-	s3c2410wdt_stop(&wdt->wdt_device);
-#endif
 }
 
 static struct platform_driver s3c2410wdt_driver = {
 	.probe		= s3c2410wdt_probe,
-	.remove		= s3c2410wdt_remove,
 	.shutdown	= s3c2410wdt_shutdown,
 	.id_table	= s3c2410_wdt_ids,
 	.driver		= {
 		.name	= "s3c2410-wdt",
+		.suppress_bind_attrs = true,
 		.pm	= &s3c_wdt_pm_ops,
 		.of_match_table	= of_match_ptr(s3c2410_wdt_match),
 	},
 };
 
-int __init s3c2410wdt_init(void)
+static int __init s3c2410wdt_init(void)
 {
 	return platform_driver_register(&s3c2410wdt_driver);
 }

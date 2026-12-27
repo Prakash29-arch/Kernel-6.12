@@ -8,6 +8,8 @@
  * published by the Free Software Foundation.
 */
 
+#include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 
@@ -30,17 +32,10 @@
 #include "../../pinctrl/core.h"
 #include "i2c-exynos5.h"
 
-#ifdef CONFIG_EXYNOS_CPUPM
-#include <soc/samsung/exynos-cpupm.h>
-#endif
-#ifdef CONFIG_CPU_IDLE
 #include <soc/samsung/exynos-pm.h>
 #include <soc/samsung/exynos-cpupm.h>
-#endif
 
-#if defined(CONFIG_CPU_IDLE)
 static LIST_HEAD(drvdata_list);
-#endif
 
 /*
  * HSI2C controller from Samsung supports 2 modes of operation
@@ -228,7 +223,6 @@ static const struct of_device_id exynos5_i2c_match[] = {
 };
 MODULE_DEVICE_TABLE(of, exynos5_i2c_match);
 
-#ifdef CONFIG_GPIOLIB
 static void change_i2c_gpio(struct exynos5_i2c *i2c)
 {
 	struct pinctrl_state *default_i2c_pins;
@@ -320,7 +314,6 @@ static void recover_gpio_pins(struct exynos5_i2c *i2c)
 	/* Change I2C GPIO as default function */
 	change_i2c_gpio(i2c);
 }
-#endif
 
 static inline void dump_i2c_register(struct exynos5_i2c *i2c)
 {
@@ -360,9 +353,7 @@ static inline void dump_i2c_register(struct exynos5_i2c *i2c)
 		, readl(i2c->regs + HSI2C_ADDR)
 	);
 
-#ifdef CONFIG_GPIOLIB
 	recover_gpio_pins(i2c);
-#endif
 }
 
 static void exynos5_i2c_clr_pend_irq(struct exynos5_i2c *i2c)
@@ -990,41 +981,20 @@ static int exynos5_i2c_xfer(struct i2c_adapter *adap,
 	int ret = 0;
 	int stop = 0;
 
-#ifdef CONFIG_PM
 	int clk_ret = 0;
-#endif
 
 	if (i2c->suspended) {
 		dev_err(i2c->dev, "HS-I2C is not initialized.\n");
 		return -EIO;
 	}
 
-#ifdef CONFIG_PM
 	clk_ret = pm_runtime_get_sync(i2c->dev);
 	if (clk_ret < 0) {
-#ifdef CONFIG_EXYNOS_CPUPM
-		exynos_update_ip_idle_status(i2c->idle_ip_index, 0);
-#endif
 		ret = clk_enable(i2c->clk);
 		if (ret) {
-#ifdef CONFIG_EXYNOS_CPUPM
-			exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
 			return ret;
 		}
 	}
-#else
-#ifdef CONFIG_EXYNOS_CPUPM
-	exynos_update_ip_idle_status(i2c->idle_ip_index, 0);
-#endif
-	ret = clk_enable(i2c->clk);
-	if (ret) {
-#ifdef CONFIG_EXYNOS_CPUPM
-		exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
-		return ret;
-	}
-#endif
 
 	/* If master is in arbitration lost state before transfer */
 	/* master should be reset */
@@ -1081,22 +1051,12 @@ static int exynos5_i2c_xfer(struct i2c_adapter *adap,
 	}
 
  out:
-#ifdef CONFIG_PM
 	if (clk_ret < 0) {
 		clk_disable(i2c->clk);
-#ifdef CONFIG_EXYNOS_CPUPM
-		exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
 	} else {
 		pm_runtime_mark_last_busy(i2c->dev);
 		pm_runtime_put_autosuspend(i2c->dev);
 	}
-#else
-	clk_disable(i2c->clk);
-#ifdef CONFIG_EXYNOS_CPUPM
-	exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
-#endif
 
 	return ret;
 }
@@ -1128,6 +1088,8 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "no memory for state\n");
 		return -ENOMEM;
 	}
+
+	i2c->dev = &pdev->dev;
 
 	if (of_property_read_u32(np, "default-clk", &i2c->default_clk))
 		dev_err(i2c->dev, "Failed to get default clk info\n");
@@ -1195,17 +1157,13 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 		i2c->nack_restart = 0;
 
 
-#ifdef CONFIG_EXYNOS_CPUPM
-	i2c->idle_ip_index = exynos_get_idle_ip_index(dev_name(&pdev->dev));
-#endif
 
-	strlcpy(i2c->adap.name, "exynos5-i2c", sizeof(i2c->adap.name));
+	strscpy(i2c->adap.name, "exynos5-i2c", sizeof(i2c->adap.name));
 	i2c->adap.owner   = THIS_MODULE;
 	i2c->adap.algo    = &exynos5_i2c_algorithm;
 	i2c->adap.retries = 2;
-	i2c->adap.class   = I2C_CLASS_HWMON | I2C_CLASS_SPD;
+	i2c->adap.class   = I2C_CLASS_HWMON;
 
-	i2c->dev = &pdev->dev;
 	i2c->clk = devm_clk_get(&pdev->dev, "gate_hsi2c_clk");
 	if (IS_ERR(i2c->clk)) {
 		dev_err(&pdev->dev, "cannot get clock\n");
@@ -1224,16 +1182,14 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 			return ret;
 	}
 
-#ifdef CONFIG_PM
 	pm_runtime_use_autosuspend(&pdev->dev);
 	pm_runtime_set_autosuspend_delay(&pdev->dev,
 					EXYNOS5_HSI2C_RUNTIME_PM_DELAY);
 	pm_runtime_enable(&pdev->dev);
-#endif
 
 	mem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	i2c->regs = devm_ioremap_resource(&pdev->dev, mem);
-	if (i2c->regs == NULL) {
+	if (IS_ERR(i2c->regs)) {
 		dev_err(&pdev->dev, "cannot map HS-I2C IO\n");
 		ret = PTR_ERR(i2c->regs);
 		goto err_clk1;
@@ -1246,20 +1202,7 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 	init_completion(&i2c->msg_complete);
 
 	platform_set_drvdata(pdev, i2c);
-#ifdef CONFIG_PM
 	pm_runtime_get_sync(&pdev->dev);
-#else
-#ifdef CONFIG_EXYNOS_CPUPM
-	exynos_update_ip_idle_status(i2c->idle_ip_index, 0);
-#endif
-	ret = clk_enable(i2c->clk);
-	if (ret) {
-#ifdef CONFIG_EXYNOS_CPUPM
-		exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
-		return ret;
-	}
-#endif
 	exynos_usi_init(i2c);
 
 	/* Clear pending interrupts from u-boot or misc causes */
@@ -1272,17 +1215,18 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 		if (ret <= 0) {
 			dev_err(&pdev->dev, "cannot find HS-I2C IRQ\n");
 			ret = -EINVAL;
-			goto err_clk1;
+			goto err_clk2;
 		}
 
+		/* only enabled while a transfer runs */
 		ret = devm_request_irq(&pdev->dev, i2c->irq,
-					exynos5_i2c_irq, 0, dev_name(&pdev->dev), i2c);
-		disable_irq(i2c->irq);
+					exynos5_i2c_irq, IRQF_NO_AUTOEN,
+					dev_name(&pdev->dev), i2c);
 
 		if (ret != 0) {
 			dev_err(&pdev->dev, "cannot request HS-I2C IRQ %d\n",
 					i2c->irq);
-			goto err_clk1;
+			goto err_clk2;
 		}
 	}
 
@@ -1301,57 +1245,40 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 		goto err_clk2;
 	}
 
-#ifdef CONFIG_PM
 	pm_runtime_mark_last_busy(&pdev->dev);
 	pm_runtime_put_autosuspend(&pdev->dev);
-#else
-	clk_disable(i2c->clk);
-#ifdef CONFIG_EXYNOS_CPUPM
-	exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
-#endif
 
-#if defined(CONFIG_CPU_IDLE)
 	list_add_tail(&i2c->node, &drvdata_list);
-#endif
 
 	return 0;
 
  err_clk2:
-#ifdef CONFIG_PM
-	pm_runtime_mark_last_busy(&pdev->dev);
-	pm_runtime_put_autosuspend(&pdev->dev);
-#else
-	clk_disable_unprepare(i2c->clk);
-#ifdef CONFIG_EXYNOS_CPUPM
-	exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
-#endif
+	pm_runtime_put_sync_suspend(&pdev->dev);
  err_clk1:
+	pm_runtime_dont_use_autosuspend(&pdev->dev);
+	pm_runtime_disable(&pdev->dev);
+	clk_unprepare(i2c->clk);
 	return ret;
 }
 
-static int exynos5_i2c_remove(struct platform_device *pdev)
+static void exynos5_i2c_remove(struct platform_device *pdev)
 {
 	struct exynos5_i2c *i2c = platform_get_drvdata(pdev);
 
+	list_del(&i2c->node);
 	i2c_del_adapter(&i2c->adap);
 
+	pm_runtime_dont_use_autosuspend(&pdev->dev);
+	pm_runtime_disable(&pdev->dev);
 	clk_unprepare(i2c->clk);
-
-	return 0;
 }
 
-#ifdef CONFIG_PM
 static int exynos5_i2c_runtime_suspend(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
 	struct exynos5_i2c *i2c = platform_get_drvdata(pdev);
 
 	clk_disable(i2c->clk);
-#ifdef CONFIG_EXYNOS_CPUPM
-	exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
 	i2c->runtime_resumed = 0;
 
 	return 0;
@@ -1363,50 +1290,21 @@ static int exynos5_i2c_runtime_resume(struct device *dev)
 	struct exynos5_i2c *i2c = platform_get_drvdata(pdev);
 	int ret = 0;
 
-#ifdef CONFIG_EXYNOS_CPUPM
-	exynos_update_ip_idle_status(i2c->idle_ip_index, 0);
-#endif
 	ret = clk_enable(i2c->clk);
 	i2c->runtime_resumed = 1;
 	if (ret) {
-#ifdef CONFIG_EXYNOS_CPUPM
-		exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
 		return ret;
 	}
 
 	return 0;
 }
-#endif /* CONFIG_PM */
 
-#ifdef CONFIG_PM
 static int exynos5_i2c_suspend_noirq(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
 	struct exynos5_i2c *i2c = platform_get_drvdata(pdev);
-#ifdef CONFIG_I2C_SAMSUNG_HWACG
-	int ret = 0;
-#endif
 
 	i2c_lock_bus(&i2c->adap, I2C_LOCK_ROOT_ADAPTER);
-#ifdef CONFIG_I2C_SAMSUNG_HWACG
-#ifdef CONFIG_EXYNOS_CPUPM
-	exynos_update_ip_idle_status(i2c->idle_ip_index, 0);
-#endif
-	ret = clk_enable(i2c->clk);
-	if (ret) {
-#ifdef CONFIG_EXYNOS_CPUPM
-		exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
-		i2c_unlock_bus(&i2c->adap, I2C_LOCK_ROOT_ADAPTER);
-		return ret;
-	}
-	writel(HSI2C_SW_RST, i2c->regs + HSI2C_CTL);
-	clk_disable(i2c->clk);
-#ifdef CONFIG_EXYNOS_CPUPM
-	exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
-#endif
 
 	if (!pm_runtime_status_suspended(dev))
 		exynos5_i2c_runtime_suspend(dev);
@@ -1428,14 +1326,8 @@ static int exynos5_i2c_resume_noirq(struct device *dev)
 	if (!pm_runtime_status_suspended(dev))
 		exynos5_i2c_runtime_resume(dev);
 
-#ifdef CONFIG_EXYNOS_CPUPM
-	exynos_update_ip_idle_status(i2c->idle_ip_index, 0);
-#endif
 	ret = clk_enable(i2c->clk);
 	if (ret) {
-#ifdef CONFIG_EXYNOS_CPUPM
-		exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
 		i2c_unlock_bus(&i2c->adap, I2C_LOCK_ROOT_ADAPTER);
 		return ret;
 	}
@@ -1443,26 +1335,12 @@ static int exynos5_i2c_resume_noirq(struct device *dev)
 	exynos_usi_init(i2c);
 	exynos5_i2c_reset(i2c);
 	clk_disable(i2c->clk);
-#ifdef CONFIG_EXYNOS_CPUPM
-	exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-#endif
 	i2c->suspended = 0;
 	i2c_unlock_bus(&i2c->adap, I2C_LOCK_ROOT_ADAPTER);
 
 	return 0;
 }
 
-#else
-static int exynos5_i2c_suspend_noirq(struct device *dev)
-{
-	return 0;
-}
-
-static int exynos5_i2c_resume_noirq(struct device *dev)
-{
-	return 0;
-}
-#endif
 
 static const struct dev_pm_ops exynos5_i2c_pm = {
 	SET_NOIRQ_SYSTEM_SLEEP_PM_OPS(exynos5_i2c_suspend_noirq,

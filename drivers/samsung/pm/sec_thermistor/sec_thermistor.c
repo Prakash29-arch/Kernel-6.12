@@ -61,7 +61,7 @@ static int sec_therm_parse_dt(struct platform_device *pdev)
 	}
 
 	if (!of_property_read_string(info->np, "thermistor_name", &name)) {
-		strlcpy(info->name, name, sizeof(info->name));
+		strscpy(info->name, name, sizeof(info->name));
 	} else {
 		dev_err(info->dev, "failed to get thermistor name\n");
 		return -EINVAL;
@@ -328,12 +328,12 @@ err_create_sysfs:
 	return ret;
 }
 
-static int sec_therm_remove(struct platform_device *pdev)
+static void sec_therm_remove(struct platform_device *pdev)
 {
 	struct sec_therm_info *info = platform_get_drvdata(pdev);
 
 	if (!info)
-		return 0;
+		return;
 
 	if (info->id == 0)
 		g_ap_therm_info = NULL;
@@ -342,8 +342,6 @@ static int sec_therm_remove(struct platform_device *pdev)
 	iio_channel_release(info->chan);
 	sec_device_destroy(info->sec_dev->devt);
 	platform_set_drvdata(pdev, NULL);
-
-	return 0;
 }
 
 static struct platform_driver sec_thermistor_driver = {

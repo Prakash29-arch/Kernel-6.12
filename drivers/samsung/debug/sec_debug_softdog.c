@@ -26,7 +26,7 @@ static inline char get_state(struct task_struct *p)
 	if (!p)
 		return 0;
 
-	state = (p->state | p->exit_state) & (TASK_STATE_MAX - 1);
+	state = (READ_ONCE(p->__state) | p->exit_state) & (TASK_STATE_MAX - 1);
 
 	while (state) {
 		idx++;
@@ -57,7 +57,7 @@ static void show_callstack(void *info)
 	__show_callstack(NULL);
 }
 
-static struct task_struct *secdbg_softdog_find_key_suspect()
+static struct task_struct *secdbg_softdog_find_key_suspect(void)
 {
 	struct task_struct *c, *g;
 
@@ -89,12 +89,10 @@ void secdbg_softdog_show_info(void)
 
 	if (p) {
 		pr_auto(ASL5, "[SOFTDOG] %s:%d %c(%d) exec:%lluns\n",
-			p->comm, p->pid, get_state(p), (int)p->state, p->se.exec_start);
+			p->comm, p->pid, get_state(p), (int)READ_ONCE(p->__state), p->se.exec_start);
 
-		if (task_running(task_rq(p), p)) {
-			csd.flags = 0;
-			csd.func = show_callstack;
-			csd.info = NULL;
+		if (task_on_cpu(task_rq(p), p)) {
+			INIT_CSD(&csd, show_callstack, NULL);
 			smp_call_function_single_async(task_cpu(p), &csd);
 		} else {
 			__show_callstack(p);

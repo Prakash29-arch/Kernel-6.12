@@ -1928,7 +1928,7 @@ TRACE_EVENT(halo_tick,
 		__entry->now = now;
 	),
 
-	TP_printk("cpu=%d now=%d", __entry->cpu, __entry->now)
+	TP_printk("cpu=%u now=%lld", __entry->cpu, __entry->now)
 );
 
 TRACE_EVENT(halo_fps,
@@ -2049,7 +2049,7 @@ TRACE_EVENT(lb_cpu_util,
 		__entry->cfs_nr_running         = cpu_rq(cpu)->cfs.h_nr_running;
 		__entry->nr_misfits             = ems_rq_nr_misfited(cpu_rq(cpu));
 		__entry->cpu_util               = ml_cpu_util(cpu);
-		__entry->capacity_orig          = capacity_orig_of(cpu);
+		__entry->capacity_orig          = arch_scale_cpu_capacity(cpu);
 		strncpy(__entry->label, label, 63);
 		),
 

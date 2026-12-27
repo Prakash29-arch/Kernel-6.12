@@ -28,6 +28,7 @@
 #define SUPPORT_SYSRQ
 #endif
 
+#include <linux/panic_notifier.h>
 #include <linux/dmaengine.h>
 #include <linux/dma-mapping.h>
 #include <linux/module.h>
@@ -97,7 +98,7 @@
 #define RXSTAT_DUMMY_READ (0x10000000)
 
 static LIST_HEAD(drvdata_list);
-s3c_wake_peer_t s3c2410_serial_wake_peer[CONFIG_SERIAL_SAMSUNG_UARTS];
+s3c_wake_peer_t s3c2410_serial_wake_peer[CONFIG_SERIAL_EXYNOS_UARTS];
 EXPORT_SYMBOL_GPL(s3c2410_serial_wake_peer);
 
 #define UART_LOOPBACK_MODE	(0x1 << 0)
@@ -116,7 +117,6 @@ unsigned char uart_log_buf[256] = {0, };
 #define USI_UART_SW_CONF	(1<<0)
 
 struct exynos_uart_port *panic_port;
-unsigned int uart_xmit_size;
 
 static u32 rd_reg(struct uart_port *port, u32 reg)
 {
@@ -512,7 +512,6 @@ static void exynos_serial_stop_tx(struct uart_port *port)
 {
 	struct exynos_uart_port *ourport = to_ourport(port);
 	struct exynos_uart_dma *dma = ourport->dma;
-	struct circ_buf *xmit = &port->state->xmit;
 	struct dma_tx_state state;
 	int count;
 
@@ -533,8 +532,7 @@ static void exynos_serial_stop_tx(struct uart_port *port)
 				dma->tx_transfer_addr, dma->tx_size, DMA_TO_DEVICE);
 		async_tx_ack(dma->tx_desc);
 		count = dma->tx_bytes_requested - state.residue;
-		xmit->tail = (xmit->tail + count) & (uart_xmit_size - 1);
-		port->icount.tx += count;
+		uart_xmit_advance(port, count);
 	}
 
 	ourport->tx_enabled = 0;
@@ -552,7 +550,6 @@ static void exynos_serial_tx_dma_complete(void *args)
 {
 	struct exynos_uart_port *ourport = args;
 	struct uart_port *port = &ourport->port;
-	struct circ_buf *xmit = &port->state->xmit;
 	struct exynos_uart_dma *dma = ourport->dma;
 	struct dma_tx_state state;
 	unsigned long flags;
@@ -567,11 +564,10 @@ static void exynos_serial_tx_dma_complete(void *args)
 
 	spin_lock_irqsave(&dma->tx_lock, flags);
 
-	xmit->tail = (xmit->tail + count) & (uart_xmit_size - 1);
-	port->icount.tx += count;
+	uart_xmit_advance(port, count);
 	ourport->tx_in_progress = 0;
 
-	if (uart_circ_chars_pending(xmit) < WAKEUP_CHARS)
+	if (kfifo_len(&port->state->port.xmit_fifo) < WAKEUP_CHARS)
 		uart_write_wakeup(port);
 
 	exynos_serial_start_next_tx(ourport);
@@ -640,17 +636,20 @@ static int exynos_serial_start_tx_dma(struct exynos_uart_port *ourport,
 				      unsigned int count)
 {
 	struct uart_port *port = &ourport->port;
-	struct circ_buf *xmit = &port->state->xmit;
 	struct exynos_uart_dma *dma = ourport->dma;
+	unsigned char *tail = NULL;
 
 	if (ourport->tx_mode != EXYNOS_TX_DMA)
 		enable_tx_dma(ourport);
 
 	dma->tx_size = count & ~(dma_get_cache_alignment() - 1);
-	dma->tx_transfer_addr = dma->tx_addr + xmit->tail;
+	if (!kfifo_out_linear_ptr(&port->state->port.xmit_fifo, &tail, count))
+		return 0;
+	dma->tx_transfer_addr = dma->tx_addr +
+				(tail - port->state->port.xmit_buf);
 
 	if (ourport->uart_logging && dma->tx_size)
-		uart_copy_to_local_buf(0, &ourport->uart_local_buf, ourport->port.state->xmit.buf + xmit->tail, dma->tx_size);
+		uart_copy_to_local_buf(0, &ourport->uart_local_buf, tail, dma->tx_size);
 
 	dma_sync_single_for_device(ourport->port.dev, dma->tx_transfer_addr,
 				dma->tx_size, DMA_TO_DEVICE);
@@ -676,11 +675,12 @@ static int exynos_serial_start_tx_dma(struct exynos_uart_port *ourport,
 static void exynos_serial_start_next_tx(struct exynos_uart_port *ourport)
 {
 	struct uart_port *port = &ourport->port;
-	struct circ_buf *xmit = &port->state->xmit;
+	unsigned char *tail;
 	unsigned long count;
 
 	/* Get data size up to the end of buffer */
-	count = CIRC_CNT_TO_END(xmit->head, xmit->tail, uart_xmit_size);
+	count = kfifo_out_linear_ptr(&port->state->port.xmit_fifo, &tail,
+				     UART_XMIT_SIZE);
 
 	if (!count) {
 		exynos_serial_stop_tx(port);
@@ -689,7 +689,7 @@ static void exynos_serial_start_next_tx(struct exynos_uart_port *ourport)
 
 	if (!ourport->dma || !ourport->dma->tx_chan ||
 	    count < ourport->min_dma_size ||
-	    xmit->tail & (dma_get_cache_alignment() - 1))
+	    ((unsigned long)tail & (dma_get_cache_alignment() - 1)))
 		exynos_serial_start_tx_pio(ourport);
 	else
 		exynos_serial_start_tx_dma(ourport, count);
@@ -698,9 +698,8 @@ static void exynos_serial_start_next_tx(struct exynos_uart_port *ourport)
 static void exynos_serial_start_tx(struct uart_port *port)
 {
 	struct exynos_uart_port *ourport = to_ourport(port);
-	struct circ_buf *xmit = &port->state->xmit;
 
-	if (uart_circ_empty(xmit))
+	if (kfifo_is_empty(&port->state->port.xmit_fifo))
 		return;
 
 	if (ourport->port.line == BLUETOOTH_UART_PORT_LINE &&
@@ -721,7 +720,7 @@ static void exynos_serial_start_tx(struct uart_port *port)
 	}
 
 	if (ourport->dma && ourport->dma->tx_chan) {
-		if (!uart_circ_empty(xmit) && !ourport->tx_in_progress)
+		if (!kfifo_is_empty(&port->state->port.xmit_fifo) && !ourport->tx_in_progress)
 			exynos_serial_start_next_tx(ourport);
 	}
 }
@@ -1157,11 +1156,11 @@ static irqreturn_t exynos_serial_tx_chars(int irq, void *id)
 {
 	struct exynos_uart_port *ourport = id;
 	struct uart_port *port = &ourport->port;
-	struct circ_buf *xmit = &port->state->xmit;
 	unsigned long flags;
 	int count = port->fifosize, dma_count = 0;
 	unsigned char trace_buf[256] = {0, };
 	int trace_cnt = 0;
+	unsigned char *tail, ch;
 
 	if (ourport->port.line == BLUETOOTH_UART_PORT_LINE) {
 		snprintf(uart_log_buf, LOG_REG_DEBUG_LEN,"[1] UMCON:0x%08x UFSTAT:0x%08x UINTP:0x%08x UCON:0x%08x UMSTAT:0x%08x",
@@ -1172,12 +1171,13 @@ static irqreturn_t exynos_serial_tx_chars(int irq, void *id)
 
 	spin_lock_irqsave(&port->lock, flags);
 
-	count = CIRC_CNT_TO_END(xmit->head, xmit->tail, uart_xmit_size);
+	count = kfifo_out_linear_ptr(&port->state->port.xmit_fifo, &tail,
+				     UART_XMIT_SIZE);
 
 	if (ourport->dma && ourport->dma->tx_chan &&
 	    count >= ourport->min_dma_size) {
 		int align = dma_get_cache_alignment() -
-			(xmit->tail & (dma_get_cache_alignment() - 1));
+			((unsigned long)tail & (dma_get_cache_alignment() - 1));
 		if (count-align >= ourport->min_dma_size) {
 			dma_count = count-align;
 			count = align;
@@ -1197,7 +1197,7 @@ static irqreturn_t exynos_serial_tx_chars(int irq, void *id)
 	 * stopped, disable the uart and exit
 	*/
 
-	if (uart_circ_empty(xmit) || uart_tx_stopped(port)) {
+	if (kfifo_is_empty(&port->state->port.xmit_fifo) || uart_tx_stopped(port)) {
 		exynos_serial_stop_tx(port);
 		goto out;
 	}
@@ -1209,15 +1209,16 @@ static irqreturn_t exynos_serial_tx_chars(int irq, void *id)
 		dma_count = 0;
 	}
 
-	while (!uart_circ_empty(xmit) && count-- > 0) {
+	while (!kfifo_is_empty(&port->state->port.xmit_fifo) && count-- > 0) {
 		if (rd_regl(port, S3C2410_UFSTAT) & ourport->info->tx_fifofull)
 			break;
 
-		wr_reg(port, S3C2410_UTXH, xmit->buf[xmit->tail]);
+		if (!uart_fifo_get(port, &ch))
+			break;
+
+		wr_reg(port, S3C2410_UTXH, ch);
 		if (ourport->uart_logging)
-			trace_buf[trace_cnt++] = (unsigned char)xmit->buf[xmit->tail];
-		xmit->tail = (xmit->tail + 1) & (uart_xmit_size - 1);
-		port->icount.tx++;
+			trace_buf[trace_cnt++] = ch;
 	}
 
 	if (!count && dma_count) {
@@ -1225,13 +1226,13 @@ static irqreturn_t exynos_serial_tx_chars(int irq, void *id)
 		goto out;
 	}
 
-	if (uart_circ_chars_pending(xmit) < WAKEUP_CHARS) {
+	if (kfifo_len(&port->state->port.xmit_fifo) < WAKEUP_CHARS) {
 		spin_unlock_irqrestore(&port->lock, flags);
 		uart_write_wakeup(port);
 		spin_lock_irqsave(&port->lock, flags);
 	}
 
-	if (uart_circ_empty(xmit))
+	if (kfifo_is_empty(&port->state->port.xmit_fifo))
 		exynos_serial_stop_tx(port);
 
 out:
@@ -1244,25 +1245,6 @@ out:
 	return IRQ_HANDLED;
 }
 
-#ifdef CONFIG_ARM_EXYNOS_DEVFREQ
-static void s3c64xx_serial_qos_func(struct work_struct *work)
-{
-	struct exynos_uart_port *ourport =
-		container_of(work, struct exynos_uart_port, qos_work.work);
-	struct uart_port *port = &ourport->port;
-
-	if (ourport->mif_qos_val)
-		pm_qos_update_request_timeout(&ourport->exynos_uart_mif_qos,
-				ourport->mif_qos_val, ourport->qos_timeout);
-
-	if (ourport->cpu_qos_val)
-		pm_qos_update_request_timeout(&ourport->exynos_uart_cpu_qos,
-				ourport->cpu_qos_val, ourport->qos_timeout);
-
-	if (ourport->uart_irq_affinity)
-		irq_set_affinity(port->irq, cpumask_of(ourport->uart_irq_affinity));
-}
-#endif
 
 /* interrupt handler for s3c64xx and later SoC's.*/
 static irqreturn_t s3c64xx_serial_handle_irq(int irq, void *id)
@@ -1425,8 +1407,8 @@ static int exynos_serial_request_dma(struct exynos_uart_port *ourport)
 	}
 
 	/* TX buffer */
-	dma->tx_addr = dma_map_single(ourport->port.dev, ourport->port.state->xmit.buf,
-				uart_xmit_size, DMA_TO_DEVICE);
+	dma->tx_addr = dma_map_single(ourport->port.dev, ourport->port.state->port.xmit_buf,
+				UART_XMIT_SIZE, DMA_TO_DEVICE);
 	if (dma_mapping_error(ourport->port.dev, dma->tx_addr)) {
 		reason = "DMA mapping error for TX buffer";
 		ret = -EIO;
@@ -1466,7 +1448,7 @@ static void exynos_serial_release_dma(struct exynos_uart_port *p)
 	if (dma->tx_chan) {
 		dmaengine_terminate_all(dma->tx_chan);
 		dma_unmap_single(p->port.dev, dma->tx_addr,
-				uart_xmit_size, DMA_TO_DEVICE);
+				UART_XMIT_SIZE, DMA_TO_DEVICE);
 		dma_release_channel(dma->tx_chan);
 		dma->tx_chan = NULL;
 	}
@@ -1566,11 +1548,9 @@ err:
 static int s3c64xx_serial_startup(struct uart_port *port)
 {
 	struct exynos_uart_port *ourport = to_ourport(port);
-	struct uart_state *state = port->state;
 	unsigned long flags;
 	unsigned int ufcon;
 	int ret;
-	unsigned int order;
 
 	pr_debug("s3c64xx_serial_startup: port=%p (%08llx,%p)\n",
 	    port, (unsigned long long)port->mapbase, port->membase);
@@ -1600,13 +1580,6 @@ static int s3c64xx_serial_startup(struct uart_port *port)
 	if (ret) {
 		dev_err(port->dev, "cannot get irq %d\n", port->irq);
 		return ret;
-	}
-
-	/* determin xmit.buf size*/
-	order = compound_order(virt_to_page(state->xmit.buf));
-	if (order > 0) {
-		uart_xmit_size = (PAGE_SIZE << order);
-		dev_info(port->dev, "order: %d uart_xmit_size: %d bytes\n", order, uart_xmit_size);
 	}
 
 	/* For compatibility with exynos Soc's */
@@ -1782,7 +1755,7 @@ static u16 udivslot_table[16] = {
 
 static void exynos_serial_set_termios(struct uart_port *port,
 				       struct ktermios *termios,
-				       struct ktermios *old)
+				       const struct ktermios *old)
 {
 	struct s3c2410_uartcfg *cfg = exynos_port_to_cfg(port);
 	struct exynos_uart_port *ourport = to_ourport(port);
@@ -1983,12 +1956,6 @@ static void exynos_serial_set_termios(struct uart_port *port,
 static const char *exynos_serial_type(struct uart_port *port)
 {
 	switch (port->type) {
-	case PORT_S3C2410:
-		return "S3C2410";
-	case PORT_S3C2440:
-		return "S3C2440";
-	case PORT_S3C2412:
-		return "S3C2412";
 	case PORT_S3C6400:
 		return "S3C6400/10";
 	default:
@@ -2221,8 +2188,6 @@ static void exynos_serial_resetport(struct uart_port *port,
 	unsigned int ufcon;
 
 	ucon_mask = info->clksel_mask;
-	if (info->type == PORT_S3C2440)
-		ucon_mask |= S3C2440_UCON0_DIVMASK;
 
 	ucon &= ucon_mask;
 	if (ourport->dbg_mode & UART_LOOPBACK_MODE) {
@@ -2576,6 +2541,7 @@ static ssize_t exynos_serial_bt_log(struct file *file, char __user *userbuf, siz
 }
 static const struct proc_ops proc_fops_btlog = {
 	.proc_read = exynos_serial_bt_log,
+	.proc_lseek = default_llseek,
 };
 #endif
 
@@ -2885,37 +2851,6 @@ static int exynos_serial_probe(struct platform_device *pdev)
 
 	pr_debug("%s: initialising port %p...\n", __func__, ourport);
 
-#ifdef CONFIG_ARM_EXYNOS_DEVFREQ
-	if (of_property_read_u32(pdev->dev.of_node, "mif_qos_val",
-						&ourport->mif_qos_val))
-		ourport->mif_qos_val = 0;
-
-	if (of_property_read_u32(pdev->dev.of_node, "cpu_qos_val",
-						&ourport->cpu_qos_val))
-		ourport->cpu_qos_val = 0;
-
-	if (of_property_read_u32(pdev->dev.of_node, "irq_affinity",
-						&ourport->uart_irq_affinity))
-		ourport->uart_irq_affinity = 0;
-
-	if (of_property_read_u64(pdev->dev.of_node, "qos_timeout",
-					(u64 *)&ourport->qos_timeout))
-		ourport->qos_timeout = 0;
-
-	if ((ourport->mif_qos_val || ourport->cpu_qos_val)
-					&& ourport->qos_timeout) {
-		INIT_DELAYED_WORK(&ourport->qos_work,
-						s3c64xx_serial_qos_func);
-		/* request pm qos */
-		if (ourport->mif_qos_val)
-			pm_qos_add_request(&ourport->exynos_uart_mif_qos,
-						PM_QOS_BUS_THROUGHPUT, 0);
-
-		if (ourport->cpu_qos_val)
-			pm_qos_add_request(&ourport->exynos_uart_cpu_qos,
-						PM_QOS_CLUSTER1_FREQ_MIN, 0);
-	}
-#endif
 	if (of_get_property(pdev->dev.of_node, "samsung,in-band-wakeup", NULL))
 		ourport->in_band_wakeup = 1;
 	else
@@ -2966,7 +2901,6 @@ static int exynos_serial_probe(struct platform_device *pdev)
 	 */
 	uart_clock_disable(ourport);
 
-	uart_xmit_size = PAGE_SIZE;
 
 	list_add_tail(&ourport->node, &drvdata_list);
 
@@ -3040,7 +2974,7 @@ static void exynos_serial_platform_shutdown(struct platform_device *pdev)
 	exynos_serial_shutdown(port);
 }
 
-static int exynos_serial_remove(struct platform_device *dev)
+static void exynos_serial_remove(struct platform_device *dev)
 {
 	struct uart_port *port = exynos_dev_to_port(&dev->dev);
 
@@ -3066,8 +3000,6 @@ static int exynos_serial_remove(struct platform_device *dev)
 	}
 
 	uart_unregister_driver(&exynos_uart_drv);
-
-	return 0;
 }
 
 /* UART power management code */
@@ -3293,7 +3225,7 @@ static void exynos_serial_put_poll_char(struct uart_port *port,
 #endif /* CONFIG_CONSOLE_POLL */
 
 static void
-exynos_serial_console_putchar(struct uart_port *port, int ch)
+exynos_serial_console_putchar(struct uart_port *port, unsigned char ch)
 {
 	unsigned int ufcon = rd_regl(port, S3C2410_UFCON);
 	unsigned int ucon;

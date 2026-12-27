@@ -89,6 +89,8 @@ struct fslog_data {
 	wait_queue_head_t fslog_wait_queue;
 	u32 fslog_buf_len;
 	char *fslog_cbuf;
+	/* one per log: each log has its own lock */
+	char textbuf[FSLOG_BUF_LINE_MAX];
 };
 
 static struct proc_dir_entry *fslog_dir;
@@ -551,8 +553,7 @@ out:
 
 static int vfslog(struct fslog_data *fl_data, const char *fmt, va_list args)
 {
-	static char textbuf[FSLOG_BUF_LINE_MAX];
-	char *text = textbuf;
+	char *text = fl_data->textbuf;
 	size_t text_len;
 	unsigned long flags;
 	int printed_len = 0;
@@ -563,7 +564,7 @@ static int vfslog(struct fslog_data *fl_data, const char *fmt, va_list args)
 
 	spin_lock(fslog_spinlock);
 
-	text_len = vscnprintf(text, sizeof(textbuf), fmt, args);
+	text_len = vscnprintf(text, sizeof(fl_data->textbuf), fmt, args);
 
 	/* mark and strip a trailing newline */
 	if (text_len && text[text_len - 1] == '\n')

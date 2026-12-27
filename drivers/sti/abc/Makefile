@@ -1,3 +1,4 @@
+subdir-ccflags-y += -Wno-format -Wno-format-truncation -Wno-implicit-fallthrough
 # Samsung sec ABC Feature
 obj-$(CONFIG_SEC_ABC)		+= abc.o
 

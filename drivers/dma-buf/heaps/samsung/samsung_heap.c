@@ -6,6 +6,7 @@
  * Author: <hyesoo.yu@samsung.com> for Samsung
  */
 
+#include <linux/vmalloc.h>
 #include <linux/debugfs.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-heap.h>
@@ -58,7 +59,7 @@ void dma_heap_event_record(enum dma_heap_event_type type, struct dma_buf *dmabuf
 
 	event->begin = begin;
 	event->done = ktime_get();
-	strlcpy(event->heapname, dmabuf->exp_name, sizeof(event->heapname));
+	strscpy(event->heapname, dmabuf->exp_name, sizeof(event->heapname));
 	event->ino = file_inode(dmabuf->file)->i_ino;
 	event->size = dmabuf->size;
 	event->type = type;
@@ -248,6 +249,24 @@ static void show_dmaheap_total_handler(void *data, unsigned int filter, nodemask
 		pr_info("%s: %lukb ", heap->name, total_size_kb);
 }
 
+/* from include/linux/mm.h of the A13 kernel */
+static inline void show_val_meminfo(struct seq_file *m,
+				    const char *str, long size)
+{
+	char name[17];
+	int len = strlen(str);
+
+	if (len <= 15) {
+		sprintf(name, "%s:", str);
+	} else {
+		strncpy(name, str, 15);
+		name[15] = ':';
+		name[16] = '\0';
+	}
+
+	seq_printf(m, "%-16s%8ld kB\n", name, size);
+}
+
 static void show_dmaheap_meminfo(void *data, struct seq_file *m)
 {
 	struct samsung_dma_heap *heap = data;
@@ -294,7 +313,7 @@ static struct samsung_dma_heap *__samsung_heap_add(struct device *dev, void *pri
 	}
 
 	of_property_read_u32(dev->of_node, "dma-heap,alignment", &alignment);
-	order = min_t(unsigned int, get_order(alignment), MAX_ORDER);
+	order = min_t(unsigned int, get_order(alignment), MAX_PAGE_ORDER + 1);
 
 	heap = devm_kzalloc(dev, sizeof(*heap), GFP_KERNEL);
 	if (!heap)

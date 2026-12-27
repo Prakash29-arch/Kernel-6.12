@@ -11,6 +11,7 @@
  *	Andrew F. Davis <afd@ti.com>
  */
 
+#include <linux/platform_device.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-mapping.h>
 #include <linux/dma-heap.h>
@@ -62,8 +63,10 @@ static struct page *alloc_largest_available(unsigned long size,
 	return NULL;
 }
 
+/* one buffer may not take more than half of RAM */
+#define DMA_HEAP_ALLOC_MAX	(totalram_pages() >> 1)
 static struct dma_buf *system_heap_allocate(struct dma_heap *heap, unsigned long len,
-					    unsigned long fd_flags, unsigned long heap_flags)
+					    u32 fd_flags, u64 heap_flags)
 {
 	struct samsung_dma_heap *samsung_dma_heap = dma_heap_get_drvdata(heap);
 	struct samsung_dma_buffer *buffer;
@@ -76,6 +79,12 @@ static struct dma_buf *system_heap_allocate(struct dma_heap *heap, unsigned long
 	int i, ret;
 
 	dma_heap_event_begin();
+
+	if (len / PAGE_SIZE > DMA_HEAP_ALLOC_MAX) {
+		perrfn("Requested size %lu is too large, it should be under %lu",
+		       len, DMA_HEAP_ALLOC_MAX << PAGE_SHIFT);
+		return ERR_PTR(-ENOMEM);
+	}
 
 	if (dma_heap_flags_video_aligned(samsung_dma_heap->flags))
 		len = dma_heap_add_video_padding(len);

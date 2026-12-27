@@ -22,4 +22,17 @@
 extern void usb_reset_notify(struct usb_gadget *gadget);
 extern void vbus_session_notify(struct usb_gadget *gadget, int is_active, int ret);
 extern void make_suspend_current_event(void);
+
+struct usb_composite_dev;
+struct usb_ctrlrequest;
+#if IS_ENABLED(CONFIG_USB_F_SS_MON_GADGET)
+int ss_monitor_ctrlrequest(struct usb_composite_dev *cdev,
+			   const struct usb_ctrlrequest *ctrl);
+#else
+static inline int ss_monitor_ctrlrequest(struct usb_composite_dev *cdev,
+					 const struct usb_ctrlrequest *ctrl)
+{
+	return -EOPNOTSUPP;
+}
+#endif
 #endif

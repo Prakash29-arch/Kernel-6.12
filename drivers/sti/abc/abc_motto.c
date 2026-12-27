@@ -15,6 +15,7 @@
  * GNU General Public License for more details.
  *
  */
+#include <linux/platform_device.h>
 #include <linux/sti/abc_common.h>
 
 extern struct device *sec_abc;

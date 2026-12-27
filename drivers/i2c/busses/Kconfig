@@ -664,6 +664,12 @@ config I2C_EMEV2
 	  If you say yes to this option, support will be included for the
 	  I2C interface on the Renesas Electronics EM/EV family of processors.
 
+config EXYNOS_ACPM_MFD_BUS
+	bool "Samsung ACPM MFD bus"
+	depends on EXYNOS_ACPM
+	help
+	  Bus for the power chip and codec behind the Exynos power firmware.
+
 config I2C_EXYNOS5
 	tristate "Exynos high-speed I2C driver"
 	depends on OF
@@ -1071,6 +1077,15 @@ config I2C_RZV2M
 
 	  This driver can also be built as a module.  If so, the module
 	  will be called i2c-rzv2m.
+
+config I2C_EXYNOS3830
+	tristate "Exynos3830 I2C drivers (from the vendor 5.10 kernel)"
+	depends on OF && ARCH_EXYNOS
+	depends on !I2C_EXYNOS5 && !I2C_S3C2410
+	help
+	  Samsung's own drivers for the HS-I2C and the S3C2440 style I2C
+	  controllers of the Exynos3830 (Exynos 850). They use the vendor
+	  device tree bindings.
 
 config I2C_S3C2410
 	tristate "S3C/Exynos I2C Driver"

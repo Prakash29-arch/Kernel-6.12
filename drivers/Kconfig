@@ -173,6 +173,13 @@ source "drivers/soundwire/Kconfig"
 
 source "drivers/soc/Kconfig"
 
+source "drivers/samsung/Kconfig"
+source "drivers/samsung/debug/Kconfig"
+source "drivers/sti/common/Kconfig"
+source "drivers/sti/abc/Kconfig"
+source "drivers/samsung/pm/sec_thermistor/Kconfig"
+source "drivers/bts/Kconfig"
+
 source "drivers/pmdomain/Kconfig"
 
 source "drivers/devfreq/Kconfig"
@@ -244,5 +251,42 @@ source "drivers/hte/Kconfig"
 source "drivers/cdx/Kconfig"
 
 source "drivers/dpll/Kconfig"
+
+menu "Samsung A13 input, battery and USB-C drivers"
+
+source "drivers/vibrator/common/vib_info/Kconfig"
+source "drivers/vibrator/common/Kconfig"
+source "drivers/vibrator/dc/Kconfig"
+source "drivers/staging/android/switch/Kconfig"
+source "drivers/usb/common/vbus_notifier/Kconfig"
+source "drivers/input/input_boost/Kconfig"
+source "drivers/battery/core/Kconfig"
+source "drivers/muic/common/Kconfig"
+source "drivers/muic/common/vt_muic/Kconfig"
+source "drivers/muic/slsi/platform/Kconfig"
+source "drivers/muic/afc_gpio/Kconfig"
+source "drivers/usb/typec/manager/Kconfig"
+source "drivers/usb/typec/common/Kconfig"
+source "drivers/usb/typec/etek/et7303/Kconfig"
+source "drivers/usb/typec/etek/et7303/devices/Kconfig"
+source "drivers/input/sec_input/Kconfig"
+source "drivers/input/touchscreen/novatek/nt36523_spi/Kconfig"
+source "drivers/input/touchscreen/ovt/td4150_spi/Kconfig"
+source "drivers/input/touchscreen/himax/himax_831xx/Kconfig"
+source "drivers/battery/common/Kconfig"
+source "drivers/battery/charger/syv660_charger/Kconfig"
+source "drivers/battery/fuelgauge/max1726x_fuelgauge/Kconfig"
+source "drivers/sensorhub/Kconfig"
+source "drivers/sensorhub/debug/Kconfig"
+source "drivers/sensorhub/sensor/Kconfig"
+source "drivers/sensorhub/sensorhub/Kconfig"
+source "drivers/sensorhub/vendor/Kconfig"
+source "drivers/sensors_lego/Kconfig"
+source "drivers/fingerprint/Kconfig"
+source "drivers/nfc/lsi/Kconfig"
+source "drivers/misc/drb/Kconfig"
+source "drivers/net/dropdump/Kconfig"
+
+endmenu
 
 endmenu

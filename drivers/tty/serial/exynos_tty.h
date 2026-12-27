@@ -21,6 +21,31 @@
 #define EXYNOS_SERIAL_CTRL_NUM			0x4
 #define EXYNOS_SERIAL_BUAD_NUM			0x2
 
+/* registers and bits that only the A13's own header had */
+#define S3C2410_UINTP	(0x30)
+#define S3C2410_UINTS	(0x34)
+#define S3C2410_UINTM	(0x38)
+
+#define USI_CON		  (0xC4)
+#define USI_OPTION	  (0xC8)
+
+#define USI_RESET		  (0<<0)
+#define USI_SET_RESET		  (1<<0)
+#define USI_HWACG_CLKREQ_ON	  (1<<1)
+#define USI_HWACG_CLKSTOP_ON	  (1<<2)
+
+#define S3C2443_UCON_LOOPBACK	  (1<<5)
+
+#define S5PV210_UFCON_RXTRIG_SHIFT  (4)
+#define S5PV210_UMCON_RTSTRIG32		(7<<5)
+#define S5PV210_UMCON_RTSTRIG_SHIFT	(5)
+
+/* the port that the bootloader and the early console use */
+#define CONFIG_S3C_LOWLEVEL_UART_PORT	0
+
+typedef void (*s3c_wake_peer_t)(struct uart_port *port);
+extern s3c_wake_peer_t s3c2410_serial_wake_peer[];
+
 struct exynos_uart_info {
 	char			*name;
 	unsigned int		type;

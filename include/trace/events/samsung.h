@@ -7,7 +7,7 @@
 
 #include <linux/tracepoint.h>
 
-TRACE_EVENT(tracing_mark_write,
+TRACE_EVENT(sec_mm_mark_write,
 	TP_PROTO(int pid, const char *name, unsigned int type, int value),
 	TP_ARGS(pid, name, type, value),
 	TP_STRUCT__entry(
@@ -32,13 +32,13 @@ TRACE_EVENT(tracing_mark_write,
 #define tracing_mark_begin(fmt, args...)			\
 do {								\
 	char buf[TRACING_MARK_BUF_SIZE];			\
-	if (!trace_tracing_mark_write_enabled())		\
+	if (!trace_sec_mm_mark_write_enabled())		\
 		break;						\
 	snprintf(buf, TRACING_MARK_BUF_SIZE, fmt, ##args);	\
-	trace_tracing_mark_write(current->tgid, buf, 'B', 0);   \
+	trace_sec_mm_mark_write(current->tgid, buf, 'B', 0);   \
 } while (0)
 #define tracing_mark_end()					\
-	trace_tracing_mark_write(current->tgid, "", 'E', 0)
+	trace_sec_mm_mark_write(current->tgid, "", 'E', 0)
 
 /* This part must be outside protection */
 #include <trace/define_trace.h>

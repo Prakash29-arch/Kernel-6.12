@@ -44,6 +44,9 @@ obj-$(CONFIG_DMADEVICES)	+= dma/
 
 # SOC specific infrastructure drivers.
 obj-y				+= soc/
+obj-$(CONFIG_DRV_SAMSUNG)	+= samsung/
+obj-$(CONFIG_SEC_ABC)		+= sti/abc/
+obj-$(CONFIG_EXYNOS_BTS)	+= bts/
 obj-$(CONFIG_PM_GENERIC_DOMAINS)	+= pmdomain/
 
 obj-y				+= virtio/
@@ -197,3 +200,33 @@ obj-$(CONFIG_DPLL)		+= dpll/
 obj-$(CONFIG_S390)		+= s390/
 
 obj-$(CONFIG_UH)		+= uh/
+
+# Samsung A13 input, battery and USB-C drivers
+obj-y += vibrator/common/vib_info/
+obj-y += vibrator/common/
+obj-y += vibrator/dc/
+obj-y += staging/android/switch/
+obj-y += usb/common/vbus_notifier/
+obj-y += input/input_boost/
+obj-y += battery/core/
+obj-y += muic/common/
+obj-y += muic/common/vt_muic/
+obj-y += muic/afc_gpio/
+obj-y += usb/typec/manager/
+obj-y += usb/typec/common/
+obj-y += usb/typec/etek/et7303/
+obj-y += usb/typec/etek/et7303/devices/
+obj-y += input/sec_input/
+obj-y += input/touchscreen/novatek/nt36523_spi/
+obj-y += input/touchscreen/ovt/td4150_spi/
+obj-y += input/touchscreen/himax/himax_831xx/
+obj-y += battery/common/
+obj-y += battery/charger/syv660_charger/
+obj-y += battery/fuelgauge/max1726x_fuelgauge/
+obj-y += sensorhub/
+obj-y += sensors_lego/
+obj-y += fingerprint/
+obj-y += nfc/lsi/
+obj-y				+= misc/drb/
+obj-y				+= net/dropdump/
+

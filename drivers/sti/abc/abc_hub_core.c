@@ -18,6 +18,8 @@
  *
  */
 
+#include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/sti/abc_hub.h>
 #if IS_ENABLED(CONFIG_SEC_KUNIT)
 #include <linux/sti/abc_kunit.h>
@@ -90,9 +92,8 @@ static int abc_hub_resume(struct device *dev)
 	return ret;
 }
 
-static int abc_hub_remove(struct platform_device *pdev)
+static void abc_hub_remove(struct platform_device *pdev)
 {
-	return 0;
 }
 
 static const struct dev_pm_ops abc_hub_pm = {

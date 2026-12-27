@@ -900,6 +900,7 @@ void tz_iwsock_release(struct sock_desc *sd)
 
 		/* Listen socket has connected IWd buffer, so proceed to check
 		 * it's state. */
+		fallthrough;
 	case TZ_SK_CONNECT_IN_PROGRESS:
 	case TZ_SK_CONNECTED:
 		/* Mark NWd state as closed */

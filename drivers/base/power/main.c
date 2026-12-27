@@ -244,7 +244,9 @@ static void dpm_wait(struct device *dev, bool async)
 
 	if (async || (pm_async_enabled && dev->power.async_suspend)) {
 		trace_android_vh_dpm_wait_start(dev);
+		secdbg_dtsk_built_set_data(DTYPE_DPMDEV, dev);
 		wait_for_completion(&dev->power.completion);
+		secdbg_dtsk_built_clear_data();
 		trace_android_vh_dpm_wait_finish(dev);
 	}
 }

@@ -460,7 +460,7 @@ TRACE_EVENT(lb_newidle_balance,
 		__entry->range	    = range;
 		__entry->avg_idle   = cpu_rq(this_cpu)->avg_idle;
 		__entry->short_idle = short_idle;
-		__entry->overload   = cpu_rq(this_cpu)->rd->overload;
+		__entry->overload   = cpu_rq(this_cpu)->rd->overloaded;
 	),
 
 	TP_printk("cpu=%d busy_cpu=%d pulled=%d nr_run=%u rt_nr_run=%u nr_iowait=%d range=%d avg_idle=%llu short_idle=%d overload=%d",

@@ -2,6 +2,7 @@
 #ifndef _SEC_MM_H
 #define _SEC_MM_H
 
+#include <linux/kobject.h>
 #include <linux/mm.h>
 #include <linux/page-isolation.h>
 #include <linux/pageblock-flags.h>
@@ -42,6 +43,8 @@ extern struct ratelimit_state dma_buf_tasks_rs;
 extern struct atomic_notifier_head am_app_launch_notifier;
 extern bool am_app_launch;
 extern unsigned int mmap_readaround_limit;
+extern struct kobj_attribute mem_boost_mode_attr;
+extern struct kobj_attribute am_app_launch_attr;
 
 #ifdef CONFIG_RBIN
 void wake_rbin_prereclaim(void);
@@ -87,7 +90,6 @@ void exit_sec_mm_tune(void);
 void init_sec_mm_sysfs(void);
 void exit_sec_mm_sysfs(void);
 
-void init_sec_mm_rss_stat(void);
-void exit_sec_mm_rss_stat(void);
+void init_a13_reclaim(void);
 
 #endif /* _SEC_MM_H */
