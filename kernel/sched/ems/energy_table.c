@@ -16,6 +16,8 @@
 #include "../sched.h"
 #include "ems.h"
 
+#include "../../../drivers/thermal/thermal_core.h"
+
 #define UNIT_OF_VOLT		50
 #define UNIT_OF_TEMP		5
 
@@ -98,7 +100,7 @@ static int get_cap_index(struct energy_state *states, int size, unsigned long ca
 		if (states[i].capacity >= cap)
 			break;
 
-	return min(i, size);
+	return min(i, size - 1);
 }
 
 static int get_dpower_index(struct energy_state *states, int size, unsigned long dpower)
@@ -112,7 +114,7 @@ static int get_dpower_index(struct energy_state *states, int size, unsigned long
 		if (states[i].dynamic_power >= dpower)
 			break;
 
-	return min(i, size);
+	return min(i, size - 1);
 }
 
 static int get_freq_index(struct energy_state *states, int size, unsigned long freq)
@@ -126,7 +128,7 @@ static int get_freq_index(struct energy_state *states, int size, unsigned long f
 		if (states[i].frequency >= freq)
 			break;
 
-	return min(i, size);
+	return min(i, size - 1);
 }
 /****************************************************************************************
  *					Helper functions				*
@@ -413,6 +415,10 @@ unsigned long et_cur_cap(int cpu)
 		return 0;
 
 	if (unlikely(table->cur_index < 0))
+		return 0;
+
+	/* the table comes with the cpufreq driver, tasks are placed before that */
+	if (unlikely(!table->states))
 		return 0;
 
 	return table->states[table->cur_index].capacity;

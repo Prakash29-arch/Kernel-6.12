@@ -69,7 +69,7 @@ static struct ontime_env __percpu *ontime_env;
 
 static inline int check_migrate_slower(int src, int dst)
 {
-	if (cpumask_test_cpu(src, cpu_coregroup_mask(dst)))
+	if (cpumask_test_cpu(src, ems_coregroup_mask(dst)))
 		return false;
 
 	if (capacity_cpu(src) > capacity_cpu(dst))
@@ -262,7 +262,7 @@ static void ontime_mulligan(void)
 	if (!ontime_check_runnable(&local_env, src_rq))
 		return;
 
-	raw_spin_lock_irqsave(&src_rq->lock, flags);
+	raw_spin_rq_lock_irqsave(src_rq, flags);
 
 	list_for_each_entry_reverse(p, tasks, se.group_node) {
 		/* Current task cannot get mulligan */
@@ -276,7 +276,7 @@ static void ontime_mulligan(void)
 		 * have utilization under 6.25% of capacity can get mulligan.
 		 */
 		if ((local_env.flags & EMS_PF_RUNNABLE_BUSY)
-		    && task_util >= capacity_orig_of(cpu_of(src_rq)) >> 4)
+		    && task_util >= capacity_cpu_orig(cpu_of(src_rq)) >> 4)
 			continue;
 
 		/* Find min util task */
@@ -288,7 +288,7 @@ static void ontime_mulligan(void)
 
 	/* No task is given a mulligan */
 	if (!target_p) {
-		raw_spin_unlock_irqrestore(&src_rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(src_rq, flags);
 		return;
 	}
 
@@ -296,14 +296,15 @@ static void ontime_mulligan(void)
 
 	/* No rq exists for the mulligan */
 	if (!dst_rq) {
-		raw_spin_unlock_irqrestore(&src_rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(src_rq, flags);
 		return;
 	}
 
 	/* Finally, the task can be moved! */
 	ret = detach_one_task(src_rq, dst_rq, target_p);
 
-	raw_spin_unlock_irqrestore(&src_rq->lock, flags);
+	/* keep IRQs off: attach_one_task() takes dst_rq->lock */
+	raw_spin_rq_unlock(src_rq);
 
 	if (ret) {
 		attach_one_task(dst_rq, target_p);
@@ -346,13 +347,13 @@ static void ontime_heavy_migration(void)
 	if (ml_cpu_util(cpu_of(rq)) < dom->upper_boundary)
 		return;
 
-	raw_spin_lock_irqsave(&rq->lock, flags);
+	raw_spin_rq_lock_irqsave(rq, flags);
 
 	/*
 	 * Ontime migration is not performed when active balance is in progress.
 	 */
 	if (rq->active_balance) {
-		raw_spin_unlock_irqrestore(&rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(rq, flags);
 		return;
 	}
 
@@ -360,7 +361,7 @@ static void ontime_heavy_migration(void)
 	 * No need to migration if source cpu does not have cfs tasks.
 	 */
 	if (!rq->cfs.curr) {
-		raw_spin_unlock_irqrestore(&rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(rq, flags);
 		return;
 	}
 
@@ -370,14 +371,14 @@ static void ontime_heavy_migration(void)
 	 */
 	p = pick_heavy_task(rq);
 	if (!p) {
-		raw_spin_unlock_irqrestore(&rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(rq, flags);
 		return;
 	}
 
 	/* Select destination cpu which the heavy task will be moved */
 	dst_cpu = ems_select_task_rq_fair(p, rq->cpu, 0, 0);
 	if (dst_cpu < 0 || rq->cpu == dst_cpu) {
-		raw_spin_unlock_irqrestore(&rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(rq, flags);
 		return;
 	}
 
@@ -389,7 +390,7 @@ static void ontime_heavy_migration(void)
 	rq->active_balance = 1;
 	ems_rq_migrated(env->dst_rq) = true;
 
-	raw_spin_unlock_irqrestore(&rq->lock, flags);
+	raw_spin_rq_unlock_irqrestore(rq, flags);
 
 	/* Migrate task through stopper */
 	stop_one_cpu_nowait(rq->cpu, ontime_migration_cpu_stop, env,

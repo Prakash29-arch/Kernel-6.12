@@ -965,8 +965,18 @@ static void sugov_limits(struct cpufreq_policy *policy)
 	WRITE_ONCE(sg_policy->limits_changed, true);
 }
 
+/*
+ * With EMS built in, Samsung's own governor answers to "schedutil" (see
+ * kernel/sched/ems/ego.c) and this one is still there under another name.
+ */
+#ifdef CONFIG_CPU_FREQ_GOV_ENERGYAWARE
+#define SUGOV_NAME	"schedutil_generic"
+#else
+#define SUGOV_NAME	"schedutil"
+#endif
+
 struct cpufreq_governor schedutil_gov = {
-	.name			= "schedutil",
+	.name			= SUGOV_NAME,
 	.owner			= THIS_MODULE,
 	.flags			= CPUFREQ_GOV_DYNAMIC_SWITCHING,
 	.init			= sugov_init,

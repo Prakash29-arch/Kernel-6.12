@@ -40,7 +40,7 @@ struct sysbusy_stat {
 	u64 time_in_state;
 } sysbusy_stats[NUM_OF_SYSBUSY_STATE];
 
-static cpn_next_cpu[VENDOR_NR_CPUS] = { [0 ... VENDOR_NR_CPUS - 1] = -1 };
+static int cpn_next_cpu[VENDOR_NR_CPUS] = { [0 ... VENDOR_NR_CPUS - 1] = -1 };
 /******************************************************************************
  * sysbusy notify                                                             *
  ******************************************************************************/
@@ -142,28 +142,28 @@ static bool __somac_tasks(int src_cpu, int dst_cpu, unsigned long time)
 		return false;
 	}
 
-	raw_spin_lock_irqsave(&src_rq->lock, flags);
+	raw_spin_rq_lock_irqsave(src_rq, flags);
 	if (src_rq->active_balance) {
-		raw_spin_unlock_irqrestore(&src_rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(src_rq, flags);
 		trace_sysbusy_mv_somac_task(src_cpu, "under-active-balancing");
 		return false;
 	}
 
 	if (!src_rq->cfs.nr_running) {
-		raw_spin_unlock_irqrestore(&src_rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(src_rq, flags);
 		trace_sysbusy_mv_somac_task(src_cpu, "no-cfs-tasks");
 		return false;
 	}
 
 	if (ems_somac_dequeued(src_rq) == time) {
-		raw_spin_unlock_irqrestore(&src_rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(src_rq, flags);
 		trace_sysbusy_mv_somac_task(src_cpu, "already-dequeued");
 		return false;
 	}
 
 	p = pick_somac_task(src_rq);
 	if (!p) {
-		raw_spin_unlock_irqrestore(&src_rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(src_rq, flags);
 		trace_sysbusy_mv_somac_task(src_cpu, "no-somac");
 		return false;
 	}
@@ -174,7 +174,7 @@ static bool __somac_tasks(int src_cpu, int dst_cpu, unsigned long time)
 
 	src_rq->active_balance = 1;
 
-	raw_spin_unlock_irqrestore(&src_rq->lock, flags);
+	raw_spin_rq_unlock_irqrestore(src_rq, flags);
 
 	stop_one_cpu_nowait(src_cpu, somac_cpu_stop, env, per_cpu_ptr(somac_work, src_cpu));
 
@@ -327,7 +327,7 @@ get_remained_task_util(int cpu, struct tp_env *env)
 	int need_rq_lock = !excluded->on_rq || cpu != task_cpu(excluded);
 
 	if (need_rq_lock)
-		raw_spin_lock_irqsave(&rq->lock, flags);
+		raw_spin_rq_lock_irqsave(rq, flags);
 
 	if (!rq->cfs.curr) {
 		util = 0;
@@ -347,7 +347,7 @@ get_remained_task_util(int cpu, struct tp_env *env)
 
 unlock:
 	if (need_rq_lock)
-		raw_spin_unlock_irqrestore(&rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(rq, flags);
 
 	return min_t(unsigned long, util_sum, capacity_cpu_orig(cpu));
 }

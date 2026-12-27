@@ -84,7 +84,8 @@ static int ems_panic_notifier_call(struct notifier_block *nb,
 				p = rb_entry(next_node, struct task_struct,
 							pushable_dl_tasks);
 				print_task_info(p);
-				next_node = rq->dl.pushable_dl_tasks_root.rb_leftmost;
+				/* the 5.10 driver took the first task again here, forever */
+				next_node = rb_next(next_node);
 			}
 		}
 
@@ -312,7 +313,6 @@ static int ems_register_misc_device(void)
 	struct miscdevice *miscdev = &bridge->miscdev;
 
 	fops->owner		= THIS_MODULE;
-	fops->llseek		= no_llseek;
 	fops->read		= ems_fops_read;
 	fops->poll		= ems_fops_poll;
 	fops->unlocked_ioctl	= ems_fops_ioctl;
@@ -405,19 +405,69 @@ static void ems_init_cpufreq_notifier(void)
 /******************************************************************************
  * common function for ems                                                    *
  ******************************************************************************/
-static const struct sched_class *sched_class_begin;
 int get_sched_class(struct task_struct *p)
 {
-	const struct sched_class *class = p->sched_class, *c;
-	int class_idx;
+	const struct sched_class *class = p->sched_class;
 
-	for (c = sched_class_begin, class_idx = 0;
-	     class_idx < NUM_OF_SCHED_CLASS;
-	     c--, class_idx++)
-		if (c == class)
-			break;
+	if (class == &fair_sched_class)
+		return EMS_SCHED_FAIR;
+	if (class == &rt_sched_class)
+		return EMS_SCHED_RT;
+	if (class == &idle_sched_class)
+		return EMS_SCHED_IDLE;
+	if (class == &dl_sched_class)
+		return EMS_SCHED_DL;
+	if (class == &stop_sched_class)
+		return EMS_SCHED_STOP;
 
-	return 1 << class_idx;
+	return 1 << NUM_OF_SCHED_CLASS;
+}
+
+/*
+ * Samsung's code took the number of a group for its place in enum task_cgroup.
+ * That only fits while init creates exactly these groups in this order, and
+ * newer Android versions have more of them. So go by the name, once per group.
+ */
+static const struct {
+	const char	*name;
+	int		idx;
+} cpuctl_groups[] = {
+	{ "foreground",		CGROUP_FOREGROUND },
+	{ "foreground_window",	CGROUP_FOREGROUND },
+	{ "background",		CGROUP_BACKGROUND },
+	{ "dex2oat",		CGROUP_BACKGROUND },
+	{ "top-app",		CGROUP_TOPAPP },
+	{ "rt",			CGROUP_RT },
+	{ "system",		CGROUP_SYSTEM },
+	{ "system-background",	CGROUP_SYSTEM_BACKGROUND },
+	{ "nnapi-hal",		CGROUP_NNAPI_HAL },
+	{ "camera-daemon",	CGROUP_CAMERA_DAEMON },
+	{ "midground",		CGROUP_MIDGROUND },
+};
+
+#define CSS_GROUPS	64
+static u8 css_group[CSS_GROUPS];	/* by css->id: place in the enum + 1, 0 = not looked up */
+
+static int cpuctl_find_group(struct cgroup_subsys_state *css)
+{
+	const char *name;
+	int i;
+
+	if (!css->parent)
+		return CGROUP_ROOT;
+
+	/* a group inside of another one counts as the outer one */
+	while (css->parent->parent)
+		css = css->parent;
+
+	name = css->cgroup->kn->name;
+	for (i = 0; i < ARRAY_SIZE(cpuctl_groups); i++) {
+		if (!strcmp(name, cpuctl_groups[i].name))
+			return cpuctl_groups[i].idx;
+	}
+
+	/* if customer add new group, use the last group */
+	return CGROUP_COUNT - 1;
 }
 
 int cpuctl_task_group_idx(struct task_struct *p)
@@ -427,19 +477,21 @@ int cpuctl_task_group_idx(struct task_struct *p)
 
 	rcu_read_lock();
 	css = task_css(p, cpu_cgrp_id);
-	idx = css->id - 1;
+	idx = css->id < CSS_GROUPS ? READ_ONCE(css_group[css->id]) - 1 : -1;
+	if (idx < 0) {
+		idx = cpuctl_find_group(css);
+		if (css->id < CSS_GROUPS)
+			WRITE_ONCE(css_group[css->id], idx + 1);
+	}
 	rcu_read_unlock();
-
-	/* if customer add new group, use the last group */
-	if (idx >= CGROUP_COUNT)
-		idx = CGROUP_COUNT - 1;
 
 	return idx;
 }
 
-const struct cpumask *cpu_coregroup_mask(int cpu)
+/* the CPUs of the cluster: core_sibling covers the whole SoC in this kernel */
+const struct cpumask *ems_coregroup_mask(int cpu)
 {
-	return &cpu_topology[cpu].core_sibling;
+	return &cpu_topology[cpu].cluster_sibling;
 }
 
 struct cpumask slowest_mask;
@@ -570,7 +622,7 @@ int detach_one_task(struct rq *src_rq, struct rq *dst_rq,
 void attach_task(struct rq *dst_rq, struct task_struct *p)
 {
 	activate_task(dst_rq, p, ENQUEUE_NOCLOCK);
-	check_preempt_curr(dst_rq, p, 0);
+	wakeup_preempt(dst_rq, p, 0);
 }
 
 void attach_one_task(struct rq *dst_rq, struct task_struct *p)
@@ -693,19 +745,10 @@ void ems_dequeue_task(struct rq *rq, struct task_struct *p, int flags)
 		lb_dequeue_misfit_task(p, rq);
 }
 
-#define ems_for_each_sched_entity(se) \
-	for (; (se); (se) = (se)->parent)
-
 void ems_replace_next_task_fair(struct rq *rq, struct task_struct **p_ptr,
-				struct sched_entity **se_ptr, bool *repick,
-				bool simple, struct task_struct *prev)
+				struct task_struct *prev)
 {
-	tex_replace_next_task_fair(rq, p_ptr, se_ptr, repick, simple, prev);
-
-	if (*repick && simple) {
-		ems_for_each_sched_entity(*se_ptr)
-			set_next_entity(cfs_rq_of(*se_ptr), *se_ptr);
-	}
+	tex_replace_next_task_fair(rq, p_ptr, prev);
 }
 
 void ems_check_preempt_wakeup(struct rq *rq, struct task_struct *p,
@@ -718,7 +761,7 @@ void ems_do_sched_yield(struct rq *rq)
 {
 	struct task_struct *curr = rq->curr;
 
-	lockdep_assert_held(&rq->lock);
+	lockdep_assert_rq_held(rq);
 
 	tex_do_yield(curr);
 }
@@ -803,30 +846,46 @@ void ems_set_task_cpu(struct task_struct *p, unsigned int new_cpu)
 	mlt_task_migration(p, new_cpu);
 }
 
-void ems_set_binder_task(struct task_struct *p, bool sync,
-		struct binder_proc *proc)
+/* a boost that came with a binder call, not from user space */
+#define BOOSTED_BY_BINDER	2
+
+/*
+ * From the A18: the binder thread goes first when the caller does. The caller
+ * of a call with an answer hands on its own boost; a call without an answer
+ * counts only between the foreground app and a real-time process.
+ */
+void ems_set_binder_priority(struct task_struct *p, bool oneway)
 {
-	if (p && current->signal &&
-			(current->signal->oom_score_adj == 0) &&
-			((current->prio < DEFAULT_PRIO) ||
-			 (p->group_leader->prio < MAX_RT_PRIO)))
-		ems_binder_task(p) = 1;
+	/* the thread took the work by itself, the caller is not known here */
+	if (p == current)
+		return;
+
+	if (oneway) {
+		ems_binder_task(p) =
+			(cpuctl_task_group_idx(current) == CGROUP_TOPAPP &&
+			 rt_task(p->group_leader)) ||
+			(cpuctl_task_group_idx(p) == CGROUP_TOPAPP &&
+			 rt_task(current->group_leader));
+		return;
+	}
+
+	if (is_boosted_tex_task(current)) {
+		if (!ems_boosted_tex(p))
+			ems_boosted_tex(p) = BOOSTED_BY_BINDER;
+		return;
+	}
+
+	/* the second half is the A13's own rule */
+	ems_binder_task(p) = is_important_task(current) ||
+		(current->signal && current->signal->oom_score_adj == 0 &&
+		 (current->prio < DEFAULT_PRIO ||
+		  p->group_leader->prio < MAX_RT_PRIO));
 }
 
-void ems_clear_binder_task(struct task_struct *p)
+void ems_restore_binder_priority(struct task_struct *p)
 {
 	ems_binder_task(p) = 0;
-}
-
-void ems_set_binder_priority(struct binder_transaction *t, struct task_struct *p)
-{
-	if (t && t->need_reply && ems_boosted_tex(current))
-		ems_boosted_tex(p) = 1;
-}
-
-void ems_restore_binder_priority(struct binder_transaction *t, struct task_struct *p)
-{
-	if (t && ems_boosted_tex(p))
+	if (ems_boosted_tex(p) == BOOSTED_BY_BINDER)
 		ems_boosted_tex(p) = 0;
 }
 
@@ -835,7 +894,7 @@ void ems_restore_binder_priority(struct binder_transaction *t, struct task_struc
  * - When one of the busy CPUs notice that there may be an idle rebalancing
  *   needed, they will kick the idle load balancer, which then does idle
  *   load balancing for all the idle CPUs.
- * - HK_FLAG_MISC CPUs are used for this task, because HK_FLAG_SCHED not set
+ * - HK_TYPE_MISC CPUs are used for this task, because HK_TYPE_SCHED not set
  *   anywhere yet.
  * - Consider ECS cpus. If ECS seperate a cpu from scheduling, skip it.
  */
@@ -844,7 +903,7 @@ int ems_find_new_ilb(struct cpumask *nohz_idle_cpus_mask)
 	int cpu;
 
 	for_each_cpu_and(cpu, nohz_idle_cpus_mask,
-			      housekeeping_cpumask(HK_FLAG_MISC)) {
+			      housekeeping_cpumask(HK_TYPE_MISC)) {
 		/* ECS doesn't allow the cpu to do idle load balance */
 		if (!ecs_cpu_available(cpu, NULL))
 			continue;
@@ -853,7 +912,8 @@ int ems_find_new_ilb(struct cpumask *nohz_idle_cpus_mask)
 			return cpu;
 	}
 
-	return nr_cpu_ids;
+	/* nr_cpu_ids would make the caller look for a CPU by itself */
+	return -1;
 }
 
 void ems_arch_set_freq_scale(const struct cpumask *cpus, unsigned long freq,
@@ -925,9 +985,6 @@ int busy_cpu_ratio = 150;
 static int ems_probe(struct platform_device *pdev)
 {
 	int ret;
-
-	/* get first sched_class pointer */
-	sched_class_begin = cpu_rq(0)->stop->sched_class;
 
 	cpumask_speed_init();
 	qjump_rq_list_init();

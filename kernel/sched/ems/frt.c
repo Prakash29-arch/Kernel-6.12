@@ -92,7 +92,7 @@ int frt_init(struct kobject *ems_kobj)
 	for_each_possible_cpu(cpu) {
 		*per_cpu_ptr(frt_local_cpu_mask, cpu) = NULL;
 
-		if (cpu != cpumask_first(cpu_coregroup_mask(cpu)))
+		if (cpu != cpumask_first(ems_coregroup_mask(cpu)))
 			continue;
 
 		cur = kzalloc(sizeof(struct frt_dom), GFP_KERNEL);
@@ -101,7 +101,7 @@ int frt_init(struct kobject *ems_kobj)
 			goto put_node;
 		}
 
-		cpumask_copy(&cur->cpus, cpu_coregroup_mask(cpu));
+		cpumask_copy(&cur->cpus, ems_coregroup_mask(cpu));
 
 		/* make linke between rt domains */
 		if (head == NULL)
@@ -246,6 +246,7 @@ static int find_idle_cpu(struct task_struct *task)
 static int find_recessive_cpu(struct task_struct *task,
 				struct cpumask *lowest_mask)
 {
+	int cpu_prio, max_prio = -1;
 	int cpu, best_cpu = -1;
 	u64 cpu_util, min_util= ULLONG_MAX;
 	struct cpumask candidate_cpus;
@@ -285,11 +286,23 @@ static int find_recessive_cpu(struct task_struct *task,
 	prefer_dom = dom = *per_cpu_ptr(frt_rqs, 0);
 	do {
 		for_each_cpu_and(cpu, &dom->cpus, &candidate_cpus) {
-			cpu_util = frt_cpu_util(cpu);
+			/* leave CPUs running a UI-critical (boosted/binder TEX) task alone */
+			if (get_tex_level(cpu_rq(cpu)->curr) < PRIO_TEX)
+				continue;
 
-			if (cpu_util < min_util ||
-				(cpu_util == min_util && task_cpu(task) == cpu)) {
+			/*
+			 * Prefer the CPU whose highest queued RT priority is the
+			 * lowest (a bigger prio number), then the least busy one.
+			 */
+			cpu_prio = cpu_rq(cpu)->rt.highest_prio.curr;
+			if (cpu_prio < max_prio)
+				continue;
+
+			cpu_util = frt_cpu_util(cpu);
+			if (cpu_prio > max_prio ||
+			    (cpu_prio == max_prio && cpu_util < min_util)) {
 				min_util = cpu_util;
+				max_prio = cpu_prio;
 				best_cpu = cpu;
 			}
 		}

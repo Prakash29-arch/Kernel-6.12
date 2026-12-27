@@ -151,10 +151,11 @@ static struct attribute *fv_attrs[] = {
 	&resi_table_attr.attr,
 	NULL
 };
+ATTRIBUTE_GROUPS(fv);
 
 static struct kobj_type ktype_fv = {
 	.sysfs_ops	= &fv_sysfs_ops,
-	.default_attrs	= fv_attrs,
+	.default_groups	= fv_groups,
 };
 
 /* fv_init_table

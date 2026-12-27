@@ -55,7 +55,7 @@ static void update_governor_cpus(const struct cpumask *new_cpus)
 	cpumask_copy(&dynamic.governor_cpus, new_cpus);
 
 	/* update wether domain has spared_cpus or not */
-	cpumask_complement(&spared_cpus, &dynamic.governor_cpus);
+	cpumask_andnot(&spared_cpus, cpu_possible_mask, &dynamic.governor_cpus);
 	list_for_each_entry(domain, &dynamic.domain_list, node)
 		domain->has_spared_cpu = cpumask_intersects(&domain->cpus, &spared_cpus);
 
@@ -299,7 +299,7 @@ static int update_domain_info(struct dynamic_dom *domain, int slower_misfit_cnt)
 		/* 6. compute capacity of available cpu */
 		if (!cpumask_test_cpu(cpu, &domain->governor_cpus))
 			continue;
-		cap += capacity_orig_of(cpu);
+		cap += capacity_cpu_orig(cpu);
 	}
 
 	domain->nr_cpu = cpumask_weight(&domain->governor_cpus);

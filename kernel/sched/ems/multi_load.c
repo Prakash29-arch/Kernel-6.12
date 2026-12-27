@@ -38,9 +38,7 @@ int ml_task_hungry(struct task_struct *p)
  */
 static unsigned long _ml_task_util_est(struct task_struct *p)
 {
-	struct util_est ue = READ_ONCE(p->se.avg.util_est);
-
-	return max(ue.ewma, (ue.enqueued & ~UTIL_AVG_UNCHANGED));
+	return READ_ONCE(p->se.avg.util_est) & ~UTIL_AVG_UNCHANGED;
 }
 
 unsigned long ml_task_util_est(struct task_struct *p)
@@ -70,7 +68,7 @@ unsigned long ml_cpu_util(int cpu)
 	cfs_rq = &cpu_rq(cpu)->cfs;
 	util = READ_ONCE(cfs_rq->avg.util_avg);
 
-	util = max(util, READ_ONCE(cfs_rq->avg.util_est.enqueued));
+	util = max(util, READ_ONCE(cfs_rq->avg.util_est));
 
 	return min_t(unsigned long, util, capacity_cpu_orig(cpu));
 }
@@ -104,7 +102,7 @@ unsigned long ml_cpu_util_without(int cpu, struct task_struct *p)
 	}
 
 	/* Calcuate util est */
-	cpu_util_est = READ_ONCE(_avg->util_est.enqueued);
+	cpu_util_est = READ_ONCE(_avg->util_est);
 	if (task_on_rq_queued(p) || current == p) {
 		unsigned long task_util_est = _ml_task_util_est(p);
 
@@ -147,7 +145,7 @@ unsigned long ml_cpu_util_with(struct task_struct *p, int cpu)
 	}
 
 	/* Calcuate util est */
-	cpu_util_est = READ_ONCE(_avg->util_est.enqueued);
+	cpu_util_est = READ_ONCE(_avg->util_est);
 	if (task_cpu(p) != cpu || !task_on_rq_queued(p)) {
 		unsigned long task_util_est = _ml_task_util_est(p);
 
@@ -946,7 +944,7 @@ void mlt_task_init(struct task_struct *p)
 	int *pos = (int *)mlt;
 
 	memset(mlt, 0, MLT_TASK_SIZE);
-	mlt_cpu = per_cpu_ptr(pcpu_mlt, p->cpu);
+	mlt_cpu = per_cpu_ptr(pcpu_mlt, task_cpu(p));
 
 	mlt->cpu = mlt_cpu->cpu;
 	mlt->cur_period = mlt_cpu->cur_period;

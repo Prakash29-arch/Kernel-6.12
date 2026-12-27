@@ -502,7 +502,7 @@ static ssize_t store_ecs_update_period(struct kobject *kobj,
 {
 	unsigned long period;
 
-	if (!sscanf(buf, "%d", &period))
+	if (sscanf(buf, "%lu", &period) != 1)
 		return -EINVAL;
 
 	ecs.update_period = period;

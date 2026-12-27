@@ -313,7 +313,7 @@ static int ego_sysbusy_notifier_call(struct notifier_block *nb,
 
 	for_each_possible_cpu(cpu) {
 		struct ego_policy *egp;
-		if (cpu != cpumask_first(cpu_coregroup_mask(cpu)))
+		if (cpu != cpumask_first(ems_coregroup_mask(cpu)))
 			continue;
 
 		egp = per_cpu(ego_cpu, cpu).egp;
@@ -342,7 +342,7 @@ static int ego_mode_update_callback(struct notifier_block *nb,
 	int cpu;
 
 	for_each_possible_cpu(cpu) {
-		if (cpu != cpumask_first(cpu_coregroup_mask(cpu)))
+		if (cpu != cpumask_first(ems_coregroup_mask(cpu)))
 			continue;
 
 		egp = per_cpu(ego_cpu, cpu).egp;
@@ -427,7 +427,7 @@ static unsigned int ego_resolve_freq_wo_clamp(struct cpufreq_policy *policy,
 {
 	unsigned int index;
 
-	index = cpufreq_table_find_index_al(policy, target_freq);
+	index = cpufreq_table_find_index_al(policy, target_freq, false);
 	if (index < 0) {
 		pr_err("target frequency(%d) out of range\n", target_freq);
 		return 0;
@@ -633,6 +633,63 @@ skip_find_next_freq:
 			org_freq, eng_freq, util, max);
 
 	return freq;
+}
+
+enum schedutil_type {
+	FREQUENCY_UTIL,
+	ENERGY_UTIL,
+};
+
+/**
+ * uclamp_rq_util_with - clamp @util with @rq and @p effective uclamp values.
+ * @rq:		The rq to clamp against. Must not be NULL.
+ * @util:	The util value to clamp.
+ * @p:		The task to clamp against. Can be NULL if you want to clamp
+ *		against @rq only.
+ *
+ * Clamps the passed @util to the max(@rq, @p) effective uclamp values.
+ *
+ * If sched_uclamp_used static key is disabled, then just return the util
+ * without any clamping since uclamp aggregation at the rq level in the fast
+ * path is disabled, rendering this operation a NOP.
+ *
+ * Use uclamp_eff_value() if you don't care about uclamp values at rq level. It
+ * will return the correct effective uclamp value of the task even if the
+ * static key is disabled.
+ */
+static unsigned long uclamp_rq_util_with(struct rq *rq, unsigned long util,
+					 struct task_struct *p)
+{
+	unsigned long min_util = 0;
+	unsigned long max_util = 0;
+
+	if (!uclamp_is_used())
+		return util;
+
+	if (p) {
+		min_util = uclamp_eff_value(p, UCLAMP_MIN);
+		max_util = uclamp_eff_value(p, UCLAMP_MAX);
+
+		/*
+		 * Ignore last runnable task's max clamp, as this task will
+		 * reset it. Similarly, no need to read the rq's min clamp.
+		 */
+		if (uclamp_rq_is_idle(rq))
+			goto out;
+	}
+
+	min_util = max_t(unsigned long, min_util, uclamp_rq_get(rq, UCLAMP_MIN));
+	max_util = max_t(unsigned long, max_util, uclamp_rq_get(rq, UCLAMP_MAX));
+out:
+	/*
+	 * Since CPU's {min,max}_util clamps are MAX aggregated considering
+	 * RUNNABLE tasks with _different_ clamps, we can end up with an
+	 * inversion. Fix it now when the clamps are applied.
+	 */
+	if (unlikely(min_util >= max_util))
+		return min_util;
+
+	return clamp(util, min_util, max_util);
 }
 
 /*
@@ -1086,10 +1143,11 @@ static struct attribute *ego_attrs[] = {
 	&dis_buck_share_attr.attr,
 	NULL
 };
+ATTRIBUTE_GROUPS(ego);
 
 static struct kobj_type ktype_ego = {
 	.sysfs_ops	= &ego_sysfs_ops,
-	.default_attrs	= ego_attrs,
+	.default_groups	= ego_groups,
 };
 
 /********************** cpufreq governor interface *********************/
@@ -1271,16 +1329,25 @@ static void ego_limits(struct cpufreq_policy *policy)
 		cpufreq_driver_fast_switch(policy, target_freq);
 }
 
-struct cpufreq_governor energy_aware_gov = {
-	.name			= "energy_aware",
-	.owner			= THIS_MODULE,
-	.flags			= CPUFREQ_GOV_DYNAMIC_SWITCHING,
-	.init			= ego_init,
-	.exit			= ego_exit,
-	.start			= ego_start,
-	.stop			= ego_stop,
-	.limits			= ego_limits,
-};
+#define EGO_GOVERNOR(_name) {						\
+	.name			= _name,				\
+	.owner			= THIS_MODULE,				\
+	.flags			= CPUFREQ_GOV_DYNAMIC_SWITCHING,	\
+	.init			= ego_init,				\
+	.exit			= ego_exit,				\
+	.start			= ego_start,				\
+	.stop			= ego_stop,				\
+	.limits			= ego_limits,				\
+}
+
+struct cpufreq_governor energy_aware_gov = EGO_GOVERNOR("energy_aware");
+
+/*
+ * The A14's vendor init selects "schedutil" by name. EMS places the tasks here
+ * and its tables in the device tree are made for this governor, so it takes
+ * that name as well.
+ */
+static struct cpufreq_governor ego_schedutil_gov = EGO_GOVERNOR("schedutil");
 
 #ifdef CONFIG_CPU_FREQ_DEFAULT_GOV_ENERGYAWARE
 struct cpufreq_governor *cpufreq_default_governor(void)
@@ -1291,6 +1358,8 @@ struct cpufreq_governor *cpufreq_default_governor(void)
 
 static int ego_register(struct kobject *ems_kobj)
 {
+	int ret;
+
 	ego_kobj = kobject_create_and_add("ego", ems_kobj);
 	if (!ego_kobj)
 		return -EINVAL;
@@ -1298,7 +1367,15 @@ static int ego_register(struct kobject *ems_kobj)
 	sysbusy_register_notifier(&ego_sysbusy_notifier);
 	emstune_register_notifier(&ego_mode_update_notifier);
 
-	return cpufreq_register_governor(&energy_aware_gov);
+	ret = cpufreq_register_governor(&energy_aware_gov);
+	if (ret)
+		return ret;
+
+	ret = cpufreq_register_governor(&ego_schedutil_gov);
+	if (ret)
+		pr_warn("EGO: \"schedutil\" is taken (%d)\n", ret);
+
+	return 0;
 }
 
 static struct ego_policy *ego_policy_alloc(void)

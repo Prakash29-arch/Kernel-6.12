@@ -192,7 +192,7 @@ static void halo_get_time_hist_statics(struct time_hist *time_hist,
 			s64 now, s64 *min, s64 *max, s64 *avg)
 {
 	s64 slen, tmin = LLONG_MAX, tmax = 0, sum = 0;
-	s32 idx, min_idx, max_idx;
+	s32 idx = 0, min_idx = 0, max_idx = 0;
 
 	/*
 	 * It is noise filter.

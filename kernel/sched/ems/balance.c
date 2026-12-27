@@ -90,7 +90,7 @@ void lb_nohz_balancer_kick(struct rq *rq, unsigned int *flag, int *done)
 static bool _lb_can_migrate_task(struct task_struct *p, int src_cpu, int dst_cpu)
 {
 	/* boosted task can't migrate to slower cpu */
-	if (capacity_orig_of(dst_cpu) < capacity_orig_of(src_cpu)) {
+	if (capacity_cpu_orig(dst_cpu) < capacity_cpu_orig(src_cpu)) {
 		if (is_boosted_tex_task(p)) {
 			trace_lb_can_migrate_task(p, dst_cpu, false, "tex");
 			return false;
@@ -156,7 +156,7 @@ bool lb_queue_need_active_mgt(struct rq *src, struct rq *dst)
 bool lb_group_is_busy(struct cpumask *cpus,
 			int nr_task, unsigned long util)
 {
-	unsigned long capacity = capacity_orig_of(cpumask_first(cpus));
+	unsigned long capacity = capacity_cpu_orig(cpumask_first(cpus));
 	int nr_cpus = cpumask_weight(cpus);
 	/*
 	 * if there is a available cpu in the group,
@@ -180,7 +180,7 @@ static void lb_find_busiest_faster_queue(int dst_cpu,
 	unsigned long util_sum = 0, nr_task_sum = 0;
 	unsigned long tiny_task_util;
 
-	tiny_task_util = capacity_orig_of(cpumask_first(src_cpus)) >> TINY_TASK_RATIO_SHIFT;
+	tiny_task_util = capacity_cpu_orig(cpumask_first(src_cpus)) >> TINY_TASK_RATIO_SHIFT;
 	cpumask_and(&candidate_mask, src_cpus, cpu_active_mask);
 	cpumask_and(&candidate_mask, &candidate_mask, ecs_available_cpus());
 	if (cpumask_empty(&candidate_mask))
@@ -289,8 +289,8 @@ static void __lb_find_busiest_queue(int dst_cpu,
 {
 	unsigned long dst_capacity, src_capacity;
 
-	src_capacity = capacity_orig_of(cpumask_first(src_cpus));
-	dst_capacity = capacity_orig_of(dst_cpu);
+	src_capacity = capacity_cpu_orig(cpumask_first(src_cpus));
+	dst_capacity = capacity_cpu_orig(dst_cpu);
 	if (dst_capacity == src_capacity)
 		lb_find_busiest_equivalent_queue(dst_cpu, src_cpus, busiest);
 	else if (dst_capacity > src_capacity)
@@ -354,7 +354,7 @@ static int lb_active_migration_stop(void *data)
 
 static bool lb_task_need_active_mgt(struct task_struct *p, int dst_cpu, int src_cpu)
 {
-	if (capacity_orig_of(dst_cpu) <= capacity_orig_of(src_cpu))
+	if (capacity_cpu_orig(dst_cpu) <= capacity_cpu_orig(src_cpu))
 		return false;
 
 	if (!ems_task_misfited(p))
@@ -372,12 +372,12 @@ static int lb_idle_pull_tasks(int dst_cpu, int src_cpu)
 	bool active_balance = false;
 	unsigned long flags;
 
-	raw_spin_lock_irqsave(&src_rq->lock, flags);
+	raw_spin_rq_lock_irqsave(src_rq, flags);
 	list_for_each_entry_reverse(p, &src_rq->cfs_tasks, se.group_node) {
 		if (!_lb_can_migrate_task(p, src_cpu, dst_cpu))
 			continue;
 
-		if (task_running(src_rq, p)) {
+		if (task_on_cpu(src_rq, p)) {
 			if (lb_task_need_active_mgt(p, dst_cpu, src_cpu)) {
 				pulled_task = p;
 				active_balance = true;
@@ -395,13 +395,13 @@ static int lb_idle_pull_tasks(int dst_cpu, int src_cpu)
 	}
 
 	if (!pulled_task) {
-		raw_spin_unlock_irqrestore(&src_rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(src_rq, flags);
 		return 0;
 	}
 
 	if (active_balance) {
 		if (src_rq->active_balance) {
-			raw_spin_unlock_irqrestore(&src_rq->lock, flags);
+			raw_spin_rq_unlock_irqrestore(src_rq, flags);
 			return 0;
 		}
 
@@ -412,7 +412,7 @@ static int lb_idle_pull_tasks(int dst_cpu, int src_cpu)
 		env->push_task = pulled_task;
 
 		/* lock must be dropped before waking the stopper */
-		raw_spin_unlock_irqrestore(&src_rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(src_rq, flags);
 
 		trace_lb_active_migration(p, src_cpu, dst_cpu, "idle");
 		stop_one_cpu_nowait(src_cpu, lb_active_migration_stop,
@@ -422,7 +422,8 @@ static int lb_idle_pull_tasks(int dst_cpu, int src_cpu)
 		return 0;
 	}
 
-	raw_spin_unlock_irqrestore(&src_rq->lock, flags);
+	/* keep IRQs off: attach_one_task() takes dst_rq->lock */
+	raw_spin_rq_unlock(src_rq);
 
 	attach_one_task(dst_rq, pulled_task);
 
@@ -466,7 +467,7 @@ static int lb_has_pushable_tasks(struct rq *rq)
 
 static int lb_pick_rt_task(struct rq *rq, struct task_struct *p, int cpu)
 {
-	if (!task_running(rq, p) &&
+	if (!task_on_cpu(rq, p) && !is_migration_disabled(p) &&
 	    cpumask_test_cpu(cpu, p->cpus_ptr))
 		return 1;
 
@@ -584,7 +585,7 @@ void lb_newidle_balance(struct rq *dst_rq, struct rq_flags *rf,
 	if (dst_rq->nr_running)
 		goto out;
 
-	if (!READ_ONCE(dst_rq->rd->overload))
+	if (!READ_ONCE(dst_rq->rd->overloaded))
 		goto out;
 
 	if (atomic_read(&dst_rq->nr_iowait) && short_idle)
@@ -594,7 +595,7 @@ void lb_newidle_balance(struct rq *dst_rq, struct rq_flags *rf,
 	if (sysbusy_on_somac())
 		goto out;
 
-	raw_spin_unlock(&dst_rq->lock);
+	raw_spin_rq_unlock(dst_rq);
 
 	cl_idx = min(cl_idx, get_pe_list_size() - 1);
 
@@ -618,7 +619,7 @@ void lb_newidle_balance(struct rq *dst_rq, struct rq_flags *rf,
 		}
 	}
 
-	raw_spin_lock(&dst_rq->lock);
+	raw_spin_rq_lock(dst_rq);
 out:
 	/*
 	 * While browsing the domains, we released the rq lock, a task could
@@ -670,7 +671,7 @@ void lb_tick(struct rq *src_rq)
 	if (!ems_task_misfited(p))
 		return;
 
-	raw_spin_lock_irqsave(&src_rq->lock, rq_flags);
+	raw_spin_rq_lock_irqsave(src_rq, rq_flags);
 	dst_cpu = __ems_select_task_rq_fair(p, src_cpu, 0, 0);
 
 	/* stop migration, if there is no dst cpu or dst cpu is not idle */
@@ -678,7 +679,7 @@ void lb_tick(struct rq *src_rq)
 		goto out_unlock;
 
 	/* stop migration if same/lower capacity CPU */
-	if (src_cpu == dst_cpu || capacity_orig_of(dst_cpu) <= capacity_orig_of(src_cpu))
+	if (src_cpu == dst_cpu || capacity_cpu_orig(dst_cpu) <= capacity_cpu_orig(src_cpu))
 		goto out_unlock;
 
 	if (src_rq->active_balance)
@@ -692,7 +693,7 @@ void lb_tick(struct rq *src_rq)
 	env->push_task = p;
 	trace_lb_active_migration(p, src_cpu, dst_cpu, "tick-balanced");
 
-	raw_spin_unlock_irqrestore(&src_rq->lock, rq_flags);
+	raw_spin_rq_unlock_irqrestore(src_rq, rq_flags);
 
 	stop_one_cpu_nowait(src_cpu, lb_active_migration_stop,
 			env, per_cpu_ptr(lb_work, src_cpu));
@@ -702,7 +703,7 @@ void lb_tick(struct rq *src_rq)
 	return;
 
 out_unlock:
-	raw_spin_unlock_irqrestore(&src_rq->lock, rq_flags);
+	raw_spin_rq_unlock_irqrestore(src_rq, rq_flags);
 	trace_lb_active_migration(p, src_cpu, dst_cpu, "tick-no-balanced");
 }
 

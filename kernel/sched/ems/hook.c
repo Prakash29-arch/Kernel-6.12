@@ -16,6 +16,8 @@
 #include <trace/hooks/binder.h>
 #include <trace/hooks/cgroup.h>
 #include <trace/hooks/topology.h>
+#include <trace/hooks/sys.h>
+#include <linux/prctl.h>
 
 #include "../../../drivers/android/binder_trace.h"
 
@@ -56,10 +58,10 @@ static void ems_hook_select_task_rq_rt(void *data,
 }
 
 static void ems_hook_find_lowest_rq(void *data,
-			struct task_struct *p, struct cpumask *local_cpu_mask,
-			int ret, int *lowest_cpu)
+			struct task_struct *sched_ctx, struct task_struct *exec_ctx,
+			struct cpumask *local_cpu_mask, int ret, int *lowest_cpu)
 {
-	*lowest_cpu = frt_find_lowest_rq(p, local_cpu_mask);
+	*lowest_cpu = frt_find_lowest_rq(sched_ctx, local_cpu_mask);
 }
 
 static void ems_hook_scheduler_tick(void *data, struct rq *rq)
@@ -82,12 +84,20 @@ static void ems_hook_enter_idle(void *data, int *state,
 static void ems_hook_enqueue_task(void *data,
 			struct rq *rq, struct task_struct *p, int flags)
 {
+	/* a sleeper that is still on the runqueue isn't runnable for EMS */
+	if (p->se.sched_delayed && !(flags & ENQUEUE_DELAYED))
+		return;
+
 	ems_enqueue_task(rq, p, flags);
 }
 
 static void ems_hook_dequeue_task(void *data,
 			struct rq *rq, struct task_struct *p, int flags)
 {
+	/* was already done when the task went to sleep */
+	if (p->se.sched_delayed)
+		return;
+
 	ems_dequeue_task(rq, p, flags);
 }
 
@@ -161,6 +171,40 @@ static void ems_hook_update_misfit_status(void *data, struct task_struct *p,
 	ems_update_misfit_status(p, rq, need_update);
 }
 
+static void ems_hook_replace_next_task_fair(void *data, struct rq *rq,
+			struct task_struct **p_ptr, struct task_struct *prev)
+{
+	ems_replace_next_task_fair(rq, p_ptr, prev);
+}
+
+static void ems_hook_check_preempt_wakeup_fair(void *data, struct rq *rq,
+			struct task_struct *p, bool *preempt, bool *nopreempt,
+			int wake_flags, struct sched_entity *se,
+			struct sched_entity *pse)
+{
+	ems_check_preempt_wakeup(rq, p, preempt, nopreempt);
+}
+
+static void ems_hook_do_sched_yield(void *data, struct rq *rq)
+{
+	ems_do_sched_yield(rq);
+}
+
+#define BINDER_ONE_WAY	0x01
+
+static void ems_hook_binder_set_priority(void *data,
+			struct binder_transaction *t, struct task_struct *p)
+{
+	if (t)
+		ems_set_binder_priority(p, t->flags & BINDER_ONE_WAY);
+}
+
+static void ems_hook_binder_restore_priority(void *data,
+			struct binder_transaction *t, struct task_struct *p)
+{
+	ems_restore_binder_priority(p);
+}
+
 /******************************************************************************
  * built-in tracepoint                                                        *
  ******************************************************************************/
@@ -203,6 +247,19 @@ static void ems_hook_arch_set_freq_scale(void *data, const struct cpumask *cpus,
 			unsigned long freq,  unsigned long max, unsigned long *scale)
 {
 	ems_arch_set_freq_scale(cpus, freq, max, scale);
+}
+
+static void ems_hook_syscall_prctl_finished(void *data, int option,
+					    struct task_struct *p)
+{
+	/* mark the top-app RenderThread when it names itself */
+	if (option != PR_SET_NAME || strcmp(p->comm, "RenderThread"))
+		return;
+
+	if (cpuctl_task_group_idx(p) != CGROUP_TOPAPP)
+		return;
+
+	ems_render(p) = 1;
 }
 
 int hook_init(void)
@@ -286,6 +343,30 @@ int hook_init(void)
 		return ret;
 
 	ret = register_trace_android_rvh_find_busiest_queue(ems_hook_find_busiest_queue, NULL);
+	if (ret)
+		return ret;
+
+	ret = register_trace_android_rvh_replace_next_task_fair(ems_hook_replace_next_task_fair, NULL);
+	if (ret)
+		return ret;
+
+	ret = register_trace_android_rvh_check_preempt_wakeup_fair(ems_hook_check_preempt_wakeup_fair, NULL);
+	if (ret)
+		return ret;
+
+	ret = register_trace_android_rvh_do_sched_yield(ems_hook_do_sched_yield, NULL);
+	if (ret)
+		return ret;
+
+	ret = register_trace_android_vh_binder_set_priority(ems_hook_binder_set_priority, NULL);
+	if (ret)
+		return ret;
+
+	ret = register_trace_android_vh_binder_restore_priority(ems_hook_binder_restore_priority, NULL);
+	if (ret)
+		return ret;
+
+	ret = register_trace_android_vh_syscall_prctl_finished(ems_hook_syscall_prctl_finished, NULL);
 	if (ret)
 		return ret;
 

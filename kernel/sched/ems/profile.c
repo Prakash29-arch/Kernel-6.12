@@ -359,7 +359,7 @@ int profile_sched_data(void)
 		/* update weighted cpu active ratio */
 		cpu_ar_avg = profile_update_cpu_wratio(cpu);
 
-		raw_spin_lock(&rq->lock);
+		raw_spin_rq_lock(rq);
 
 		if (!rq->cfs.curr)
 			goto rq_unlock;
@@ -408,7 +408,7 @@ rq_unlock:
 		trace_ems_cpu_profile(cpu, &system_profile_data->cp[cpu][0],
 					cpu_ar_avg, rq->cfs.h_nr_running);
 
-		raw_spin_unlock(&rq->lock);
+		raw_spin_rq_unlock(rq);
 	}
 
 	trace_ems_profile_tasks(busy_cpu_count, cpu_util_sum,

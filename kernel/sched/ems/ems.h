@@ -13,6 +13,11 @@
 
 #include <linux/ems.h>
 
+#include <linux/sched/clock.h>
+#include <linux/sched/isolation.h>
+#include <linux/cpuidle.h>
+#include <linux/panic_notifier.h>
+
 #include "../../../drivers/android/binder_internal.h"
 
 enum task_cgroup {
@@ -109,6 +114,7 @@ enum task_cgroup {
 #define ems_tex_chances(task)		(TASK_AVD1_52(task))
 #define ems_boosted_tex(task)		(TASK_AVD1_53(task))
 #define ems_binder_task(task)		(TASK_AVD1_54(task))
+#define ems_render(task)		(TASK_AVD1_56(task))
 #define ems_somac_dequeued(rq)		(RQ_AVD1_5(rq))
 #define ems_task_misfited(task)		(TASK_AVD1_46(task))
 #define ems_rq_nr_misfited(rq)		(RQ_AVD1_6(rq))
@@ -198,8 +204,7 @@ extern void ems_tick(struct rq *rq);
 extern void ems_enqueue_task(struct rq *rq, struct task_struct *p, int flags);
 extern void ems_dequeue_task(struct rq *rq, struct task_struct *p, int flags);
 extern void ems_replace_next_task_fair(struct rq *rq, struct task_struct **p_ptr,
-				       struct sched_entity **se_ptr, bool *repick,
-				       bool simple, struct task_struct *prev);
+				       struct task_struct *prev);
 extern void ems_cpu_cgroup_can_attach(struct cgroup_taskset *tset, int can_attach);
 extern int ems_load_balance(struct rq *rq);
 extern void ems_post_init_entity_util_avg(struct sched_entity *se);
@@ -514,6 +519,7 @@ extern struct kobject *ecs_get_governor_object(void);
 enum {
 	BOOSTED_TEX = 0,
 	BINDER_TEX,
+	RENDER_TEX,
 	PRIO_TEX,
 	NOT_TEX,
 };
@@ -522,13 +528,11 @@ enum {
 #define TEX_WINDOW_COUNT	(3)
 #define TEX_FULL_WINDOWS	(TEX_WINDOW * TEX_WINDOW_COUNT)
 
-extern void set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se);
 extern bool is_boosted_tex_task(struct task_struct *p);
 extern void tex_enqueue_task(struct task_struct *p, int cpu);
 extern void tex_dequeue_task(struct task_struct *p, int cpu);
 extern void tex_replace_next_task_fair(struct rq *rq, struct task_struct **p_ptr,
-				       struct sched_entity **se_ptr, bool *repick,
-				       bool simple, struct task_struct *prev);
+				       struct task_struct *prev);
 extern int get_tex_level(struct task_struct *p);
 extern void tex_check_preempt_wakeup(struct rq *rq, struct task_struct *p,
 		bool *preempt, bool *ignore);
@@ -537,11 +541,9 @@ extern void tex_do_yield(struct task_struct *p);
 extern void tex_task_init(struct task_struct *p);
 
 /* Binder */
-extern void ems_set_binder_task(struct task_struct *p, bool sync,
-		struct binder_proc *proc);
-extern void ems_clear_binder_task(struct task_struct *p);
-extern void ems_set_binder_priority(struct binder_transaction *t, struct task_struct *p);
-extern void ems_restore_binder_priority(struct binder_transaction *t, struct task_struct *p);
+extern bool is_important_task(struct task_struct *p);
+extern void ems_set_binder_priority(struct task_struct *p, bool oneway);
+extern void ems_restore_binder_priority(struct task_struct *p);
 
 
 /* EMSTune */
@@ -886,7 +888,7 @@ static inline void mhdvfs_init(struct kobject *ems_kobj) { };
  ******************************************************************************/
 static inline unsigned long capacity_cpu_orig(int cpu)
 {
-	return cpu_rq(cpu)->cpu_capacity_orig;
+	return arch_scale_cpu_capacity(cpu);
 }
 
 static inline unsigned long capacity_cpu(int cpu)
@@ -897,11 +899,6 @@ static inline unsigned long capacity_cpu(int cpu)
 static inline int cpu_overutilized(int cpu)
 {
 	return (capacity_cpu(cpu) * 1024) < (ml_cpu_util(cpu) * 1280);
-}
-
-static inline struct task_struct *task_of(struct sched_entity *se)
-{
-	return container_of(se, struct task_struct, se);
 }
 
 static inline struct sched_entity *get_task_entity(struct sched_entity *se)
@@ -918,14 +915,34 @@ static inline struct sched_entity *get_task_entity(struct sched_entity *se)
 	return se;
 }
 
-static inline struct cfs_rq *cfs_rq_of(struct sched_entity *se)
+#ifdef CONFIG_UCLAMP_TASK
+static inline bool uclamp_boosted(struct task_struct *p)
 {
-#ifdef CONFIG_FAIR_GROUP_SCHED
-	return se->cfs_rq;
-#else
-	return &task_rq(task_of(se))->cfs;
-#endif
+	return uclamp_eff_value(p, UCLAMP_MIN) > 0;
 }
+#else
+static inline bool uclamp_boosted(struct task_struct *p)
+{
+	return false;
+}
+#endif
+
+#ifdef CONFIG_UCLAMP_TASK_GROUP
+static inline bool uclamp_latency_sensitive(struct task_struct *p)
+{
+	struct cgroup_subsys_state *css = task_css(p, cpu_cgrp_id);
+
+	if (!css)
+		return false;
+
+	return container_of(css, struct task_group, css)->latency_sensitive;
+}
+#else
+static inline bool uclamp_latency_sensitive(struct task_struct *p)
+{
+	return false;
+}
+#endif
 
 static inline bool can_migrate(struct task_struct *p, int dst_cpu)
 {
@@ -935,8 +952,15 @@ static inline bool can_migrate(struct task_struct *p, int dst_cpu)
 	if (is_per_cpu_kthread(p))
 		return false;
 
+	/* it sleeps and only waits on the runqueue for its lag to run out */
+	if (p->se.sched_delayed)
+		return false;
+
+	if (is_migration_disabled(p))
+		return false;
+
 #ifdef CONFIG_SMP
-	if (task_running(NULL, p))
+	if (task_on_cpu(NULL, p))
 		return false;
 #endif
 
@@ -987,7 +1011,7 @@ static inline bool is_busy_cpu(int cpu)
 
 	util = ml_cpu_util(cpu);
 	runnable = READ_ONCE(cfs_rq->avg.runnable_avg);
-	capacity = capacity_orig_of(cpu);
+	capacity = capacity_cpu_orig(cpu);
 	nr_running = cpu_rq(cpu)->nr_running;
 
 	return __is_busy_cpu(util, runnable, capacity, nr_running);
@@ -995,7 +1019,7 @@ static inline bool is_busy_cpu(int cpu)
 
 extern int get_sched_class(struct task_struct *p);
 extern int cpuctl_task_group_idx(struct task_struct *p);
-extern const struct cpumask *cpu_coregroup_mask(int cpu);
+extern const struct cpumask *ems_coregroup_mask(int cpu);
 extern const struct cpumask *cpu_slowest_mask(void);
 extern const struct cpumask *cpu_fastest_mask(void);
 extern int send_uevent(char *msg);
@@ -1046,7 +1070,7 @@ static inline bool ems_task_fits_capacity(struct task_struct *p, unsigned long c
 {
 	unsigned int margin;
 
-	if (capacity_orig_of(task_cpu(p)) > capacity)
+	if (capacity_cpu_orig(task_cpu(p)) > capacity)
 		margin = MARGIN_MIGRATED_SLOWER;
 	else
 		margin = MARGIN_MIGRATED_FASETR;
@@ -1064,9 +1088,9 @@ static inline bool is_small_task(struct task_struct *p)
 
 static inline bool ems_task_fits_max_cap(struct task_struct *p, int cpu)
 {
-	unsigned long capacity = capacity_orig_of(cpu);
+	unsigned long capacity = capacity_cpu_orig(cpu);
 	unsigned long fastest_capacity;
-	unsigned long slowest_capacity = capacity_orig_of(cpumask_first(cpu_slowest_mask()));
+	unsigned long slowest_capacity = capacity_cpu_orig(cpumask_first(cpu_slowest_mask()));
 	unsigned long task_boosted;
 	struct cpumask cpus_allowed;
 
@@ -1074,7 +1098,7 @@ static inline bool ems_task_fits_max_cap(struct task_struct *p, int cpu)
 	cpumask_and(&cpus_allowed, &cpus_allowed, cpus_binding_mask(p));
 	if (cpumask_empty(&cpus_allowed))
 		cpumask_copy(&cpus_allowed, p->cpus_ptr);
-	fastest_capacity = capacity_orig_of(cpumask_last(&cpus_allowed));
+	fastest_capacity = capacity_cpu_orig(cpumask_last(&cpus_allowed));
 
 	if (capacity == fastest_capacity)
 		return true;

@@ -61,7 +61,6 @@ static void detach_all_tasks(struct rq *src_rq,
 		struct rq *dst_rq, struct list_head *tasks)
 {
 	struct task_struct *p, *n;
-	struct rb_node *next_node;
 
 	update_rq_clock(src_rq);
 
@@ -121,16 +120,16 @@ static void __move_from_spared_cpus(int src_cpu, int dst_cpu)
 	if (unlikely(src_cpu == dst_cpu))
 		return;
 
-	raw_spin_lock_irqsave(&rq->lock, flags);
+	raw_spin_rq_lock_irqsave(rq, flags);
 
 	if (rq->active_balance) {
-		raw_spin_unlock_irqrestore(&rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(rq, flags);
 		return;
 	}
 
 	rq->active_balance = 1;
 
-	raw_spin_unlock_irqrestore(&rq->lock, flags);
+	raw_spin_rq_unlock_irqrestore(rq, flags);
 
 	/* Migrate all tasks from src to dst through stopper */
 	stop_one_cpu_nowait(src_cpu, ecs_migration_cpu_stop, cpu_rq(dst_cpu),
@@ -145,11 +144,11 @@ static void move_from_spared_cpus(struct cpumask *spared_cpus)
 		int cpu, min_util = INT_MAX;
 
 		/* To loop each domain */
-		if (fcpu != cpumask_first(cpu_coregroup_mask(fcpu)))
+		if (fcpu != cpumask_first(ems_coregroup_mask(fcpu)))
 			continue;
 
 		/* To find idlest cpu in this domain */
-		for_each_cpu_and(cpu, get_governor_cpus(), cpu_coregroup_mask(fcpu)) {
+		for_each_cpu_and(cpu, get_governor_cpus(), ems_coregroup_mask(fcpu)) {
 			struct rq *rq = cpu_rq(cpu);
 			int cpu_util;
 
@@ -162,7 +161,7 @@ static void move_from_spared_cpus(struct cpumask *spared_cpus)
 		}
 
 		/* Move task to idlest cpu */
-		for_each_cpu_and(cpu, spared_cpus, cpu_coregroup_mask(fcpu)) {
+		for_each_cpu_and(cpu, spared_cpus, ems_coregroup_mask(fcpu)) {
 			if (available_idle_cpu(cpu))
 				continue;
 			__move_from_spared_cpus(cpu, idlest_cpu);

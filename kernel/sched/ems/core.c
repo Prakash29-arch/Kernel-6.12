@@ -25,12 +25,37 @@ struct {
 
 bool is_boosted_tex_task(struct task_struct *p)
 {
-	return ems_boosted_tex(p);
+	if (ems_boosted_tex(p))
+		return true;
+
+	/*
+	 * At the top boost level (app launch, games) the foreground app's
+	 * RenderThread, and any thread named "main", are boosted TEX too, as
+	 * on the A53 (5.10) and A55 (6.1) EMS. Android names an app's own
+	 * main thread after its package, so that one normally doesn't match.
+	 */
+	if (emstune_get_cur_level() == 2 &&
+	    cpuctl_task_group_idx(p) == CGROUP_TOPAPP &&
+	    (ems_render(p) == 1 || !strcmp(p->comm, "main")))
+		return true;
+
+	return false;
 }
 
 static bool is_binder_tex_task(struct task_struct *p)
 {
 	return ems_binder_task(p);
+}
+
+/*
+ * As on the A18: below the top boost level the RenderThread of the foreground
+ * app still goes before threads that only have a high priority.
+ */
+static bool is_render_tex_task(struct task_struct *p)
+{
+	return emstune_get_cur_level() == 1 && ems_render(p) == 1 &&
+	       cpuctl_task_group_idx(p) == CGROUP_TOPAPP &&
+	       get_sched_class(p) == EMS_SCHED_FAIR;
 }
 
 static bool is_prio_tex_task(struct task_struct *p)
@@ -48,6 +73,13 @@ static bool is_prio_tex_task(struct task_struct *p)
 	return p->prio <= tex.prio;
 }
 
+/* whoever waits for an answer of this task's binder thread is in a hurry */
+bool is_important_task(struct task_struct *p)
+{
+	return is_boosted_tex_task(p) || is_binder_tex_task(p) ||
+	       is_render_tex_task(p) || is_prio_tex_task(p);
+}
+
 static bool is_expired_tex(struct task_struct *p)
 {
 	return ems_tex_chances(p) <= 0;
@@ -63,6 +95,9 @@ int get_tex_level(struct task_struct *p)
 
 	if (is_binder_tex_task(p))
 		return BINDER_TEX;
+
+	if (is_render_tex_task(p))
+		return RENDER_TEX;
 
 	if (is_prio_tex_task(p))
 		return PRIO_TEX;
@@ -112,7 +147,7 @@ void tex_enqueue_task(struct task_struct *p, int cpu)
 		return;
 
 	ems_tex_level(p) = tex_level;
-	tex_insert_to_qjump_list(p, cpu, task_running(rq, p));
+	tex_insert_to_qjump_list(p, cpu, task_on_cpu(rq, p));
 
 	if (!ems_tex_runtime(p))
 		ems_tex_last_update(p) = p->se.sum_exec_runtime;
@@ -134,28 +169,44 @@ void tex_dequeue_task(struct task_struct *p, int cpu)
 		ems_tex_level(p) = NOT_TEX;
 	}
 
-	if (p->state != TASK_RUNNING) {
+	if (READ_ONCE(p->__state) != TASK_RUNNING) {
 		ems_tex_runtime(p) = 0;
 		ems_tex_chances(p) = TEX_WINDOW_COUNT;
 	}
 }
 
-void tex_replace_next_task_fair(struct rq *rq, struct task_struct **p_ptr,
-				struct sched_entity **se_ptr, bool *repick,
-				bool simple, struct task_struct *prev)
+/* a task of a group that is throttled is on the list, but must not run */
+static bool tex_can_run(struct task_struct *p)
 {
-	struct task_struct *p = NULL;
+	struct sched_entity *se;
 
-	if (list_empty(ems_qjump_list(rq)))
+	for (se = &p->se; se; se = se->parent) {
+		if (!se->on_rq || se->sched_delayed)
+			return false;
+	}
+
+	return true;
+}
+
+void tex_replace_next_task_fair(struct rq *rq, struct task_struct **p_ptr,
+				struct task_struct *prev)
+{
+	struct list_head *node;
+	struct task_struct *p;
+
+	/* nothing of the fair class can run */
+	if (!*p_ptr)
 		return;
 
-	p = ems_qjump_first_entry(ems_qjump_list(rq));
+	list_for_each(node, ems_qjump_list(rq)) {
+		p = ems_qjump_list_entry(node);
+		if (!tex_can_run(p))
+			continue;
 
-	*p_ptr = p;
-	*se_ptr = &p->se;
-	*repick = true;
-
-	trace_tex_qjump_pick_next_task(p);
+		*p_ptr = p;
+		trace_tex_qjump_pick_next_task(p);
+		return;
+	}
 }
 
 static unsigned int get_idle_exit_latency(struct rq *rq)
@@ -219,6 +270,10 @@ static int tex_boosted_fit_cpus(struct tp_env *env)
 			if (ems_rq_migrated(cpu_rq(cpu)))
 				continue;
 
+			/* don't stack a boosted TEX task onto another one */
+			if (is_boosted_tex_task(cpu_rq(cpu)->curr))
+				continue;
+
 			if (available_idle_cpu(cpu)) {
 				exit_latency = get_idle_exit_latency(cpu_rq(cpu));
 
@@ -266,7 +321,8 @@ static void tex_adjust_window(struct task_struct *p)
 	u64 remainder;
 	int nr_expired = div64_u64_rem(ems_tex_runtime(p), TEX_WINDOW, &remainder);
 
-	if (nr_expired < ems_tex_chances(p)) {
+	/* as on the A18, a binder thread gets one window and not all of them */
+	if (nr_expired < ems_tex_chances(p) && ems_tex_level(p) != BINDER_TEX) {
 		ems_tex_chances(p) -= nr_expired;
 		ems_tex_runtime(p) = remainder;
 	}
@@ -280,7 +336,7 @@ void tex_update_stats(struct rq *rq, struct task_struct *p)
 {
 	s64 delta, now = p->se.sum_exec_runtime;
 
-	lockdep_assert_held(&rq->lock);
+	lockdep_assert_rq_held(rq);
 
 	delta = now - ems_tex_last_update(p);
 	if (delta < 0)
@@ -343,12 +399,12 @@ void tex_update(struct rq *rq)
 	if (get_sched_class(curr) != EMS_SCHED_FAIR)
 		return;
 
-	raw_spin_lock(&rq->lock);
+	raw_spin_rq_lock(rq);
 
 	is_tex = !list_empty(ems_qjump_node(curr)) && ems_qjump_node(curr)->next;
 
 	if (!is_tex) {
-		raw_spin_unlock(&rq->lock);
+		raw_spin_rq_unlock(rq);
 		return;
 	}
 
@@ -357,7 +413,7 @@ void tex_update(struct rq *rq)
 	if ((curr != ems_qjump_first_entry(ems_qjump_list(rq))) && (rq->cfs.h_nr_running > 1))
 		resched_curr(rq);
 
-	raw_spin_unlock(&rq->lock);
+	raw_spin_rq_unlock(rq);
 }
 
 void tex_do_yield(struct task_struct *p)
@@ -407,6 +463,7 @@ void tex_task_init(struct task_struct *p)
 
 	ems_boosted_tex(p) = 0;
 	ems_binder_task(p) = 0;
+	ems_render(p) = 0;
 }
 
 static void tex_init(void)
@@ -1017,7 +1074,7 @@ static int get_init_index(struct tp_env *env)
 	/* Raise the start_index until the capacity is enough */
 	for (index = s_index; index < e_index; index++) {
 		struct pe_list *pe_list = get_pe_list(index);
-		unsigned long capacity = capacity_orig_of(cpumask_first(&pe_list->cpus[0]));
+		unsigned long capacity = capacity_cpu_orig(cpumask_first(&pe_list->cpus[0]));
 
 		if (ems_task_fits_capacity(env->p, capacity))
 			break;

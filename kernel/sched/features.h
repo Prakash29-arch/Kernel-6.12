@@ -74,6 +74,12 @@ SCHED_FEAT(NONTASK_CAPACITY, true)
 
 #ifdef CONFIG_PREEMPT_RT
 SCHED_FEAT(TTWU_QUEUE, false)
+#elif defined(CONFIG_SOC_S5E3830)
+/*
+ * Off on this 8-core phone: the scheduler IPI per remote wakeup costs more
+ * than the rq->lock bounce it saves (as in Sultan's and Kirisakura's trees).
+ */
+SCHED_FEAT(TTWU_QUEUE, false)
 #else
 
 /*
@@ -109,11 +115,15 @@ SCHED_FEAT(WARN_DOUBLE_CLOCK, false)
  * when preemption is disabled for long periods of time. Have
  * it only default enabled for PREEMPT_RT.
  */
+#ifdef CONFIG_SOC_S5E3830
+SCHED_FEAT(RT_PUSH_IPI, false)
+#else
 # ifdef CONFIG_PREEMPT_RT
 SCHED_FEAT(RT_PUSH_IPI, true)
 # else
 SCHED_FEAT(RT_PUSH_IPI, false)
 # endif
+#endif
 #endif
 
 SCHED_FEAT(RT_RUNTIME_SHARE, false)

@@ -268,7 +268,7 @@ int freqboost_can_attach(struct cgroup_taskset *tset)
 		 */
 		rq = task_rq_lock(task, &rq_flags);
 
-		if (!task->on_rq) {
+		if (!task->on_rq || task->se.sched_delayed) {
 			task_rq_unlock(rq, task, &rq_flags);
 			continue;
 		}
