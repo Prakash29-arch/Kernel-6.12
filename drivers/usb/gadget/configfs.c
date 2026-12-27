@@ -8,6 +8,7 @@
 #include <linux/usb/composite.h>
 #include <linux/usb/func_utils.h>
 #include <linux/usb/gadget_configfs.h>
+#include <linux/usb/f_ss_mon_gadget.h>
 #include <linux/usb/webusb.h>
 #include "configfs.h"
 #include "u_os_desc.h"
@@ -1881,7 +1882,9 @@ static int configfs_composite_setup(struct usb_gadget *gadget,
 		return 0;
 	}
 
-	ret = composite_setup(gadget, ctrl);
+	ret = ss_monitor_ctrlrequest(cdev, ctrl);
+	if (ret < 0)
+		ret = composite_setup(gadget, ctrl);
 	spin_unlock_irqrestore(&gi->spinlock, flags);
 	return ret;
 }

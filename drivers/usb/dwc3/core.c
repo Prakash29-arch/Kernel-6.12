@@ -1351,6 +1351,7 @@ static int dwc3_core_init(struct dwc3 *dwc)
 	unsigned int		hw_mode;
 	u32			reg;
 	int			ret;
+	int			i;
 
 	hw_mode = DWC3_GHWPARAMS0_MODE(dwc->hwparams.hwparams0);
 
@@ -1377,13 +1378,21 @@ static int dwc3_core_init(struct dwc3 *dwc)
 		dwc->phys_ready = true;
 	}
 
-	ret = dwc3_phy_init(dwc);
+	/* As in the A13 5.10 source: up to three resets, each with the PHY started anew */
+	for (i = 0; i < 3; i++) {
+		ret = dwc3_phy_init(dwc);
+		if (ret)
+			goto err_exit_ulpi;
+
+		ret = dwc3_core_soft_reset(dwc);
+		if (!ret)
+			break;
+
+		dwc3_phy_exit(dwc);
+		dev_info(dwc->dev, "soft reset retry %d\n", i + 1);
+	}
 	if (ret)
 		goto err_exit_ulpi;
-
-	ret = dwc3_core_soft_reset(dwc);
-	if (ret)
-		goto err_exit_phy;
 
 	/*
 	 * Write Linux Version Code to our GUID register so it's easy to figure
@@ -1472,9 +1481,11 @@ static int dwc3_core_init(struct dwc3 *dwc)
 		 * Decouple USB 2.0 L1 & L2 events which will allow for
 		 * gadget driver to only receive U3/L2 suspend & wakeup
 		 * events and prevent the more frequent L1 LPM transitions
-		 * from interrupting the driver.
+		 * from interrupting the driver. The A13 5.10 source leaves this
+		 * out for the A13's controller.
 		 */
-		if (!DWC3_VER_IS_PRIOR(DWC3, 300A))
+		if (!DWC3_VER_IS_PRIOR(DWC3, 300A) &&
+		    !IS_ENABLED(CONFIG_USB_DWC3_EXYNOS3830))
 			reg |= DWC3_GUCTL1_DEV_DECOUPLE_L1L2_EVT;
 
 		if (dwc->dis_tx_ipgap_linecheck_quirk)
@@ -2411,13 +2422,25 @@ assert_reset:
 	return ret;
 }
 
+/*
+ * A13: without a cable the glue driver has switched the clocks and the power
+ * domain off. It sets this role so that suspend and resume leave the registers
+ * alone.
+ */
+static bool dwc3_core_ops_ignored(struct dwc3 *dwc)
+{
+	return IS_ENABLED(CONFIG_USB_DWC3_EXYNOS3830) &&
+	       dwc->current_dr_role == DWC3_EXYNOS_IGNORE_CORE_OPS;
+}
+
 static int dwc3_suspend_common(struct dwc3 *dwc, pm_message_t msg)
 {
 	u32 reg;
 	int i;
 	int ret;
 
-	if (!pm_runtime_suspended(dwc->dev) && !PMSG_IS_AUTO(msg)) {
+	if (!pm_runtime_suspended(dwc->dev) && !PMSG_IS_AUTO(msg) &&
+	    !dwc3_core_ops_ignored(dwc)) {
 		dwc->susphy_state = (dwc3_readl(dwc->regs, DWC3_GUSB2PHYCFG(0)) &
 				    DWC3_GUSB2PHYCFG_SUSPHY) ||
 				    (dwc3_readl(dwc->regs, DWC3_GUSB3PIPECTL(0)) &
@@ -2552,7 +2575,7 @@ static int dwc3_resume_common(struct dwc3 *dwc, pm_message_t msg)
 		break;
 	}
 
-	if (!PMSG_IS_AUTO(msg)) {
+	if (!PMSG_IS_AUTO(msg) && !dwc3_core_ops_ignored(dwc)) {
 		/* restore SUSPHY state to that before system suspend. */
 		dwc3_enable_susphy(dwc, dwc->susphy_state);
 	}

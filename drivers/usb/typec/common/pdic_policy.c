@@ -1973,14 +1973,12 @@ static int pdic_policy_usbpd_sbu_test_read(void *data)
 	struct pp_ic_data *ic_data = pp_data->ic_data;
 	int ret = 0;
 
-	if (!ic_data) {
+	/* the ET7303 of the A13 has no such function */
+	if (ic_data && ic_data->p_ops && ic_data->p_ops->usbpd_sbu_test_read)
+		ret = ic_data->p_ops->usbpd_sbu_test_read(ic_data->drv_data);
+	else
 		ret = -ENOENT;
-		goto err;
-	}
 
-	ret = ic_data->p_ops->usbpd_sbu_test_read(ic_data->drv_data);
-
-err:
 	return ret;
 }
 
@@ -1989,12 +1987,8 @@ static void pdic_policy_cc_control_command(void *data, int is_off)
 	struct pdic_policy *pp_data = data;
 	struct pp_ic_data *ic_data = pp_data->ic_data;
 
-	if (!ic_data)
-		goto err;
-
-	ic_data->p_ops->cc_control_command(ic_data->drv_data, is_off);
-err:
-	return;
+	if (ic_data && ic_data->p_ops && ic_data->p_ops->cc_control_command)
+		ic_data->p_ops->cc_control_command(ic_data->drv_data, is_off);
 }
 
 struct usbpd_ops ops_usbpd = {

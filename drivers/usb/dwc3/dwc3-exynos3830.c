@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /**
- * dwc3-exynos.c - Samsung EXYNOS DWC3 Specific Glue layer
+ * dwc3-exynos3830.c - Samsung EXYNOS DWC3 Specific Glue layer (dwc3-exynos.c of the A13 5.10 kernel)
  *
  * Copyright (c) 2012 Samsung Electronics Co., Ltd.
  *		http://www.samsung.com
@@ -15,6 +15,7 @@
 #include <linux/pm_runtime.h>
 #include <linux/mutex.h>
 #include <linux/clk.h>
+#include <linux/irq.h>
 #include <linux/usb/otg.h>
 #include <linux/usb/usb_phy_generic.h>
 #include <linux/dma-mapping.h>
@@ -55,12 +56,6 @@
 #endif
 #include <soc/samsung/exynos-cpupm.h>
 
-#if IS_ENABLED(CONFIG_SND_EXYNOS_USB_AUDIO_MODULE)
-#include "../../../sound/usb/exynos_usb_audio.h"
-
-struct host_data xhci_data;
-EXPORT_SYMBOL_GPL(xhci_data);
-#endif
 
 struct usb_xhci_pre_alloc xhci_pre_alloc;
 EXPORT_SYMBOL_GPL(xhci_pre_alloc);
@@ -153,7 +148,7 @@ static int dwc3_exynos_clk_get(struct dwc3_exynos *exynos)
 	clk_ids[clk_count] = NULL;
 
 	exynos->clocks = (struct clk **) devm_kmalloc(exynos->dev,
-			clk_count * sizeof(struct clk *), GFP_KERNEL);
+			(clk_count + 1) * sizeof(struct clk *), GFP_KERNEL);
 	if (!exynos->clocks) {
 		dev_err(exynos->dev, "%s: couldn't alloc\n", __func__);
 		return -ENOMEM;
@@ -547,16 +542,10 @@ int dwc3_gadget_run_stop_vbus(struct dwc3_exynos *exynos, struct dwc3 *dwc,
 
 		reg |= DWC3_DCTL_RUN_STOP;
 
-		if (dwc->has_hibernation)
-			reg |= DWC3_DCTL_KEEP_CONNECT;
-
 		dwc->pullups_connected = true;
 	} else {
 		reg = dwc3_readl(dwc->regs, DWC3_DCTL);
 		reg &= ~DWC3_DCTL_RUN_STOP;
-
-		if (dwc->has_hibernation && !suspend)
-			reg &= ~DWC3_DCTL_KEEP_CONNECT;
 
 		dwc->pullups_connected = false;
 	}
@@ -741,7 +730,7 @@ int dwc3_exynos_set_sclk_clock(struct device *dev)
 
 	dev_info(dev, "Set USB Source clock to 50Mhz\n");
 	clk_set_rate(exynos->sclk_clock, 50000000);
-	dev_info(dev, "Changed USB Source clock %d\n",
+	dev_info(dev, "Changed USB Source clock %lu\n",
 				clk_get_rate(exynos->sclk_clock));
 
 	return 0;
@@ -765,7 +754,7 @@ int dwc3_exynos_set_bus_clock(struct device *dev, int clk_level)
 			dev_info(dev, "Unsupported clock level");
 		}
 
-		dev_info(dev, "Changed USB Bus clock %d\n",
+		dev_info(dev, "Changed USB Bus clock %lu\n",
 					clk_get_rate(exynos->bus_clock));
 	}
 
@@ -958,7 +947,7 @@ int dwc3_exynos_phy_enable(int owner, bool on)
 	exynos_dev = exynos->dev;
 	dotg = exynos->dotg;
 	if (on) {
-		pr_info("exynos RPM Usage Count: %d\n", exynos->dev->power.usage_count);
+		pr_info("exynos RPM Usage Count: %d\n", atomic_read(&exynos->dev->power.usage_count));
 		wait_counter = 0;
 		if (dotg->dwc3_suspended != USB_NORMAL) {
 			while (!pm_runtime_suspended(exynos->dev)) {
@@ -977,7 +966,7 @@ int dwc3_exynos_phy_enable(int owner, bool on)
 					__func__, ret);
 			pm_runtime_set_suspended(exynos_dev);
 		}
-		pr_info("core RPM Usage Count: %d\n", dev->power.usage_count);
+		pr_info("core RPM Usage Count: %d\n", atomic_read(&dev->power.usage_count));
 		pr_info("core RPM runtime_status: %d\n", dev->power.runtime_status);
 		ret = pm_runtime_get_sync(dev);
 		if (ret < 0) {
@@ -1057,9 +1046,6 @@ static int dwc3_exynos_host_init(struct dwc3_exynos *exynos)
 	struct platform_device	*dwc3_pdev = to_platform_device(dwc->dev);
 	int			prop_idx = 0;
 	int			ret = 0;
-#if IS_ENABLED(CONFIG_SND_EXYNOS_USB_AUDIO_MODULE)
-	dma_addr_t	dma;
-#endif
 
 	/* Configuration xhci resources */
 	res = platform_get_resource(dwc3_pdev, IORESOURCE_MEM, 0);
@@ -1073,16 +1059,12 @@ static int dwc3_exynos_host_init(struct dwc3_exynos *exynos)
 	dwc->xhci_resources[0].flags = res->flags;
 	dwc->xhci_resources[0].name = res->name;
 
-	res = platform_get_resource(dwc3_pdev, IORESOURCE_IRQ, 0);
-	if (!res) {
-		dev_err(dev, "missing irq resource\n");
-		return -ENODEV;
-	}
-
+	/* 6.12 does not make IRQ resources from the device tree */
 	dwc->xhci_resources[1].start = dwc->irq_gadget;
 	dwc->xhci_resources[1].end = dwc->irq_gadget;
-	dwc->xhci_resources[1].flags = res->flags;
-	dwc->xhci_resources[1].name = res->name;
+	dwc->xhci_resources[1].flags = IORESOURCE_IRQ |
+				       irq_get_trigger_type(dwc->irq_gadget);
+	dwc->xhci_resources[1].name = of_node_full_name(dwc->dev->of_node);
 
 	xhci = platform_device_alloc("xhci-hcd-exynos", PLATFORM_DEVID_AUTO);
 	if (!xhci) {
@@ -1125,7 +1107,7 @@ static int dwc3_exynos_host_init(struct dwc3_exynos *exynos)
 		props[prop_idx++] = PROPERTY_ENTRY_BOOL("quirk-broken-port-ped");
 
 	if (prop_idx) {
-		ret = platform_device_add_properties(xhci, props);
+		ret = device_create_managed_software_node(&xhci->dev, props, NULL);
 		if (ret) {
 			dev_err(dwc->dev, "failed to add properties to xHCI\n");
 			goto err;
@@ -1134,21 +1116,6 @@ static int dwc3_exynos_host_init(struct dwc3_exynos *exynos)
 
 	dwc->xhci = xhci;
 
-#if IS_ENABLED(CONFIG_SND_EXYNOS_USB_AUDIO_MODULE)
-	/* In data buf alloc */
-	xhci_data.in_data_addr = dma_alloc_coherent(dev,
-			(PAGE_SIZE * 256), &dma, GFP_KERNEL);
-	xhci_data.in_data_dma = dma;
-	dev_info(dev, "// IN Data address = 0x%llx (DMA), %p (virt)",
-		(unsigned long long)xhci_data.in_data_dma, xhci_data.in_data_addr);
-
-	/* Out data buf alloc */
-	xhci_data.out_data_addr = dma_alloc_coherent(dev,
-			(PAGE_SIZE * 256), &dma, GFP_KERNEL);
-	xhci_data.out_data_dma = dma;
-	dev_info(dev, "// OUT Data address = 0x%llx (DMA), %p (virt)",
-		(unsigned long long)xhci_data.out_data_dma, xhci_data.out_data_addr);
-#endif
 
 	/* pre dma_alloc */
 	xhci_pre_alloc.pre_dma_alloc = dma_alloc_coherent(dev, SZ_2M,
@@ -1364,7 +1331,7 @@ static int ret_dwc3_gadget_run_stop(struct kretprobe_instance *ri,
 {
 	unsigned long long retval = regs_return_value(regs);
 	struct kprobe_data *data = (struct kprobe_data *)ri->data;
-	struct dwc3 *dwc = data->data0;
+	struct dwc3 *dwc __maybe_unused = data->data0;
 	int is_on;
 
 	is_on = data->data3;
@@ -1372,7 +1339,7 @@ static int ret_dwc3_gadget_run_stop(struct kretprobe_instance *ri,
 	vbus_session_notify(dwc->gadget, is_on, retval);
 #endif
 	if (retval) {
-		pr_info("usb: dwc3_gadget_run_stop : dwc3_gadget %s failed (%d)\n",
+		pr_info("usb: dwc3_gadget_run_stop : dwc3_gadget %s failed (%lld)\n",
 			is_on ? "ON" : "OFF", retval);
 	}
 	return 0;
@@ -1439,9 +1406,6 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
 	struct device		*dev = &pdev->dev;
 	struct platform_device *dwc3_pdev;
 	struct device_node	*node = dev->of_node, *dwc3_np;
-#ifdef USB_USE_IOCOHERENCY
-	struct regmap *reg_sysreg;
-#endif
 	int			ret;
 	struct phy		*temp_usb_phy;
 	int 			wait_counter;
@@ -1492,7 +1456,7 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
 	ret = dwc3_exynos_register_phys(exynos);
 	if (ret) {
 		dev_err(dev, "couldn't register PHYs\n");
-		goto vdd33_err;
+		goto clk_err;
 	}
 
 	ret = dwc3_exynos_get_properties(exynos);
@@ -1503,8 +1467,10 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
 
 	pm_runtime_enable(dev);
 	ret = pm_runtime_get_sync(dev);
-	if (ret < 0)
-		goto vdd33_err;
+	if (ret < 0) {
+		pm_runtime_put_noidle(dev);
+		goto rpm_err;
+	}
 	pm_runtime_forbid(dev);
 
 	dwc3_exynos_set_sclk_clock(dev);
@@ -1512,7 +1478,8 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
 	dwc3_np = of_get_child_by_name(node, "dwc3");
 	if (!dwc3_np) {
 		dev_err(dev, "failed to find dwc3 core child!\n");
-		goto vdd33_err;
+		ret = -ENODEV;
+		goto resume_err;
 	}
 
 	/* PHY enable for configurations */
@@ -1523,12 +1490,12 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
 		ret = of_platform_populate(node, NULL, NULL, dev);
 		if (ret) {
 			dev_err(dev, "failed to add dwc3 core\n");
-			goto populate_err;
+			goto phy_err;
 		}
 	} else {
 		dev_err(dev, "no device node, failed to add dwc3 core\n");
 		ret = -ENODEV;
-		goto populate_err;
+		goto phy_err;
 	}
 
 	dwc3_pdev = of_find_device_by_node(dwc3_np);
@@ -1550,15 +1517,6 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
 
 	pm_runtime_dont_use_autosuspend(exynos->dwc->dev);
 
-#ifdef USB_USE_IOCOHERENCY
-	dev_info(dev,"Configure USB sharability.\n");
-	reg_sysreg = syscon_regmap_lookup_by_phandle(dev->of_node,
-							"samsung,sysreg-usb");
-	if (IS_ERR(reg_sysreg)) {
-		dev_err(dev, "Failed to lookup Sysreg regmap\n");
-	}
-	regmap_update_bits(reg_sysreg, 0x704, 0x6, 0x6);
-#endif
 
 	ret = pm_runtime_put_sync(dev);
 	pr_info("%s, pm_runtime_put_sync = %d\n",__func__, ret);
@@ -1604,19 +1562,39 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
 	return 0;
 
 populate_err:
+	of_platform_depopulate(dev);
+phy_err:
+	exynos_usbdrd_phy_conn(temp_usb_phy, 0);
+	exynos_usbdrd_ldo_manual_control(0);
+resume_err:
+	/*
+	 * The runtime resume above switched the clocks on once more. There is
+	 * no dwc yet, which the runtime suspend callback needs, so do its part
+	 * here.
+	 */
+	if (!pm_runtime_suspended(dev)) {
+		pm_runtime_disable(dev);
+		pm_runtime_set_suspended(dev);
+		dwc3_exynos_clk_disable(exynos);
+		pm_runtime_enable(dev);
+	}
+	pm_runtime_allow(dev);
+	pm_runtime_put_noidle(dev);
+rpm_err:
+	pm_runtime_disable(dev);
+vdd33_err:
 	platform_device_unregister(exynos->usb2_phy);
 	platform_device_unregister(exynos->usb3_phy);
-vdd33_err:
+clk_err:
 	dwc3_exynos_clk_disable(exynos);
 	dwc3_exynos_clk_unprepare(exynos);
 	exynos_update_ip_idle_status(exynos->idle_ip_index, 1);
-	pm_runtime_disable(&pdev->dev);
 	pr_info("%s err = %d\n", __func__, ret);
 
 	return ret;
 }
 
-static int dwc3_exynos_remove(struct platform_device *pdev)
+static void dwc3_exynos_remove(struct platform_device *pdev)
 {
 	struct dwc3_exynos	*exynos = platform_get_drvdata(pdev);
 
@@ -1640,8 +1618,6 @@ static int dwc3_exynos_remove(struct platform_device *pdev)
 	}
 
 	dwc3_exynos_clk_unprepare(exynos);
-
-	return 0;
 }
 
 #ifdef CONFIG_PM
@@ -1725,7 +1701,7 @@ static int dwc3_exynos_suspend(struct device *dev)
 
 	dev_info(dev, "%s\n", __func__);
 
-	pr_info("exynos RPM Usage Count: %d\n", dev->power.usage_count);
+	pr_info("exynos RPM Usage Count: %d\n", atomic_read(&dev->power.usage_count));
 	if (pm_runtime_suspended(dev)) {
 		dev_info(dev, "%s, already suspended\n", __func__);
 		return 0;
@@ -1733,7 +1709,7 @@ static int dwc3_exynos_suspend(struct device *dev)
 
 	dwc3_exynos_clk_disable(exynos);
 
-	pr_info("exynos RPM Usage Count: %d\n", dev->power.usage_count);
+	pr_info("exynos RPM Usage Count: %d\n", atomic_read(&dev->power.usage_count));
 	return 0;
 }
 
@@ -1744,7 +1720,7 @@ static int dwc3_exynos_resume(struct device *dev)
 
 	dev_info(dev, "%s\n", __func__);
 
-	pr_info("exynos RPM Usage Count: %d\n", dev->power.usage_count);
+	pr_info("exynos RPM Usage Count: %d\n", atomic_read(&dev->power.usage_count));
 	if (!exynos)
 		return 0;
 
@@ -1759,12 +1735,8 @@ static int dwc3_exynos_resume(struct device *dev)
 	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
 
-	pr_info("exynos RPM Usage Count: %d\n", dev->power.usage_count);
+	pr_info("exynos RPM Usage Count: %d\n", atomic_read(&dev->power.usage_count));
 
-#ifdef CONFIG_SND_EXYNOS_USB_AUDIO
-	if (exynos->vbus_state || otg_connection)
-		dwc3_exynos_set_sclk_clock(dev);
-#endif
 
 	return 0;
 }

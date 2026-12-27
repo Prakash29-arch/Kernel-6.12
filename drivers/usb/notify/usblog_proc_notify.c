@@ -1309,7 +1309,7 @@ void mode_store_usblog_notify(int type, char *param1)
 	}
 	md_buffer->ts_nsec = local_clock();
 
-	strlcpy(buf, param1, sizeof(buf));
+	strscpy(buf, param1, sizeof(buf));
 	b = strim(buf);
 
 	if (type == NOTIFY_USBMODE_EXTRA) {
@@ -1321,7 +1321,7 @@ void mode_store_usblog_notify(int type, char *param1)
 	} else if (type == NOTIFY_USBMODE) {
 		if (b) {
 			name = strsep(&b, ",");
-			strlcpy(buf2, name, sizeof(buf2));
+			strscpy(buf2, name, sizeof(buf2));
 			strncpy(md_buffer->usbmode_str, buf2,
 				sizeof(md_buffer->usbmode_str)-1);
 		}
@@ -1365,7 +1365,7 @@ void state_store_usblog_notify(int type, char *param1)
 	}
 	st_buffer->ts_nsec = local_clock();
 
-	strlcpy(buf, param1, sizeof(buf));
+	strscpy(buf, param1, sizeof(buf));
 	b = strim(buf);
 	name = strsep(&b, "=");
 

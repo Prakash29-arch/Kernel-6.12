@@ -20,6 +20,7 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/of_platform.h>
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/io.h>
@@ -1356,6 +1357,7 @@ static int exynos_usbdrd_get_iptype(struct exynos_usbdrd_phy *phy_drd)
 	case TYPE_USB2HOST:
 		phy_drd->ip_type = TYPE_USB2HOST;
 		dev_info(dev, "It is TYPE USB2HOST");
+		break;
 	default:
 		break;
 	}
@@ -1494,14 +1496,6 @@ static void exynos_usbdrd_utmi_init(struct exynos_usbdrd_phy *phy_drd)
 	}
 
 	phy_exynos_usb_v3p1_enable(&phy_drd->usbphy_info);
-#if defined(CONFIG_OTG_CDP_SUPPORT)
-	if (phy_drd->cdp_check == 1) { /* We check CDP in only Host mode */
-		ret = phy_exynos_usb3p1_bc_operate_cdp(&phy_drd->usbphy_info);
-		if (ret)
-			pr_info("%s : This device supports bc1.2\n", __func__);
-
-	}
-#endif
 	phy_exynos_usb_v3p1_pipe_ovrd(&phy_drd->usbphy_info);
 
 	phy_exynos_usb3p1_set_fsv_out_en(&phy_drd->usbphy_info, 0);
@@ -1846,6 +1840,7 @@ static void exynos_usbdrd_utmi_set(struct exynos_usbdrd_phy *phy_drd,
 	case SET_DPDM_PULLDOWN:
 		phy_exynos_usb_v3p1_config_host_mode(
 					&phy_drd->usbphy_info);
+		break;
 	default:
 		break;
 	}
@@ -1872,19 +1867,6 @@ int exynos_usbdrd_phy_set(struct phy *phy, int option, void *info)
 }
 EXPORT_SYMBOL_GPL(exynos_usbdrd_phy_set);
 
-#if defined(CONFIG_OTG_CDP_SUPPORT)
-int exynos_usbdrd_cdp_set(struct phy *phy, int val)
-{
-	struct phy_usb_instance *inst = phy_get_drvdata(phy);
-	struct exynos_usbdrd_phy *phy_drd = to_usbdrd_phy(inst);
-
-	dev_dbg(phy_drd->dev, "Set CDP check flag to %d\n", val);
-	phy_drd->cdp_check = val;
-
-	return 0;
-}
-EXPORT_SYMBOL_GPL(exynos_usbdrd_cdp_set);
-#endif
 
 static int exynos_usbdrd_phy_power_on(struct phy *phy)
 {
@@ -2077,7 +2059,7 @@ void exynos_usbdrd_shutdown_notice(int shutdown)
 EXPORT_SYMBOL_GPL(exynos_usbdrd_shutdown_notice);
 
 static struct phy *exynos_usbdrd_phy_xlate(struct device *dev,
-					struct of_phandle_args *args)
+					const struct of_phandle_args *args)
 {
 	struct exynos_usbdrd_phy *phy_drd = dev_get_drvdata(dev);
 
@@ -2303,6 +2285,7 @@ skip_clock:
 						   "samsung,pmu-syscon");
 	if (IS_ERR(reg_pmu)) {
 		dev_err(dev, "Failed to lookup PMU regmap\n");
+		ret = PTR_ERR(reg_pmu);
 		goto err1;
 	}
 
@@ -2414,6 +2397,7 @@ skip_clock:
 						  &exynos_usbdrd_phy_ops);
 		if (IS_ERR(phy)) {
 			dev_err(dev, "Failed to create usbdrd_phy phy\n");
+			ret = PTR_ERR(phy);
 			goto err1;
 		}
 
@@ -2449,14 +2433,13 @@ skip_clock:
 	 *if (phy_drd->idle_ip_idx < 0)
 	 *	dev_err(dev, "Failed to get idle ip index\n");
 	 */
+	spin_lock_init(&phy_drd->lock);
 	phy_provider = devm_of_phy_provider_register(dev,
 						     exynos_usbdrd_phy_xlate);
 	if (IS_ERR(phy_provider)) {
+		ret = PTR_ERR(phy_provider);
 		goto err1;
 	}
-
-	spin_lock_init(&phy_drd->lock);
-
 
 	phy_drd->is_irq_enabled = 0;
 	pm_runtime_enable(dev);

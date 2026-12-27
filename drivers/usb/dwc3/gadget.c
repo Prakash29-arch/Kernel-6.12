@@ -2140,6 +2140,9 @@ static void dwc3_gadget_ep_cleanup_cancelled_requests(struct dwc3_ep *dep)
 		case DWC3_REQUEST_STATUS_STALLED:
 			dwc3_gadget_giveback(dep, req, -EPIPE);
 			break;
+		case DWC3_REQUEST_STATUS_COMPLETED:
+			dev_info(dwc->dev, "request already completed\n");
+			break;
 		default:
 			dev_err(dwc->dev, "request cancelled with wrong reason:%d\n", req->status);
 			dwc3_gadget_giveback(dep, req, -ECONNRESET);
@@ -2206,6 +2209,16 @@ static int dwc3_gadget_ep_dequeue(struct usb_ep *ep,
 			list_for_each_entry_safe(r, t, &dep->started_list, list)
 				dwc3_gadget_move_cancelled_request(r,
 						DWC3_REQUEST_STATUS_DEQUEUED);
+
+			/* If ep cmd fails, then force to giveback cancelled requests here */
+			if (!(dep->flags & (DWC3_EP_END_TRANSFER_PENDING |
+					    DWC3_EP_DELAY_STOP))) {
+				dev_info(dwc->dev, "END_TRANSFER cmd timeout! cleanup cancelled requests.\n");
+				dep->flags |= DWC3_EP_DEQUEUE_CLEANUP;
+				dep->flags &= ~DWC3_EP_TRANSFER_STARTED;
+				dwc3_gadget_ep_cleanup_cancelled_requests(dep);
+				dep->flags &= ~DWC3_EP_DEQUEUE_CLEANUP;
+			}
 
 			dep->flags &= ~DWC3_EP_WAIT_TRANSFER_COMPLETE;
 
@@ -2663,7 +2676,8 @@ static void __dwc3_gadget_set_speed(struct dwc3 *dwc)
 	dwc3_writel(dwc->regs, DWC3_DCFG, reg);
 }
 
-static int dwc3_gadget_run_stop(struct dwc3 *dwc, int is_on)
+/* noinline: dwc3-exynos3830.c puts a kretprobe on this and three more functions */
+static noinline int dwc3_gadget_run_stop(struct dwc3 *dwc, int is_on)
 {
 	u32			reg;
 	u32			timeout = 2000;
@@ -2849,11 +2863,19 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 	 * suspended state during gadget disconnect.  DWC3 gadget was already
 	 * halted/stopped during runtime suspend.
 	 */
-	if (!is_on) {
-		pm_runtime_barrier(dwc->dev);
-		if (pm_runtime_suspended(dwc->dev))
-			return 0;
-	}
+	pm_runtime_barrier(dwc->dev);
+	if (!is_on && pm_runtime_suspended(dwc->dev))
+		return 0;
+
+	/*
+	 * Without a cable the Exynos glue keeps the controller suspended and
+	 * current_dr_role at DWC3_EXYNOS_IGNORE_CORE_OPS. It resumes the
+	 * controller when a cable comes, and dwc3_gadget_resume() connects.
+	 */
+	if (IS_ENABLED(CONFIG_USB_DWC3_EXYNOS3830) &&
+	    (pm_runtime_suspended(dwc->dev) ||
+	     dwc->current_dr_role != DWC3_GCTL_PRTCAP_DEVICE))
+		return 0;
 
 	/*
 	 * Check the return value for successful resume, or error.  For a
@@ -2861,11 +2883,19 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 	 * the run stop sequence, so avoid duplicate operations here.
 	 */
 	ret = pm_runtime_get_sync(dwc->dev);
-	if (!ret || ret < 0) {
+	if (!ret || ret < 0 ||
+	    (IS_ENABLED(CONFIG_USB_DWC3_EXYNOS3830) &&
+	     !(dwc->ev_buf->flags & DWC3_EVENT_EXYNOS_VBUS))) {
+		if (IS_ENABLED(CONFIG_USB_DWC3_EXYNOS3830))
+			dwc->connected = false;
 		pm_runtime_put(dwc->dev);
 		if (ret < 0)
 			pm_runtime_set_suspended(dwc->dev);
-		return ret;
+		/*
+		 * 1 means "already active". The UDC core takes any value but 0
+		 * as a failure and unbinds the gadget.
+		 */
+		return min(ret, 0);
 	}
 
 	if (dwc->pullups_connected == is_on) {
@@ -3181,7 +3211,7 @@ static void dwc3_gadget_set_ssp_rate(struct usb_gadget *g,
 	spin_unlock_irqrestore(&dwc->lock, flags);
 }
 
-static int dwc3_gadget_vbus_draw(struct usb_gadget *g, unsigned int mA)
+static noinline int dwc3_gadget_vbus_draw(struct usb_gadget *g, unsigned int mA)
 {
 	struct dwc3		*dwc = gadget_to_dwc(g);
 
@@ -3879,6 +3909,23 @@ static void dwc3_gadget_endpoint_command_complete(struct dwc3_ep *dep,
 	dep->flags &= ~DWC3_EP_DELAY_STOP;
 	dep->flags &= ~DWC3_EP_END_TRANSFER_PENDING;
 	dep->flags &= ~DWC3_EP_TRANSFER_STARTED;
+
+	if (dep->flags & DWC3_EP_DEQUEUE_CLEANUP) {
+		struct dwc3 *dwc = dep->dwc;
+		int i;
+
+		dev_info(dwc->dev, "waiting for the cleanup in dequeue\n");
+		spin_unlock(&dwc->lock);
+		for (i = 0; i < 1000; i++) {
+			udelay(5);
+			if (!(READ_ONCE(dep->flags) & DWC3_EP_DEQUEUE_CLEANUP))
+				break;
+		}
+		spin_lock(&dwc->lock);
+		if (i == 1000)
+			dev_info(dwc->dev, "timeout of the cleanup in dequeue\n");
+	}
+
 	dwc3_gadget_ep_cleanup_cancelled_requests(dep);
 
 	if (dep->flags & DWC3_EP_PENDING_CLEAR_STALL) {
@@ -4057,6 +4104,10 @@ static void dwc3_reset_gadget(struct dwc3 *dwc)
 	if (!dwc->gadget_driver)
 		return;
 
+	/* The Exynos glue sets this for host mode */
+	if (dwc->gadget->deactivated)
+		return;
+
 	if (dwc->async_callbacks && dwc->gadget->speed != USB_SPEED_UNKNOWN) {
 		spin_unlock(&dwc->lock);
 		usb_gadget_udc_reset(dwc->gadget, dwc->gadget_driver);
@@ -4188,7 +4239,7 @@ static void dwc3_gadget_disconnect_interrupt(struct dwc3 *dwc)
 	pm_request_idle(dwc->dev);
 }
 
-static void dwc3_gadget_reset_interrupt(struct dwc3 *dwc)
+static noinline void dwc3_gadget_reset_interrupt(struct dwc3 *dwc)
 {
 	u32			reg;
 
@@ -4270,7 +4321,7 @@ static void dwc3_gadget_reset_interrupt(struct dwc3 *dwc)
 	dwc3_writel(dwc->regs, DWC3_DCFG, reg);
 }
 
-static void dwc3_gadget_conndone_interrupt(struct dwc3 *dwc)
+static noinline void dwc3_gadget_conndone_interrupt(struct dwc3 *dwc)
 {
 	struct dwc3_ep		*dep;
 	int			ret;
@@ -4590,8 +4641,17 @@ static void dwc3_gadget_interrupt(struct dwc3 *dwc,
 		break;
 	case DWC3_DEVICE_EVENT_SUSPEND:
 		/* It changed to be suspend event for version 2.30a and above */
-		if (!DWC3_VER_IS_PRIOR(DWC3, 230A))
-			dwc3_gadget_suspend_interrupt(dwc, event->event_info);
+		if (!DWC3_VER_IS_PRIOR(DWC3, 230A)) {
+			/*
+			 * Ignore suspend event until the gadget enters into
+			 * USB_STATE_CONFIGURED state.
+			 */
+			if (dwc->gadget->state >= USB_STATE_CONFIGURED)
+				dwc3_gadget_suspend_interrupt(dwc,
+							      event->event_info);
+			else
+				usb_gadget_vbus_draw(dwc->gadget, 2);
+		}
 		break;
 	case DWC3_DEVICE_EVENT_SOF:
 	case DWC3_DEVICE_EVENT_ERRATIC_ERROR:
@@ -5004,13 +5064,19 @@ int dwc3_gadget_suspend(struct dwc3 *dwc)
 {
 	int ret;
 
+	/* The Exynos glue sets this for host mode */
+	if (dwc->gadget->deactivated)
+		return 0;
+
 	ret = dwc3_gadget_soft_disconnect(dwc);
 	/*
 	 * Attempt to reset the controller's state. Likely no
 	 * communication can be established until the host
 	 * performs a port reset.
 	 */
-	if (ret && dwc->softconnect) {
+	if (ret && dwc->softconnect &&
+	    (!IS_ENABLED(CONFIG_USB_DWC3_EXYNOS3830) ||
+	     (dwc->ev_buf->flags & DWC3_EVENT_EXYNOS_VBUS))) {
 		dwc3_gadget_soft_connect(dwc);
 		return -EAGAIN;
 	}
@@ -5022,7 +5088,18 @@ int dwc3_gadget_suspend(struct dwc3 *dwc)
 
 int dwc3_gadget_resume(struct dwc3 *dwc)
 {
-	if (!dwc->gadget_driver || !dwc->softconnect)
+	if (!dwc->gadget_driver)
+		return 0;
+
+	if (IS_ENABLED(CONFIG_USB_DWC3_EXYNOS3830)) {
+		if (!dwc->gadget->connected)
+			return 0;
+	} else if (!dwc->softconnect) {
+		return 0;
+	}
+
+	/* The Exynos glue sets this for host mode */
+	if (dwc->gadget->deactivated)
 		return 0;
 
 	return dwc3_gadget_soft_connect(dwc);

@@ -20,15 +20,13 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/of.h>
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/regulator/consumer.h>
 #include <linux/pm_runtime.h>
 #include <linux/workqueue.h>
 #include <linux/suspend.h>
-#if defined(CONFIG_OTG_DEFAULT)
-#include <linux/usb/typec.h>
-#endif
 
 #include "core.h"
 #include "core-exynos.h"
@@ -38,10 +36,7 @@
 #include <linux/of_device.h>
 #endif
 #include "../../base/base.h"
-#if defined(CONFIG_OTG_CDP_SUPPORT)
-#include "../notify_lsi/sec_battery_common.h"
-#endif
-#if IS_ENABLED(CONFIG_USB_EXYNOS_TPMON_MODULE)
+#if IS_ENABLED(CONFIG_USB_EXYNOS_TPMON)
 #include "exynos_usb_tpmon.h"
 #endif
 #include <linux/usb/composite.h>
@@ -64,24 +59,13 @@
 #define BUS_ACTIVITY_CHECK	(0x3F << 16)
 #define READ_TRANS_OFFSET	10
 
-#ifndef CONFIG_SND_EXYNOS_USB_AUDIO
 int otg_connection;
-#endif
 
 int is_otg_only;
 EXPORT_SYMBOL_GPL(is_otg_only);
 struct dwc3_exynos *g_dwc3_exynos;
 
 /* -------------------------------------------------------------------------- */
-#if defined(CONFIG_OTG_DEFAULT)
-struct intf_typec {
-	/* struct mutex lock; */ /* device lock */
-	struct device *dev;
-	struct typec_port *port;
-	struct typec_capability cap;
-	struct typec_partner *partner;
-};
-#endif
 
 static int dwc3_otg_statemachine(struct otg_fsm *fsm)
 {
@@ -348,13 +332,13 @@ static void usb3_phy_control(struct dwc3_otg *dotg, int on)
 	if (on) {
 		dwc3_core_susphy_set(dwc, 0);
 #ifdef CONFIG_EXYNOS_USBDRD_PHY30
-		exynos_usbdrd_pipe3_enable(dwc->usb3_generic_phy);
+		exynos_usbdrd_pipe3_enable(dwc->usb3_generic_phy[0]);
 #endif
 		dwc3_core_susphy_set(dwc, 1);
 	} else {
 		dwc3_core_susphy_set(dwc, 0);
 #ifdef CONFIG_EXYNOS_USBDRD_PHY30
-		exynos_usbdrd_pipe3_disable(dwc->usb3_generic_phy);
+		exynos_usbdrd_pipe3_disable(dwc->usb3_generic_phy[0]);
 #endif
 		dwc3_core_susphy_set(dwc, 1);
 	}
@@ -398,7 +382,7 @@ void usb_power_notify_control(int owner, int on)
 	}
 
 	if (dwc->maximum_speed == USB_SPEED_HIGH) {
-		dev_info(dev, "%s, Ignore USB3.0 phy control.\n");
+		dev_info(dev, "%s, Ignore USB3.0 phy control.\n", __func__);
 		return;
 	}
 
@@ -447,10 +431,10 @@ void dwc3_otg_phy_tune(struct otg_fsm *fsm)
 	struct dwc3_otg	*dotg = container_of(otg, struct dwc3_otg, otg);
 	struct dwc3	*dwc = dotg->dwc;
 
-	exynos_usbdrd_phy_tune(dwc->usb2_generic_phy,
+	exynos_usbdrd_phy_tune(dwc->usb2_generic_phy[0],
 						dotg->otg.state);
 #ifdef CONFIG_EXYNOS_USBDRD_PHY30
-	exynos_usbdrd_phy_tune(dwc->usb3_generic_phy,
+	exynos_usbdrd_phy_tune(dwc->usb3_generic_phy[0],
 						dotg->otg.state);
 #endif
 }
@@ -477,9 +461,6 @@ static int dwc3_otg_start_host(struct otg_fsm *fsm, int on)
 	int ret1 = -1;
 	int wait_counter = 0;
 
-#if defined(CONFIG_OTG_CDP_SUPPORT)
-	union power_supply_propval val;
-#endif
 	if (!dotg->dwc->xhci) {
 		dev_err(dev, "%s: does not have any xhci\n", __func__);
 		return -EINVAL;
@@ -504,15 +485,7 @@ static int dwc3_otg_start_host(struct otg_fsm *fsm, int on)
 #endif
 		}
 
-#if defined(CONFIG_OTG_CDP_SUPPORT)
-		/* vbus control test */
-		pr_info("%s : psy_do_property vbus enable\n", __func__);
-		val.intval = 1;
-		psy_do_property("otg", set, POWER_SUPPLY_PROP_ONLINE, val);
-		//-------------------//
-		exynos_usbdrd_cdp_set(dwc->usb2_generic_phy, 1);
-#endif
-		pr_info("exynos RPM Usage Count: %d\n", exynos->dev->power.usage_count);
+		pr_info("exynos RPM Usage Count: %d\n", atomic_read(&exynos->dev->power.usage_count));
 		wait_counter = 0;
 		if (dotg->dwc3_suspended != USB_NORMAL) {
 			while (!pm_runtime_suspended(exynos->dev)) {
@@ -537,7 +510,7 @@ static int dwc3_otg_start_host(struct otg_fsm *fsm, int on)
 			pm_runtime_set_suspended(exynos_dev);
 			goto err1;
 		}
-		pr_info("core RPM Usage Count: %d\n", dev->power.usage_count);
+		pr_info("core RPM Usage Count: %d\n", atomic_read(&dev->power.usage_count));
 		pr_info("core RPM runtime_status: %d\n", dev->power.runtime_status);
 		ret = pm_runtime_get_sync(dev);
 		if (ret < 0) {
@@ -571,18 +544,6 @@ static int dwc3_otg_start_host(struct otg_fsm *fsm, int on)
 							msecs_to_jiffies(5000));
 		}
 
-#ifdef CONFIG_SND_EXYNOS_USB_AUDIO
-		/* USB audio disconnect progressing */
-		for (wait_counter = 0; wait_counter < 1000; wait_counter += 100) {
-			if (usb_audio_connection) {
-				usleep_range(100000, 110000);
-				pr_info("%s: wait audio	disconnect\n", __func__);
-			} else {
-				pr_info("%s: audio disconnect DONE!!\n",__func__);
-				break;
-			}
-		}
-#endif
 
 		platform_device_del(dwc->xhci);
 		dwc->xhci->dev.p->dead = 0;
@@ -595,12 +556,6 @@ err1:
 		pr_info("%s: activate gadget!\n", __func__);
 		otg_connection = 0;
 
-#if defined(CONFIG_OTG_CDP_SUPPORT)
-		pr_info("%s : psy_do_property vbus disable\n", __func__);
-		val.intval = 0;
-		psy_do_property("otg", set, POWER_SUPPLY_PROP_ONLINE, val);
-		exynos_usbdrd_cdp_set(dwc->usb2_generic_phy, 0);
-#endif
 		if (dotg->pm_qos_hsi0_val) {
 			dev_info(dev, "pm_qos reset\n");
 #if IS_ENABLED(CONFIG_EXYNOS_PM_QOS) || IS_ENABLED(CONFIG_EXYNOS_PM_QOS_MODULE)
@@ -706,7 +661,7 @@ static int dwc3_otg_start_gadget(struct otg_fsm *fsm, int on)
 #endif
 		}
 		exynos->vbus_state = true;
-		dwc->ev_buf->flags |= BIT(20);
+		dwc->ev_buf->flags |= DWC3_EVENT_EXYNOS_VBUS;
 		pr_info("%s: set BIT(20) event buffer flags\n", __func__);
 		while (dwc->gadget_driver == NULL) {
 			wait_counter++;
@@ -718,7 +673,7 @@ static int dwc3_otg_start_gadget(struct otg_fsm *fsm, int on)
 			}
 		}
 
-		pr_info("exynos RPM Usage Count: %d\n", exynos->dev->power.usage_count);
+		pr_info("exynos RPM Usage Count: %d\n", atomic_read(&exynos->dev->power.usage_count));
 		wait_counter = 0;
 		if (dotg->dwc3_suspended != USB_NORMAL) {
 			while (!pm_runtime_suspended(exynos->dev)) {
@@ -736,7 +691,7 @@ static int dwc3_otg_start_gadget(struct otg_fsm *fsm, int on)
 		if (ret < 0)
 			pr_err("%s: Failed to control USB LDO\n", __func__);
 
-		pr_info("core RPM Usage Count: %d\n", dev->power.usage_count);
+		pr_info("core RPM Usage Count: %d\n", atomic_read(&dev->power.usage_count));
 		pr_info("core RPM runtime_status: %d\n", dev->power.runtime_status);
 		ret = pm_runtime_get_sync(exynos_dev);
 		if (ret < 0) {
@@ -757,14 +712,14 @@ static int dwc3_otg_start_gadget(struct otg_fsm *fsm, int on)
 
 		dwc3_otg_set_peripheral_mode(dotg);
 
-#if IS_ENABLED(CONFIG_USB_EXYNOS_TPMON_MODULE)
+#if IS_ENABLED(CONFIG_USB_EXYNOS_TPMON)
 		usb_tpmon_open();
 #endif
 	} else {
 		exynos->vbus_state = false;
-		dwc->ev_buf->flags &= ~BIT(20);
+		dwc->ev_buf->flags &= ~DWC3_EVENT_EXYNOS_VBUS;
 		pr_info("%s: clear BIT(20) event buffer flags\n", __func__);
-#if IS_ENABLED(CONFIG_USB_EXYNOS_TPMON_MODULE)
+#if IS_ENABLED(CONFIG_USB_EXYNOS_TPMON)
 		usb_tpmon_close();
 #endif
 
@@ -1200,48 +1155,12 @@ static int dwc3_otg_pm_notifier(struct notifier_block *nb,
 	return NOTIFY_OK;
 }
 
-#if defined(CONFIG_OTG_DEFAULT)
-static void typec_work_func(struct work_struct *work)
-{
-	struct dwc3_otg		*dotg = container_of(work, struct dwc3_otg,
-							typec_work.work);
-	struct dwc3		*dwc = dotg->dwc;
-	struct intf_typec	*typec = dotg->typec;
-	struct typec_partner_desc partner;
-
-	pr_info("%s\n", __func__);
-
-	typec->cap.type = TYPEC_PORT_DRP;
-	typec->cap.revision = USB_TYPEC_REV_1_2;
-	typec->cap.pd_revision = 0x312;
-	typec->cap.prefer_role = TYPEC_NO_PREFERRED_ROLE;
-
-	typec->port = typec_register_port(dwc->dev, &typec->cap);
-	if (!typec->port) {
-		dev_err(dwc->dev, "failed register port\n");
-		return;
-	}
-
-	typec_set_data_role(typec->port, TYPEC_DEVICE);
-	typec_set_pwr_role(typec->port, TYPEC_SINK);
-	typec_set_pwr_opmode(typec->port, TYPEC_PWR_MODE_USB);
-
-	memset(&partner, 0, sizeof(struct typec_partner_desc));
-
-	typec->partner = typec_register_partner(typec->port, &partner);
-	if (!dotg->typec->partner)
-		dev_err(dwc->dev, "failed register partner\n");
-}
-#endif
 
 int dwc3_exynos_otg_init(struct dwc3 *dwc, struct dwc3_exynos *exynos)
 {
 	struct dwc3_otg *dotg;
 	struct dwc3_ext_otg_ops *ops = NULL;
 	int ret = 0;
-#if defined(CONFIG_OTG_DEFAULT)
-	struct intf_typec	*typec;
-#endif
 
 	dev_info(dwc->dev, "%s\n", __func__);
 
@@ -1263,7 +1182,7 @@ int dwc3_exynos_otg_init(struct dwc3 *dwc, struct dwc3_exynos *exynos)
 	exynos->dotg = dotg;
 	dotg->dwc = dwc;
 	dotg->exynos = exynos;
-	dev_info(dwc->dev, "%s, dotg = %8x\n", __func__, exynos->dotg);
+	dev_info(dwc->dev, "%s, dotg = %p\n", __func__, exynos->dotg);
 
 	ret = of_property_read_u32(dwc->dev->of_node,
 				"usb-pm-qos-hsi0", &dotg->pm_qos_hsi0_val);
@@ -1333,23 +1252,9 @@ int dwc3_exynos_otg_init(struct dwc3 *dwc, struct dwc3_exynos *exynos)
 	INIT_WORK(&exynos->int_qos_work, dwc3_int_lock_qos_work);
 	INIT_DELAYED_WORK(&exynos->usb_qos_lock_delayed_work,
 					dwc3_otg_qos_lock_delayed_work);
-#if defined(CONFIG_OTG_DEFAULT)
-	INIT_DELAYED_WORK(&dotg->typec_work, typec_work_func);
-
-	typec = devm_kzalloc(dwc->dev, sizeof(*typec), GFP_KERNEL);
-	if (!typec)
-		return -ENOMEM;
-
-	/* mutex_init(&md05->lock); */
-	typec->dev = dwc->dev;
-	dotg->typec = typec;
-
-	schedule_delayed_work(&dotg->typec_work,
-			      msecs_to_jiffies(2000));
-#endif
 
 	dev_info(dwc->dev, "%s done\n", __func__);
-#if IS_ENABLED(CONFIG_USB_EXYNOS_TPMON_MODULE)
+#if IS_ENABLED(CONFIG_USB_EXYNOS_TPMON)
 	usb_tpmon_init();
 #endif
 
@@ -1363,10 +1268,6 @@ void dwc3_exynos_otg_exit(struct dwc3 *dwc, struct dwc3_exynos *exynos)
 	if (!dotg->ext_otg_ops)
 		return;
 
-#if defined(CONFIG_OTG_DEFAULT)
-	typec_unregister_partner(dotg->typec->partner);
-	typec_unregister_port(dotg->typec->port);
-#endif
 	unregister_pm_notifier(&dotg->pm_nb);
 
 	dwc3_ext_otg_exit(dotg);
@@ -1377,7 +1278,7 @@ void dwc3_exynos_otg_exit(struct dwc3 *dwc, struct dwc3_exynos *exynos)
 	dotg->otg.state = OTG_STATE_UNDEFINED;
 	kfree(dotg);
 	exynos->dotg = NULL;
-#if IS_ENABLED(CONFIG_USB_EXYNOS_TPMON_MODULE)
+#if IS_ENABLED(CONFIG_USB_EXYNOS_TPMON)
 	usb_tpmon_exit();
 #endif
 }

@@ -17,7 +17,7 @@
 #include <linux/usb/composite.h>
 
 #include "../configfs.h"
-#include <linux/usb/f_accessory.h>
+#include <uapi/linux/usb/android_accessory.h>
 #include <linux/miscdevice.h>
 #include <linux/workqueue.h>
 
@@ -341,7 +341,9 @@ static ssize_t guid_store(struct device *dev,
 	if (size > MAX_GUID_SIZE)
 		return -EINVAL;
 
-	value = strlcpy(guid_info, buf, size);
+	/* strscpy() returns -E2BIG where strlcpy() returned the length, and the write must not fail for that */
+	strscpy(guid_info, buf, size);
+	value = strlen(buf);
 	return value;
 }
 
@@ -655,6 +657,38 @@ static void ss_monitor_resume(struct usb_function *f)
 		ss_monitor->vbus_current = USB_CURRENT_HIGH_SPEED;
 	schedule_work(&ss_monitor->set_vbus_current_work);
 }
+
+/*
+ * The monitor has to see every control request, also the ones for the device
+ * itself and the ones before a configuration is set. composite_setup() passes
+ * on only what belongs to an interface or endpoint, so the configfs gadget
+ * calls this first. In 5.10 android_setup() did that through fi->f.
+ *
+ * Without it nobody tells the USB-C manager that the PC has found the phone. It
+ * then takes the PC for a charger and switches USB off after 2 or 120 seconds.
+ *
+ * The caller holds the lock that keeps the functions from being unbound.
+ */
+int ss_monitor_ctrlrequest(struct usb_composite_dev *cdev,
+			   const struct usb_ctrlrequest *ctrl)
+{
+	struct usb_configuration *c;
+	struct usb_function *f;
+	int value = -EOPNOTSUPP;
+
+	list_for_each_entry(c, &cdev->configs, list) {
+		list_for_each_entry(f, &c->functions, list) {
+			if (f->setup != ss_monitor_setup)
+				continue;
+			value = f->setup(f, ctrl);
+			if (value >= 0)
+				return value;
+		}
+	}
+
+	return value;
+}
+EXPORT_SYMBOL_GPL(ss_monitor_ctrlrequest);
 
 #if defined(CONFIG_USB_NOTIFY_PROC_LOG)
 static void update_usb_gadet_function(char *f_name, struct f_ss_monitor *p_monitor)
@@ -978,9 +1012,7 @@ err_misc_deregister:
 static void ss_monitor_free(struct usb_function *f)
 {
 	struct f_ss_monitor	*ss_monitor = func_to_ss_monitor(f);
-	struct ss_monitor_instance *opts = container_of(f->fi, struct ss_monitor_instance, func_inst);
 
-	opts->func_inst.f = NULL;
 	g_ss_monitor->ss_monitor = NULL;
 	kfree(ss_monitor);
 }
@@ -1005,7 +1037,6 @@ static struct usb_function *ss_mon_alloc(struct usb_function_instance *fi)
 	ss_monitor->function.suspend = ss_monitor_suspend;
 	ss_monitor->function.resume  = ss_monitor_resume;
 	fi_ss_monitor->ss_monitor = ss_monitor;
-	fi->f = &ss_monitor->function;
 	ss_monitor->func_inst = fi_ss_monitor;
 	g_ss_monitor->ss_monitor = ss_monitor;
 

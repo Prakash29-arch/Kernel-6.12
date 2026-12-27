@@ -9,6 +9,9 @@
  */
 #define pr_fmt(fmt) "usb_notifier: " fmt
 
+#include <linux/of_platform.h>
+#include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/usb_notify.h>
@@ -859,7 +862,7 @@ static int usb_notifier_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int usb_notifier_remove(struct platform_device *pdev)
+static void usb_notifier_remove(struct platform_device *pdev)
 {
 #if IS_ENABLED(CONFIG_PDIC_NOTIFIER)
 	struct usb_notifier_platform_data *pdata = dev_get_platdata(&pdev->dev);
@@ -875,7 +878,6 @@ static int usb_notifier_remove(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_VBUS_NOTIFIER)
 	vbus_notifier_unregister(&pdata->vbus_nb);
 #endif
-	return 0;
 }
 
 #ifdef CONFIG_OF

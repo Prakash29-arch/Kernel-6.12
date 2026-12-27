@@ -266,6 +266,8 @@
 #define DWC3_GCTL_PRTCAP_HOST	1
 #define DWC3_GCTL_PRTCAP_DEVICE	2
 #define DWC3_GCTL_PRTCAP_OTG	3
+/* A13: role without a cable, set by the glue driver */
+#define DWC3_EXYNOS_IGNORE_CORE_OPS	0xff
 
 #define DWC3_GCTL_CORESOFTRESET		BIT(11)
 #define DWC3_GCTL_SOFITPSYNC		BIT(10)
@@ -427,6 +429,7 @@
 
 /* Global User Control Register 3 */
 #define DWC3_GUCTL3_SPLITDISABLE		BIT(14)
+#define DWC3_GUCTL3_RETRYDISABLE		BIT(16)
 
 /* Device Configuration Register */
 #define DWC3_DCFG_NUMLANES(n)	(((n) & 0x3) << 30) /* DWC_usb32 only */
@@ -701,6 +704,8 @@ struct dwc3_event_buffer {
 	unsigned int		flags;
 
 #define DWC3_EVENT_PENDING	BIT(0)
+/* Set by the Exynos glue while a PC cable is in; BIT(20) in the A13 5.10 source */
+#define DWC3_EVENT_EXYNOS_VBUS	BIT(20)
 
 	dma_addr_t		dma;
 
@@ -775,6 +780,7 @@ struct dwc3_ep {
 #define DWC3_EP_DELAY_STOP             BIT(13)
 #define DWC3_EP_RESOURCE_ALLOCATED	BIT(14)
 #define DWC3_EP_PENDING_NOOP_START	BIT(15)
+#define DWC3_EP_DEQUEUE_CLEANUP		BIT(20)
 
 	/* This last one is specific to EP0 */
 #define DWC3_EP0_DIR_IN			BIT(31)

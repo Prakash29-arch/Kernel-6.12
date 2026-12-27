@@ -18,6 +18,7 @@
 #include <linux/etherdevice.h>
 #include <linux/ethtool.h>
 #include <linux/if_vlan.h>
+#include <linux/hrtimer.h>
 #include <linux/string_helpers.h>
 #include <linux/usb/composite.h>
 
@@ -53,6 +54,8 @@
 #define GETHER_MAX_MTU_SIZE 15412
 #define GETHER_MAX_ETH_FRAME_LEN (GETHER_MAX_MTU_SIZE + ETH_HLEN)
 
+static struct workqueue_struct	*uether_wq;
+
 struct eth_dev {
 	/* lock is held while accessing port_usb and gadget */
 	spinlock_t		lock;
@@ -64,6 +67,8 @@ struct eth_dev {
 	spinlock_t		req_lock;	/* guard {rx,tx}_reqs */
 	struct list_head	tx_reqs, rx_reqs;
 	atomic_t		tx_qlen;
+	atomic_t		tx_no_irq;	/* requests queued without an interrupt */
+	struct work_struct	rx_work;
 
 	struct sk_buff_head	rx_frames;
 
@@ -86,6 +91,9 @@ struct eth_dev {
 	u8			host_mac[ETH_ALEN];
 	u8			dev_mac[ETH_ALEN];
 };
+
+struct rndis_multipacket g_rndis_mp;
+static struct eth_dev *g_eth_dev;
 
 /*-------------------------------------------------------------------------*/
 
@@ -186,10 +194,14 @@ rx_submit(struct eth_dev *dev, struct usb_request *req, gfp_t gfp_flags)
 		size -= size % out->maxpacket;
 	}
 
+	if (g_rndis_mp.ul_max_pkts_per_xfer)
+		size *= g_rndis_mp.ul_max_pkts_per_xfer;
+
 	if (dev->port_usb->is_fixed)
 		size = max_t(size_t, size, dev->port_usb->fixed_out_len);
 	spin_unlock_irqrestore(&dev->lock, flags);
 
+	netdev_dbg(dev->net, "%s: size: %zd\n", __func__, size);
 	skb = __netdev_alloc_skb(dev->net, size + NET_IP_ALIGN, gfp_flags);
 	if (skb == NULL) {
 		netdev_dbg(dev->net, "no rx skb\n");
@@ -216,18 +228,16 @@ enomem:
 		netdev_dbg(dev->net, "rx submit --> %d\n", retval);
 		if (skb)
 			dev_kfree_skb_any(skb);
-		spin_lock_irqsave(&dev->req_lock, flags);
-		list_add(&req->list, &dev->rx_reqs);
-		spin_unlock_irqrestore(&dev->req_lock, flags);
 	}
 	return retval;
 }
 
 static void rx_complete(struct usb_ep *ep, struct usb_request *req)
 {
-	struct sk_buff	*skb = req->context, *skb2;
+	struct sk_buff	*skb = req->context;
 	struct eth_dev	*dev = ep->driver_data;
 	int		status = req->status;
+	bool		queue = 0;
 
 	switch (status) {
 
@@ -243,6 +253,10 @@ static void rx_complete(struct usb_ep *ep, struct usb_request *req)
 				status = dev->unwrap(dev->port_usb,
 							skb,
 							&dev->rx_frames);
+				if (status == -EINVAL)
+					dev->net->stats.rx_errors++;
+				else if (status == -EOVERFLOW)
+					dev->net->stats.rx_over_errors++;
 			} else {
 				dev_kfree_skb_any(skb);
 				status = -ENOTCONN;
@@ -251,30 +265,9 @@ static void rx_complete(struct usb_ep *ep, struct usb_request *req)
 		} else {
 			skb_queue_tail(&dev->rx_frames, skb);
 		}
-		skb = NULL;
-
-		skb2 = skb_dequeue(&dev->rx_frames);
-		while (skb2) {
-			if (status < 0
-					|| ETH_HLEN > skb2->len
-					|| skb2->len > GETHER_MAX_ETH_FRAME_LEN) {
-				dev->net->stats.rx_errors++;
-				dev->net->stats.rx_length_errors++;
-				netdev_dbg(dev->net, "rx length %d\n", skb2->len);
-				dev_kfree_skb_any(skb2);
-				goto next_frame;
-			}
-			skb2->protocol = eth_type_trans(skb2, dev->net);
-			dev->net->stats.rx_packets++;
-			dev->net->stats.rx_bytes += skb2->len;
-
-			/* no buffer copies needed, unless hardware can't
-			 * use skb buffers.
-			 */
-			status = netif_rx(skb2);
-next_frame:
-			skb2 = skb_dequeue(&dev->rx_frames);
-		}
+		/* keep receiving after a bad frame */
+		if (status != -ENOTCONN)
+			queue = 1;
 		break;
 
 	/* software-driven interface shutdown */
@@ -297,22 +290,20 @@ quiesce:
 		fallthrough;
 
 	default:
+		queue = 1;
+		dev_kfree_skb_any(skb);
 		dev->net->stats.rx_errors++;
 		netdev_dbg(dev->net, "rx status %d\n", status);
 		break;
 	}
 
-	if (skb)
-		dev_kfree_skb_any(skb);
-	if (!netif_running(dev->net)) {
 clean:
-		spin_lock(&dev->req_lock);
-		list_add(&req->list, &dev->rx_reqs);
-		spin_unlock(&dev->req_lock);
-		req = NULL;
-	}
-	if (req)
-		rx_submit(dev, req, GFP_ATOMIC);
+	spin_lock(&dev->req_lock);
+	list_add(&req->list, &dev->rx_reqs);
+	spin_unlock(&dev->req_lock);
+
+	if (queue)
+		queue_work_on(nr_cpu_ids - 1, uether_wq, &dev->rx_work);
 }
 
 static int prealloc(struct list_head *list, struct usb_ep *ep, unsigned n)
@@ -386,6 +377,9 @@ static void rx_fill(struct eth_dev *dev, gfp_t gfp_flags)
 		spin_unlock_irqrestore(&dev->req_lock, flags);
 
 		if (rx_submit(dev, req, gfp_flags) < 0) {
+			spin_lock_irqsave(&dev->req_lock, flags);
+			list_add(&req->list, &dev->rx_reqs);
+			spin_unlock_irqrestore(&dev->req_lock, flags);
 			defer_kevent(dev, WORK_RX_MEMORY);
 			return;
 		}
@@ -393,6 +387,36 @@ static void rx_fill(struct eth_dev *dev, gfp_t gfp_flags)
 		spin_lock_irqsave(&dev->req_lock, flags);
 	}
 	spin_unlock_irqrestore(&dev->req_lock, flags);
+}
+
+static void process_rx_w(struct work_struct *work)
+{
+	struct eth_dev  *dev = container_of(work, struct eth_dev, rx_work);
+	struct sk_buff  *skb;
+	int             status = 0;
+
+	if (!dev->port_usb)
+		return;
+
+	while ((skb = skb_dequeue(&dev->rx_frames))) {
+		if (status < 0
+				|| ETH_HLEN > skb->len
+				|| skb->len > GETHER_MAX_ETH_FRAME_LEN) {
+			dev->net->stats.rx_errors++;
+			dev->net->stats.rx_length_errors++;
+			netdev_dbg(dev->net, "rx length %d\n", skb->len);
+			dev_kfree_skb_any(skb);
+			continue;
+		}
+		skb->protocol = eth_type_trans(skb, dev->net);
+		dev->net->stats.rx_packets++;
+		dev->net->stats.rx_bytes += skb->len;
+
+		status = netif_rx(skb);
+	}
+
+	if (netif_running(dev->net))
+		rx_fill(dev, GFP_KERNEL);
 }
 
 static void eth_work(struct work_struct *work)
@@ -423,16 +447,26 @@ static void tx_complete(struct usb_ep *ep, struct usb_request *req)
 		dev_kfree_skb_any(skb);
 		break;
 	case 0:
-		dev->net->stats.tx_bytes += skb->len;
+		if (!req->zero && !dev->zlp)
+			dev->net->stats.tx_bytes += req->length-1;
+		else
+			dev->net->stats.tx_bytes += req->length;
+
 		dev_consume_skb_any(skb);
 	}
 	dev->net->stats.tx_packets++;
 
-	spin_lock(&dev->req_lock);
-	list_add(&req->list, &dev->tx_reqs);
-	spin_unlock(&dev->req_lock);
+	/* a request without an skb owns its buffer (multi packet transfer) */
+	if (skb) {
+		req->context = NULL;
+		req->buf = NULL;
+	}
 
 	atomic_dec(&dev->tx_qlen);
+	spin_lock(&dev->req_lock);
+	req->length = 0;
+	list_add_tail(&req->list, &dev->tx_reqs);
+	spin_unlock(&dev->req_lock);
 	if (netif_carrier_ok(dev->net))
 		netif_wake_queue(dev->net);
 }
@@ -456,20 +490,139 @@ static int ether_wakeup_host(struct gether *port)
 	return ret;
 }
 
+/*
+ * RNDIS packs several frames into one transfer once the host has told that it
+ * can take them. The request then has a buffer of its own; req->length counts
+ * the bytes collected so far, and tx_timer sends what is there if no further
+ * frame comes.
+ */
+static unsigned int tx_buffer_size(struct eth_dev *dev)
+{
+	return g_rndis_mp.dl_max_pkts_per_xfer *
+		(dev->net->mtu + sizeof(struct ethhdr) +
+		 /* size of rndis_packet_msg_type */
+		 44 + 22);
+}
+
+static int tx_task(struct eth_dev *dev, struct usb_ep *in,
+		   struct usb_request *req, bool is_fixed, u32 fixed_in_len)
+{
+	int length = req->length;
+	int retval;
+
+	req->complete = tx_complete;
+
+	/* NCM requires no zlp if transfer is dwNtbInMaxSize */
+	if (is_fixed && length == fixed_in_len &&
+	    (length % in->maxpacket) == 0)
+		req->zero = 0;
+	else
+		req->zero = 1;
+
+	/* use zlp framing on tx for strict CDC-Ether conformance,
+	 * though any robust network rx path ignores extra padding.
+	 * and some hardware doesn't like to write zlps.
+	 */
+	if (req->zero && !dev->zlp && (length % in->maxpacket) == 0) {
+		req->zero = 0;
+		length++;
+	}
+	req->length = length;
+
+	/*
+	 * Throttle the highspeed IRQ rate back slightly. Only for requests
+	 * with their own buffer: an skb must be freed as soon as it is sent.
+	 */
+	req->no_interrupt = 0;
+	if (!req->context && gadget_is_dualspeed(dev->gadget) &&
+	    dev->gadget->speed == USB_SPEED_HIGH) {
+		if (atomic_inc_return(&dev->tx_no_irq) >= dev->qmult / 2)
+			atomic_set(&dev->tx_no_irq, 0);
+		else
+			req->no_interrupt = 1;
+	}
+
+	atomic_inc(&dev->tx_qlen);
+	retval = usb_ep_queue(in, req, GFP_ATOMIC);
+	if (retval) {
+		atomic_dec(&dev->tx_qlen);
+		netdev_dbg(dev->net, "tx queue err %d\n", retval);
+	}
+
+	return retval;
+}
+
+static enum hrtimer_restart tx_timeout(struct hrtimer *data)
+{
+	struct eth_dev *dev = g_eth_dev;
+	struct usb_request *req;
+	struct usb_ep *in = NULL;
+	unsigned long flags;
+
+	if (!dev)
+		return HRTIMER_NORESTART;
+
+	spin_lock_irqsave(&dev->lock, flags);
+	if (dev->port_usb)
+		in = dev->port_usb->in_ep;
+	spin_unlock_irqrestore(&dev->lock, flags);
+	if (!in)
+		return HRTIMER_NORESTART;
+
+	spin_lock_irqsave(&dev->req_lock, flags);
+
+	/*
+	 * this freelist can be empty if an interrupt triggered disconnect()
+	 * and reconfigured the gadget (shutting down this queue) after the
+	 * network stack decided to xmit but before we got the spinlock.
+	 * A frame that came in the meantime may also have sent the data.
+	 */
+	req = list_first_entry_or_null(&dev->tx_reqs, struct usb_request, list);
+	if (!req || !req->length) {
+		spin_unlock_irqrestore(&dev->req_lock, flags);
+		return HRTIMER_NORESTART;
+	}
+
+	list_del(&req->list);
+	g_rndis_mp.tx_skb_hold_count = 0;
+
+	/* temporarily stop TX queue when the freelist empties */
+	if (list_empty(&dev->tx_reqs))
+		netif_stop_queue(dev->net);
+
+	spin_unlock_irqrestore(&dev->req_lock, flags);
+
+	g_rndis_mp.occurred_timeout = 1;
+	if (tx_task(dev, in, req, false, 0)) {
+		dev->net->stats.tx_dropped++;
+		spin_lock_irqsave(&dev->req_lock, flags);
+		req->length = 0;
+		if (list_empty(&dev->tx_reqs))
+			netif_start_queue(dev->net);
+		list_add_tail(&req->list, &dev->tx_reqs);
+		spin_unlock_irqrestore(&dev->req_lock, flags);
+	}
+
+	return HRTIMER_NORESTART;
+}
+
 static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
 					struct net_device *net)
 {
 	struct eth_dev		*dev = netdev_priv(net);
-	int			length = 0;
 	int			retval;
 	struct usb_request	*req = NULL;
 	unsigned long		flags;
 	struct usb_ep		*in;
 	u16			cdc_filter;
+	bool			is_fixed = false;
+	u32			fixed_in_len = 0;
 
 	spin_lock_irqsave(&dev->lock, flags);
 	if (dev->port_usb) {
 		in = dev->port_usb->in_ep;
+		is_fixed = dev->port_usb->is_fixed;
+		fixed_in_len = dev->port_usb->fixed_in_len;
 		cdc_filter = dev->port_usb->cdc_filter;
 	} else {
 		in = NULL;
@@ -555,41 +708,82 @@ static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
 		}
 	}
 
-	length = skb->len;
-	req->buf = skb->data;
-	req->context = skb;
-	req->complete = tx_complete;
+	if (g_rndis_mp.multi_pkt_xfer && g_eth_dev == dev) {
+		bool hold;
 
-	/* NCM requires no zlp if transfer is dwNtbInMaxSize */
-	if (dev->port_usb &&
-	    dev->port_usb->is_fixed &&
-	    length == dev->port_usb->fixed_in_len &&
-	    (length % in->maxpacket) == 0)
-		req->zero = 0;
-	else
-		req->zero = 1;
+		if (g_rndis_mp.en_timer) {
+			hrtimer_cancel(&g_rndis_mp.tx_timer);
+			g_rndis_mp.en_timer = 0;
+		}
 
-	/* use zlp framing on tx for strict CDC-Ether conformance,
-	 * though any robust network rx path ignores extra padding.
-	 * and some hardware doesn't like to write zlps.
-	 */
-	if (req->zero && !dev->zlp && (length % in->maxpacket) == 0)
-		length++;
+		/* one size for the whole connection */
+		if (!g_rndis_mp.tx_req_bufsize)
+			g_rndis_mp.tx_req_bufsize = tx_buffer_size(dev);
+		if (!req->buf)
+			req->buf = kmalloc(g_rndis_mp.tx_req_bufsize, GFP_ATOMIC);
 
-	req->length = length;
+		/*
+		 * The MTU can grow during the connection, and tx_task() may
+		 * add one byte.
+		 */
+		if (!req->buf ||
+		    req->length + skb->len >= g_rndis_mp.tx_req_bufsize ||
+		    skb_copy_bits(skb, 0, req->buf + req->length, skb->len)) {
+			dev_kfree_skb_any(skb);
+			dev->net->stats.tx_dropped++;
+			if (!req->length)
+				goto multiframe;
+			/* send what there is */
+		} else {
+			req->length += skb->len;
+			dev_consume_skb_any(skb);
+		}
 
-	retval = usb_ep_queue(in, req, GFP_ATOMIC);
-	switch (retval) {
-	default:
-		netdev_dbg(dev->net, "tx queue err %d\n", retval);
-		break;
-	case 0:
-		netif_trans_update(net);
-		atomic_inc(&dev->tx_qlen);
+		spin_lock_irqsave(&dev->req_lock, flags);
+		hold = ++g_rndis_mp.tx_skb_hold_count <
+				g_rndis_mp.dl_max_pkts_per_xfer;
+		if (hold) {
+			if (list_empty(&dev->tx_reqs))
+				netif_start_queue(net);
+			list_add(&req->list, &dev->tx_reqs);
+		} else {
+			g_rndis_mp.tx_skb_hold_count = 0;
+		}
+		spin_unlock_irqrestore(&dev->req_lock, flags);
+
+		if (hold) {
+			unsigned long nsecs = g_rndis_mp.occurred_timeout ?
+				MIN_TX_TIMEOUT_NSECS : MAX_TX_TIMEOUT_NSECS;
+
+			g_rndis_mp.occurred_timeout = 0;
+			g_rndis_mp.en_timer = 1;
+			hrtimer_start(&g_rndis_mp.tx_timer, ns_to_ktime(nsecs),
+				      HRTIMER_MODE_REL);
+			return NETDEV_TX_OK;
+		}
+
+		retval = tx_task(dev, in, req, is_fixed, fixed_in_len);
+		if (retval) {
+			req->length = 0;
+			goto drop;
+		}
+		return NETDEV_TX_OK;
 	}
 
-	if (retval) {
+	/* a buffer from an earlier multi packet connection */
+	kfree(req->buf);
+	req->buf = skb->data;
+	req->length = skb->len;
+	req->context = skb;
+
+	retval = tx_task(dev, in, req, is_fixed, fixed_in_len);
+	if (!retval) {
+		netif_trans_update(net);
+	} else {
 		dev_kfree_skb_any(skb);
+		req->buf = NULL;
+		req->context = NULL;
+		req->length = 0;
 drop:
 		dev->net->stats.tx_dropped++;
 multiframe:
@@ -612,7 +806,9 @@ static void eth_start(struct eth_dev *dev, gfp_t gfp_flags)
 	rx_fill(dev, gfp_flags);
 
 	/* and open the tx floodgates */
+	g_rndis_mp.occurred_timeout = 1;
 	atomic_set(&dev->tx_qlen, 0);
+	atomic_set(&dev->tx_no_irq, 0);
 	netif_wake_queue(dev->net);
 }
 
@@ -757,6 +953,7 @@ struct eth_dev *gether_setup_name(struct usb_gadget *g,
 	spin_lock_init(&dev->lock);
 	spin_lock_init(&dev->req_lock);
 	INIT_WORK(&dev->work, eth_work);
+	INIT_WORK(&dev->rx_work, process_rx_w);
 	INIT_LIST_HEAD(&dev->tx_reqs);
 	INIT_LIST_HEAD(&dev->rx_reqs);
 
@@ -827,6 +1024,7 @@ struct net_device *gether_setup_name_default(const char *netname)
 	spin_lock_init(&dev->lock);
 	spin_lock_init(&dev->req_lock);
 	INIT_WORK(&dev->work, eth_work);
+	INIT_WORK(&dev->rx_work, process_rx_w);
 	INIT_LIST_HEAD(&dev->tx_reqs);
 	INIT_LIST_HEAD(&dev->rx_reqs);
 
@@ -1119,6 +1317,7 @@ void gether_cleanup(struct eth_dev *dev)
 
 	unregister_netdev(dev->net);
 	flush_work(&dev->work);
+	cancel_work_sync(&dev->rx_work);
 	free_netdev(dev->net);
 }
 EXPORT_SYMBOL_GPL(gether_cleanup);
@@ -1175,8 +1374,13 @@ struct net_device *gether_connect(struct gether *link)
 		dev->header_len = link->header_len;
 		dev->unwrap = link->unwrap;
 		dev->wrap = link->wrap;
+		g_rndis_mp.ul_max_pkts_per_xfer = g_rndis_mp.link_ul_max_pkts_per_xfer;
+		g_rndis_mp.dl_max_pkts_per_xfer = g_rndis_mp.link_dl_max_pkts_per_xfer;
 
 		spin_lock(&dev->lock);
+		g_rndis_mp.tx_skb_hold_count = 0;
+		g_rndis_mp.tx_req_bufsize = 0;
+		g_eth_dev = dev;
 		dev->port_usb = link;
 		if (netif_running(dev->net)) {
 			if (link->open)
@@ -1221,6 +1425,7 @@ void gether_disconnect(struct gether *link)
 {
 	struct eth_dev		*dev = link->ioport;
 	struct usb_request	*req;
+	struct sk_buff		*skb;
 
 	WARN_ON(!dev);
 	if (!dev)
@@ -1236,6 +1441,14 @@ void gether_disconnect(struct gether *link)
 	netif_stop_queue(dev->net);
 	netif_carrier_off(dev->net);
 
+	if (g_eth_dev == dev) {
+		/* the next host says again if it takes multi packet transfers */
+		g_rndis_mp.multi_pkt_xfer = 0;
+		hrtimer_cancel(&g_rndis_mp.tx_timer);
+		g_rndis_mp.en_timer = 0;
+		g_eth_dev = NULL;
+	}
+
 	/* disable endpoints, forcing (synchronous) completion
 	 * of all pending i/o.  then free the request objects
 	 * and forget about the endpoints.
@@ -1247,6 +1460,7 @@ void gether_disconnect(struct gether *link)
 		list_del(&req->list);
 
 		spin_unlock(&dev->req_lock);
+		kfree(req->buf);
 		usb_ep_free_request(link->in_ep, req);
 		spin_lock(&dev->req_lock);
 	}
@@ -1264,6 +1478,9 @@ void gether_disconnect(struct gether *link)
 		spin_lock(&dev->req_lock);
 	}
 	spin_unlock(&dev->req_lock);
+	while ((skb = skb_dequeue(&dev->rx_frames)))
+		dev_kfree_skb_any(skb);
+
 	link->out_ep->desc = NULL;
 
 	/* finish forgetting about this USB link episode */
@@ -1272,6 +1489,27 @@ void gether_disconnect(struct gether *link)
 	dev->wrap = NULL;
 }
 EXPORT_SYMBOL_GPL(gether_disconnect);
+
+static int __init gether_init(void)
+{
+	hrtimer_init(&g_rndis_mp.tx_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	g_rndis_mp.tx_timer.function = tx_timeout;
+
+	uether_wq = create_workqueue("uether");
+	if (!uether_wq) {
+		pr_err("%s: Unable to create workqueue: uether\n", __func__);
+		return -ENOMEM;
+	}
+	return 0;
+}
+/* before any gadget driver */
+subsys_initcall(gether_init);
+
+static void __exit gether_exit(void)
+{
+	destroy_workqueue(uether_wq);
+}
+module_exit(gether_exit);
 
 MODULE_DESCRIPTION("Ethernet-over-USB link layer utilities for Gadget stack");
 MODULE_LICENSE("GPL");

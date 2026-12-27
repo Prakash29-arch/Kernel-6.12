@@ -32,13 +32,13 @@ static const char * const pdic_param_mode[] = {
 	[PDIC_PARAM_MODE_LC]	= "LC",
 };
 
-#if IS_ENABLED(CONFIG_USB_FACTORY_MODE) && ((IS_MODULE(CONFIG_SEC_PARAM) || IS_ENABLED(CONFIG_SEC_MPARAM)) && !IS_ENABLED(CONFIG_PDIC_USE_MODULE_PARAM))
+#if IS_ENABLED(CONFIG_USB_FACTORY_MODE) && ((IS_ENABLED(CONFIG_SEC_PARAM) || IS_ENABLED(CONFIG_SEC_MPARAM)) && !IS_ENABLED(CONFIG_PDIC_USE_MODULE_PARAM))
 extern char *f_mode;
 #else
 static char *f_mode;
 #endif
 
-#if ((IS_MODULE(CONFIG_SEC_PARAM) || IS_ENABLED(CONFIG_SEC_MPARAM)) && !IS_ENABLED(CONFIG_PDIC_USE_MODULE_PARAM))
+#if ((IS_ENABLED(CONFIG_SEC_PARAM) || IS_ENABLED(CONFIG_SEC_MPARAM)) && !IS_ENABLED(CONFIG_PDIC_USE_MODULE_PARAM))
 extern unsigned int lpcharge;
 extern int factory_mode;
 #else
@@ -56,7 +56,7 @@ static char __read_mostly *f_usb_mode;
 module_param(f_usb_mode, charp, 0444);
 
 static unsigned int usb_mode = PDIC_PARAM_MODE_NO;
-#if IS_BUILTIN(CONFIG_PDIC_NOTIFIER)
+#if 0 /* as in the 5.10 module: !IS_BUILTIN(CONFIG_PDIC_NOTIFIER) */
 static int __init read_f_mode(char *str)
 {
 	if (strncmp(str, "LC", 2) == 0)

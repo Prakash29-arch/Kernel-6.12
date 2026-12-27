@@ -142,10 +142,45 @@ static struct attribute *android_usb_attrs[] = {
 
 ATTRIBUTE_GROUPS(android_usb);
 
+/*
+ * The "state" file belongs to androidN only. The class also holds the devices
+ * of single functions, whose driver data is something else.
+ */
 static struct class android_usb_class = {
 	.name = "android_usb",
-	.dev_groups = android_usb_groups,
 };
+
+/**
+ * create_function_device - device for one USB function, below android0
+ * @name: name of the device
+ *
+ * The A13's functions put their files here, and user space looks for them
+ * there, for example /sys/class/android_usb/android0/f_midi/alsa.
+ *
+ * Returns: the device, to be removed with device_destroy(), or an error pointer.
+ */
+struct device *create_function_device(char *name)
+{
+	static atomic_t index = ATOMIC_INIT(0);
+	struct device *parent = NULL;
+	struct device *dev;
+	unsigned long flags;
+
+	spin_lock_irqsave(&opts_lock, flags);
+	if (android_opts)
+		parent = get_device(android_opts->dev);
+	spin_unlock_irqrestore(&opts_lock, flags);
+	if (!parent)
+		return ERR_PTR(-EINVAL);
+
+	/* androidN use number 0, and device_destroy() goes by the number */
+	dev = device_create(&android_usb_class, parent,
+			    MKDEV(0, atomic_inc_return(&index)), NULL, "%s", name);
+	put_device(parent);
+
+	return dev;
+}
+EXPORT_SYMBOL_GPL(create_function_device);
 
 int android_class_create(void)
 {
@@ -171,8 +206,9 @@ int android_device_create(struct android_uevent_opts *opts)
 	if (opts->device_id < 0)
 		return opts->device_id;
 
-	dev = device_create(&android_usb_class, NULL, MKDEV(0, 0),
-			       opts, "android%d", opts->device_id);
+	dev = device_create_with_groups(&android_usb_class, NULL, MKDEV(0, 0),
+					opts, android_usb_groups,
+					"android%d", opts->device_id);
 
 	spin_lock_irqsave(&opts_lock, flags);
 	if (IS_ERR(dev)) {

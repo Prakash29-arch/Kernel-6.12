@@ -1,3 +1,4 @@
+#include <linux/of.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/device.h>
@@ -18,7 +19,7 @@
 #include <linux/usb/typec/etek/et7303/tcpci.h>
 #include "et7303.h"
 
-#ifdef CONFIG_RT_REGMAP
+#if 0 /* CONFIG_RT_REGMAP is a module in 5.10, so this is left out there */
 #include "rt-regmap.h"
 #endif /* CONFIG_RT_REGMAP */
 
@@ -31,7 +32,7 @@
 struct et7303_chip {
 	struct i2c_client *client;
 	struct device *dev;
-#ifdef CONFIG_RT_REGMAP
+#if 0 /* CONFIG_RT_REGMAP is a module in 5.10, so this is left out there */
 	struct rt_regmap_device *m_dev;
 #endif /* CONFIG_RT_REGMAP */
 	struct semaphore io_lock;
@@ -55,7 +56,7 @@ struct et7303_chip {
 	struct notifier_block nb;
 };
 
-#ifdef CONFIG_RT_REGMAP
+#if 0 /* CONFIG_RT_REGMAP is a module in 5.10, so this is left out there */
 RT_REG_DECL(TCPC_V10_REG_VID, 2, RT_VOLATILE, {});
 RT_REG_DECL(TCPC_V10_REG_PID, 2, RT_VOLATILE, {});
 RT_REG_DECL(TCPC_V10_REG_DID, 2, RT_VOLATILE, {});
@@ -222,7 +223,7 @@ static int et7303_reg_read(struct i2c_client *i2c, u8 reg)
 	u8 val = 0;
 	int ret = 0;
 
-#ifdef CONFIG_RT_REGMAP
+#if 0 /* CONFIG_RT_REGMAP is a module in 5.10, so this is left out there */
 	ret = rt_regmap_block_read(chip->m_dev, reg, 1, &val);
 #else
 	ret = et7303_read_device(chip->client, reg, 1, &val);
@@ -239,7 +240,7 @@ static int et7303_reg_write(struct i2c_client *i2c, u8 reg, const u8 data)
 	struct et7303_chip *chip = i2c_get_clientdata(i2c);
 	int ret = 0;
 
-#ifdef CONFIG_RT_REGMAP
+#if 0 /* CONFIG_RT_REGMAP is a module in 5.10, so this is left out there */
 	ret = rt_regmap_block_write(chip->m_dev, reg, 1, &data);
 #else
 	ret = et7303_write_device(chip->client, reg, 1, &data);
@@ -254,7 +255,7 @@ static int et7303_block_read(struct i2c_client *i2c,
 {
 	struct et7303_chip *chip = i2c_get_clientdata(i2c);
 	int ret = 0;
-#ifdef CONFIG_RT_REGMAP
+#if 0 /* CONFIG_RT_REGMAP is a module in 5.10, so this is left out there */
 	ret = rt_regmap_block_read(chip->m_dev, reg, len, dst);
 #else
 	ret = et7303_read_device(chip->client, reg, len, dst);
@@ -269,7 +270,7 @@ static int et7303_block_write(struct i2c_client *i2c,
 {
 	struct et7303_chip *chip = i2c_get_clientdata(i2c);
 	int ret = 0;
-#ifdef CONFIG_RT_REGMAP
+#if 0 /* CONFIG_RT_REGMAP is a module in 5.10, so this is left out there */
 	ret = rt_regmap_block_write(chip->m_dev, reg, len, src);
 #else
 	ret = et7303_write_device(chip->client, reg, len, src);
@@ -335,7 +336,7 @@ static inline int et7303_i2c_read16(
 	return data;
 }
 
-#ifdef CONFIG_RT_REGMAP
+#if 0 /* CONFIG_RT_REGMAP is a module in 5.10, so this is left out there */
 static struct rt_regmap_fops et7303_regmap_fops = {
 	.read_device = et7303_read_device,
 	.write_device = et7303_write_device,
@@ -344,7 +345,7 @@ static struct rt_regmap_fops et7303_regmap_fops = {
 
 static int et7303_regmap_init(struct et7303_chip *chip)
 {
-#ifdef CONFIG_RT_REGMAP
+#if 0 /* CONFIG_RT_REGMAP is a module in 5.10, so this is left out there */
 	struct rt_regmap_properties *props;
 	char name[32];
 	int len;
@@ -368,8 +369,8 @@ static int et7303_regmap_init(struct et7303_chip *chip)
 		return -ENOMEM;
 
 	/* add_sec */
-	strlcpy((char *)props->name, name, len + 1);
-	strlcpy((char *)props->aliases, name, len + 1);
+	strscpy((char *)props->name, name, len + 1);
+	strscpy((char *)props->aliases, name, len + 1);
 	props->io_log_en = 0;
 
 	chip->m_dev = rt_regmap_device_register(props,
@@ -384,7 +385,7 @@ static int et7303_regmap_init(struct et7303_chip *chip)
 
 static int et7303_regmap_deinit(struct et7303_chip *chip)
 {
-#ifdef CONFIG_RT_REGMAP
+#if 0 /* CONFIG_RT_REGMAP is a module in 5.10, so this is left out there */
 	rt_regmap_device_unregister(chip->m_dev);
 #endif
 	return 0;
@@ -526,7 +527,6 @@ static irqreturn_t et7303_intr_handler(int irq, void *data)
 static int et7303_init_alert(struct tcpc_device *tcpc)
 {
 	struct et7303_chip *chip = tcpc_get_dev_data(tcpc);
-	struct sched_param param = { .sched_priority = MAX_RT_PRIO - 1 };
 	int ret;
 	char *name;
 	int len;
@@ -576,7 +576,7 @@ static int et7303_init_alert(struct tcpc_device *tcpc)
 		goto init_alert_err;
 	}
 
-	sched_setscheduler(chip->irq_worker_task, SCHED_FIFO, &param);
+	sched_set_fifo(chip->irq_worker_task);
 	kthread_init_work(&chip->irq_work, et7303_irq_work_handler);
 
 	ret = request_irq(chip->irq, et7303_intr_handler,
@@ -1356,7 +1356,7 @@ static int et7303_tcpcdev_init(struct et7303_chip *chip, struct device *dev)
 		return -ENOMEM;
 
 	/* add_sec */
-	strlcpy((char *)desc->name, name, len + 1);
+	strscpy((char *)desc->name, name, len + 1);
 
 	chip->tcpc_desc = desc;
 
@@ -1470,8 +1470,7 @@ static int et7303_vbus_info(struct notifier_block *nb,
 	return NOTIFY_OK;
 }
 
-static int et7303_i2c_probe(struct i2c_client *client,
-				const struct i2c_device_id *id)
+static int et7303_i2c_probe(struct i2c_client *client)
 {
 	struct et7303_chip *chip;
 	int ret = 0, chip_id;
@@ -1549,7 +1548,7 @@ err_tcpc_reg:
 	return ret;
 }
 
-static int et7303_i2c_remove(struct i2c_client *client)
+static void et7303_i2c_remove(struct i2c_client *client)
 {
 	struct et7303_chip *chip = i2c_get_clientdata(client);
 
@@ -1559,8 +1558,6 @@ static int et7303_i2c_remove(struct i2c_client *client)
 		tcpc_device_unregister(chip->dev, chip->tcpc);
 		et7303_regmap_deinit(chip);
 	}
-
-	return 0;
 }
 
 #ifdef CONFIG_PM

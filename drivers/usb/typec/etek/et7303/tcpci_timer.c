@@ -1085,11 +1085,10 @@ static int tcpc_timer_thread(void *param)
 	struct tcpc_device *tcpc_dev = param;
 
 	uint64_t *timer_tick;
-	struct sched_param sch_param = {.sched_priority = MAX_RT_PRIO - 1};
 
 	timer_tick = &tcpc_dev->timer_tick;
 
-	sched_setscheduler(current, SCHED_FIFO, &sch_param);
+	sched_set_fifo(current);
 	while (true) {
 		wait_event_interruptible(tcpc_dev->timer_wait_que,
 				((*timer_tick) ? true : false) |

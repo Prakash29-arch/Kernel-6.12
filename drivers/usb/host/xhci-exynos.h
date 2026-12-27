@@ -21,27 +21,6 @@
 
 #define PORTSC_OFFSET		0x430
 
-#ifdef CONFIG_SND_EXYNOS_USB_AUDIO
-
-/* EXYNOS uram memory map */
-#if defined(CONFIG_SOC_S5E9925)
-#define EXYNOS_URAM_ABOX_EVT_RING_ADDR	0x02a00000
-#define EXYNOS_URAM_ISOC_OUT_RING_ADDR	0x02a01000
-#define EXYNOS_URAM_ISOC_IN_RING_ADDR	0x02a02000
-#define EXYNOS_URAM_DEVICE_CTX_ADDR	0x02a03000
-#define EXYNOS_URAM_DCBAA_ADDR		0x02a03880
-#define EXYNOS_URAM_ABOX_ERST_SEG_ADDR	0x02a03C80
-#elif defined(CONFIG_SOC_S5E8825)
-#define EXYNOS_URAM_ABOX_EVT_RING_ADDR	0x13300000
-#define EXYNOS_URAM_ISOC_OUT_RING_ADDR	0x13301000
-#define EXYNOS_URAM_ISOC_IN_RING_ADDR	0x13302000
-#define EXYNOS_URAM_DEVICE_CTX_ADDR	0x13303000
-#define EXYNOS_URAM_DCBAA_ADDR		0x13303880
-#define EXYNOS_URAM_ABOX_ERST_SEG_ADDR	0x13303C80
-#else
-#error
-#endif
-#endif
 
 enum usb_port_state {
 	PORT_EMPTY = 0,		/* OTG only */
@@ -52,20 +31,7 @@ enum usb_port_state {
 };
 
 struct xhci_hcd_exynos {
-#ifdef CONFIG_SND_EXYNOS_USB_AUDIO
-	struct	xhci_intr_reg __iomem *ir_set_audio;
-#endif
 
-#ifdef CONFIG_SND_EXYNOS_USB_AUDIO
-	struct xhci_ring	*event_ring_audio;
-	struct xhci_erst	erst_audio;
-	dma_addr_t save_dma;
-	void *save_addr;
-	dma_addr_t out_dma;
-	void *out_addr;
-	dma_addr_t in_dma;
-	void *in_addr;
-#endif
 	struct device		*dev;
 	struct usb_hcd		*hcd;
 	struct usb_hcd		*shared_hcd;
@@ -120,11 +86,6 @@ extern int exynos_usbdrd_phy_vendor_set(struct phy *phy, int is_enable,
 					int is_cancel);
 extern int get_idle_ip_index(void);
 
-#ifdef CONFIG_SND_EXYNOS_USB_AUDIO
-int xhci_store_hw_info(struct usb_hcd *hcd, struct usb_device *udev);
-int xhci_set_deq(struct xhci_hcd *xhci, struct xhci_container_ctx *ctx,
-		unsigned int last_ep, struct usb_device *udev);
-#endif
 
 int xhci_hub_check_speed(struct usb_hcd *hcd);
 int xhci_check_usbl2_support(struct usb_hcd *hcd);

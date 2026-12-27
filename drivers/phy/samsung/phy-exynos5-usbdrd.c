@@ -10,6 +10,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/clk.h>
+#include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
@@ -137,6 +138,7 @@
 #define LINKCTRL_FORCE_RXELECIDLE		BIT(18)
 #define LINKCTRL_FORCE_PHYSTATUS		BIT(17)
 #define LINKCTRL_FORCE_PIPE_EN			BIT(16)
+#define LINKCTRL_DIS_QACT			GENMASK(12, 9)
 #define LINKCTRL_FORCE_QACT			BIT(8)
 #define LINKCTRL_BUS_FILTER_BYPASS(_x)		((_x) << 4)
 
@@ -188,8 +190,14 @@
 #define HSPPARACON_OTG				GENMASK(6, 4)
 #define HSPPARACON_COMPDIS			GENMASK(2, 0)
 
+#define EXYNOS850_DRD_REWA_ENABLE		0x100
+#define REWA_ENABLE_SS				BIT(8)
+#define REWA_ENABLE_HS				BIT(0)
+
 #define EXYNOS850_DRD_HSP_TEST			0x5c
+#define HSP_TEST_PHYCLKCNT			GENMASK(31, 26)
 #define HSP_TEST_SIDDQ				BIT(24)
+#define HSP_TEST_LINESTATE			GENMASK(21, 20)
 
 /* Exynos9 - GS101 */
 #define EXYNOS850_DRD_SECPMACTL			0x48
@@ -361,6 +369,7 @@ struct exynos5_usbdrd_phy_config {
 
 struct exynos5_usbdrd_phy_drvdata {
 	const struct exynos5_usbdrd_phy_config *phy_cfg;
+	int n_phy_cfg;
 	const struct exynos5_usbdrd_phy_tuning **phy_tunes;
 	const struct phy_ops *phy_ops;
 	const char * const *clk_names;
@@ -1033,7 +1042,7 @@ static struct phy *exynos5_usbdrd_phy_xlate(struct device *dev,
 {
 	struct exynos5_usbdrd_phy *phy_drd = dev_get_drvdata(dev);
 
-	if (WARN_ON(args->args[0] >= EXYNOS5_DRDPHYS_NUM))
+	if (WARN_ON(args->args[0] >= phy_drd->drv_data->n_phy_cfg))
 		return ERR_PTR(-ENODEV);
 
 	return phy_drd->phys[args->args[0]].phy;
@@ -1076,6 +1085,35 @@ exynos5_usbdrd_usb_v3p1_pipe_override(struct exynos5_usbdrd_phy *phy_drd)
 	writel(reg, regs_base + EXYNOS850_DRD_SECPMACTL);
 }
 
+/*
+ * The Exynos850 has PHY control version 3.1 (phy_version 0x301 in the stock
+ * device tree). The stock driver takes over the resets of both PHY parts and
+ * overrides the unused PIPE3 signals on it, whatever LINKPORT says.
+ */
+static bool exynos850_usbdrd_is_v0301(struct exynos5_usbdrd_phy *phy_drd)
+{
+	return of_device_is_compatible(phy_drd->dev->of_node,
+				       "samsung,exynos850-usbdrd-phy");
+}
+
+static void exynos850_usbdrd_log_regs(struct exynos5_usbdrd_phy *phy_drd,
+				      const char *when)
+{
+	void __iomem *regs_base = phy_drd->reg_phy;
+
+	dev_info(phy_drd->dev,
+		 "%s: VER %08x LINKCTRL %08x LINKPORT %08x CLKRST %08x UTMI %08x HSP %08x TUNE %08x TEST %08x REWA %08x\n",
+		 when, readl(regs_base),
+		 readl(regs_base + EXYNOS850_DRD_LINKCTRL),
+		 readl(regs_base + EXYNOS850_DRD_LINKPORT),
+		 readl(regs_base + EXYNOS850_DRD_CLKRST),
+		 readl(regs_base + EXYNOS850_DRD_UTMI),
+		 readl(regs_base + EXYNOS850_DRD_HSP),
+		 readl(regs_base + EXYNOS850_DRD_HSPPARACON),
+		 readl(regs_base + EXYNOS850_DRD_HSP_TEST),
+		 readl(regs_base + EXYNOS850_DRD_REWA_ENABLE));
+}
+
 static int exynos850_usbdrd_utmi_init(struct exynos5_usbdrd_phy *phy_drd)
 {
 	void __iomem *regs_base = phy_drd->reg_phy;
@@ -1088,6 +1126,8 @@ static int exynos850_usbdrd_utmi_init(struct exynos5_usbdrd_phy *phy_drd)
 	 * the PHY clock is not gated by the hardware.
 	 */
 	reg = readl(regs_base + EXYNOS850_DRD_LINKCTRL);
+	if (exynos850_usbdrd_is_v0301(phy_drd))
+		reg |= LINKCTRL_DIS_QACT;
 	reg |= LINKCTRL_FORCE_QACT;
 	writel(reg, regs_base + EXYNOS850_DRD_LINKCTRL);
 
@@ -1096,7 +1136,7 @@ static int exynos850_usbdrd_utmi_init(struct exynos5_usbdrd_phy *phy_drd)
 
 	/* Start PHY Reset (POR=high) */
 	reg = readl(regs_base + EXYNOS850_DRD_CLKRST);
-	if (ss_ports) {
+	if (ss_ports || exynos850_usbdrd_is_v0301(phy_drd)) {
 		reg |= CLKRST_PHY20_SW_POR;
 		reg |= CLKRST_PHY20_SW_POR_SEL;
 		reg |= CLKRST_PHY_RESET_SEL;
@@ -1165,7 +1205,7 @@ static int exynos850_usbdrd_utmi_init(struct exynos5_usbdrd_phy *phy_drd)
 	/* Finish PHY reset (POR=low) */
 	fsleep(10); /* required before doing POR=low */
 	reg = readl(regs_base + EXYNOS850_DRD_CLKRST);
-	if (ss_ports) {
+	if (ss_ports || exynos850_usbdrd_is_v0301(phy_drd)) {
 		reg |= CLKRST_PHY20_SW_POR_SEL;
 		reg &= ~CLKRST_PHY20_SW_POR;
 	}
@@ -1178,11 +1218,47 @@ static int exynos850_usbdrd_utmi_init(struct exynos5_usbdrd_phy *phy_drd)
 	reg &= ~HSP_FSV_OUT_EN;
 	writel(reg, regs_base + EXYNOS850_DRD_HSP);
 
-	if (ss_ports)
+	if (ss_ports || exynos850_usbdrd_is_v0301(phy_drd))
 		exynos5_usbdrd_usb_v3p1_pipe_override(phy_drd);
+
+	/*
+	 * The remote wakeup block drives the data lines itself while it is on.
+	 * The stock driver switches it off here and only uses it in suspend.
+	 */
+	if (exynos850_usbdrd_is_v0301(phy_drd)) {
+		reg = readl(regs_base + EXYNOS850_DRD_REWA_ENABLE);
+		reg &= ~(REWA_ENABLE_HS | REWA_ENABLE_SS);
+		writel(reg, regs_base + EXYNOS850_DRD_REWA_ENABLE);
+	}
 
 	return 0;
 }
+
+/* Live state for the test shell; the registers need the PHY bus clock */
+static int exynos850_usbdrd_state_show(struct seq_file *m, void *unused)
+{
+	struct exynos5_usbdrd_phy *phy_drd = m->private;
+	void __iomem *regs_base = phy_drd->reg_phy;
+	u32 test;
+	int ret;
+
+	ret = clk_bulk_prepare_enable(phy_drd->drv_data->n_clks, phy_drd->clks);
+	if (ret)
+		return ret;
+
+	test = readl(regs_base + EXYNOS850_DRD_HSP_TEST);
+	seq_printf(m, "linestate %lu clkcnt %lu CLKRST %08x UTMI %08x HSP %08x TEST %08x\n",
+		   FIELD_GET(HSP_TEST_LINESTATE, test),
+		   FIELD_GET(HSP_TEST_PHYCLKCNT, test),
+		   readl(regs_base + EXYNOS850_DRD_CLKRST),
+		   readl(regs_base + EXYNOS850_DRD_UTMI),
+		   readl(regs_base + EXYNOS850_DRD_HSP), test);
+
+	clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks, phy_drd->clks);
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(exynos850_usbdrd_state);
 
 static int exynos850_usbdrd_phy_init(struct phy *phy)
 {
@@ -1194,8 +1270,17 @@ static int exynos850_usbdrd_phy_init(struct phy *phy)
 	if (ret)
 		return ret;
 
+	if (exynos850_usbdrd_is_v0301(phy_drd)) {
+		/* As the stock driver: the PHY must have power before its reset */
+		inst->phy_cfg->phy_isol(inst, false);
+		exynos850_usbdrd_log_regs(phy_drd, "before init");
+	}
+
 	/* UTMI or PIPE3 specific init */
 	ret = inst->phy_cfg->phy_init(phy_drd);
+
+	if (exynos850_usbdrd_is_v0301(phy_drd))
+		exynos850_usbdrd_log_regs(phy_drd, "after init");
 
 	clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks, phy_drd->clks);
 
@@ -1438,6 +1523,7 @@ static const char * const exynos5_regulator_names[] = {
 
 static const struct exynos5_usbdrd_phy_drvdata exynos5420_usbdrd_phy = {
 	.phy_cfg		= phy_cfg_exynos5,
+	.n_phy_cfg		= ARRAY_SIZE(phy_cfg_exynos5),
 	.phy_ops		= &exynos5_usbdrd_phy_ops,
 	.pmu_offset_usbdrd0_phy	= EXYNOS5_USBDRD_PHY_CONTROL,
 	.pmu_offset_usbdrd1_phy	= EXYNOS5420_USBDRD1_PHY_CONTROL,
@@ -1451,6 +1537,7 @@ static const struct exynos5_usbdrd_phy_drvdata exynos5420_usbdrd_phy = {
 
 static const struct exynos5_usbdrd_phy_drvdata exynos5250_usbdrd_phy = {
 	.phy_cfg		= phy_cfg_exynos5,
+	.n_phy_cfg		= ARRAY_SIZE(phy_cfg_exynos5),
 	.phy_ops		= &exynos5_usbdrd_phy_ops,
 	.pmu_offset_usbdrd0_phy	= EXYNOS5_USBDRD_PHY_CONTROL,
 	.clk_names		= exynos5_clk_names,
@@ -1463,6 +1550,7 @@ static const struct exynos5_usbdrd_phy_drvdata exynos5250_usbdrd_phy = {
 
 static const struct exynos5_usbdrd_phy_drvdata exynos5433_usbdrd_phy = {
 	.phy_cfg		= phy_cfg_exynos5,
+	.n_phy_cfg		= ARRAY_SIZE(phy_cfg_exynos5),
 	.phy_ops		= &exynos5_usbdrd_phy_ops,
 	.pmu_offset_usbdrd0_phy	= EXYNOS5_USBDRD_PHY_CONTROL,
 	.pmu_offset_usbdrd1_phy	= EXYNOS5433_USBHOST30_PHY_CONTROL,
@@ -1476,6 +1564,7 @@ static const struct exynos5_usbdrd_phy_drvdata exynos5433_usbdrd_phy = {
 
 static const struct exynos5_usbdrd_phy_drvdata exynos7_usbdrd_phy = {
 	.phy_cfg		= phy_cfg_exynos5,
+	.n_phy_cfg		= ARRAY_SIZE(phy_cfg_exynos5),
 	.phy_ops		= &exynos5_usbdrd_phy_ops,
 	.pmu_offset_usbdrd0_phy	= EXYNOS5_USBDRD_PHY_CONTROL,
 	.clk_names		= exynos5_clk_names,
@@ -1486,8 +1575,38 @@ static const struct exynos5_usbdrd_phy_drvdata exynos7_usbdrd_phy = {
 	.n_regulators		= ARRAY_SIZE(exynos5_regulator_names),
 };
 
+/*
+ * Galaxy A13 eye settings (device mode "hs_tune_param" of the stock overlay).
+ * The 5.10 PHY driver writes them each time the gadget starts; the bootloader
+ * leaves 0x31233333 in the register, which is the chip default.
+ */
+static const struct exynos5_usbdrd_phy_tuning exynos850_tunes_utmi_postinit[] = {
+	PHY_TUNING_ENTRY_PHY(EXYNOS850_DRD_HSPPARACON,
+			     (HSPPARACON_TXVREF | HSPPARACON_TXRISE |
+			      HSPPARACON_TXRES | HSPPARACON_TXPREEMPPULSE |
+			      HSPPARACON_TXPREEMPAMP | HSPPARACON_TXHSXV |
+			      HSPPARACON_TXFSLS | HSPPARACON_SQRX |
+			      HSPPARACON_COMPDIS),
+			     (FIELD_PREP_CONST(HSPPARACON_TXVREF, 0xe) |
+			      FIELD_PREP_CONST(HSPPARACON_TXRISE, 3) |
+			      FIELD_PREP_CONST(HSPPARACON_TXRES, 3) |
+			      FIELD_PREP_CONST(HSPPARACON_TXPREEMPPULSE, 0) |
+			      FIELD_PREP_CONST(HSPPARACON_TXPREEMPAMP, 3) |
+			      FIELD_PREP_CONST(HSPPARACON_TXHSXV, 3) |
+			      FIELD_PREP_CONST(HSPPARACON_TXFSLS, 3) |
+			      FIELD_PREP_CONST(HSPPARACON_SQRX, 5) |
+			      FIELD_PREP_CONST(HSPPARACON_COMPDIS, 7))),
+	PHY_TUNING_ENTRY_LAST
+};
+
+static const struct exynos5_usbdrd_phy_tuning *exynos850_tunes[PTS_MAX] = {
+	[PTS_UTMI_POSTINIT] = exynos850_tunes_utmi_postinit,
+};
+
 static const struct exynos5_usbdrd_phy_drvdata exynos850_usbdrd_phy = {
 	.phy_cfg		= phy_cfg_exynos850,
+	.n_phy_cfg		= ARRAY_SIZE(phy_cfg_exynos850),
+	.phy_tunes		= exynos850_tunes,
 	.phy_ops		= &exynos850_usbdrd_phy_ops,
 	.pmu_offset_usbdrd0_phy	= EXYNOS5_USBDRD_PHY_CONTROL,
 	.clk_names		= exynos5_clk_names,
@@ -1664,6 +1783,7 @@ static const char * const gs101_regulator_names[] = {
 
 static const struct exynos5_usbdrd_phy_drvdata gs101_usbd31rd_phy = {
 	.phy_cfg			= phy_cfg_gs101,
+	.n_phy_cfg			= ARRAY_SIZE(phy_cfg_gs101),
 	.phy_tunes			= gs101_tunes,
 	.phy_ops			= &gs101_usbdrd_phy_ops,
 	.pmu_offset_usbdrd0_phy		= GS101_PHY_CTRL_USB20,
@@ -1785,7 +1905,7 @@ static int exynos5_usbdrd_phy_probe(struct platform_device *pdev)
 
 	dev_vdbg(dev, "Creating usbdrd_phy phy\n");
 
-	for (i = 0; i < EXYNOS5_DRDPHYS_NUM; i++) {
+	for (i = 0; i < drv_data->n_phy_cfg; i++) {
 		struct phy *phy = devm_phy_create(dev, NULL, drv_data->phy_ops);
 
 		if (IS_ERR(phy)) {
@@ -1812,6 +1932,10 @@ static int exynos5_usbdrd_phy_probe(struct platform_device *pdev)
 		phy_drd->phys[i].phy_cfg = &drv_data->phy_cfg[i];
 		phy_set_drvdata(phy, &phy_drd->phys[i]);
 	}
+
+	if (exynos850_usbdrd_is_v0301(phy_drd))
+		debugfs_create_file("usb-phy-state", 0400, NULL, phy_drd,
+				    &exynos850_usbdrd_state_fops);
 
 	phy_provider = devm_of_phy_provider_register(dev,
 						     exynos5_usbdrd_phy_xlate);

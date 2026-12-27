@@ -70,7 +70,7 @@ void usb_tpmon_check_tp(void *data, struct dwc3_request *req)
 
 	val /= SZ_1M; /* Change to MB */
 
-	pr_info("throughput %d(%d) MB/sec\n", val, val * 8);
+	pr_info("throughput %llu(%llu) MB/sec\n", val, val * 8);
 
 	if (val >= 40) { /* 1Gb */
 		queue_work(tpmon.tpmon_wq, &tpmon.tpmon_work);
@@ -83,7 +83,7 @@ void usb_tpmon_check_tp(void *data, struct dwc3_request *req)
 	return;
 }
 
-void usb_tpmon_init_data()
+void usb_tpmon_init_data(void)
 {
 	pr_info("Intialization USB TPMON data.\n");
 	tpmon.accumulated_time = 0;
@@ -118,7 +118,7 @@ static void usb_tpmon_work(struct work_struct *data)
 	dwc3_otg_pm_ctrl(g_dwc3_exynos, 0);
 }
 
-void usb_tpmon_init()
+void usb_tpmon_init(void)
 {
 	pr_info("%s\n", __func__);
 
@@ -129,20 +129,20 @@ void usb_tpmon_init()
 	timer_setup(&tpmon.qos_unlock_timer, timer_qos_unlock, 0);
 }
 
-void usb_tpmon_exit()
+void usb_tpmon_exit(void)
 {
 	pr_info("%s\n", __func__);
 	destroy_workqueue(tpmon.tpmon_wq);
 }
 
-void usb_tpmon_open()
+void usb_tpmon_open(void)
 {
 	pr_info("%s\n", __func__);
 	usb_tpmon_init_data();
 }
 
 /* Call this function at removing USB */
-void usb_tpmon_close()
+void usb_tpmon_close(void)
 {
 	pr_info("%s\n", __func__);
 	pr_info("USB TPMON - Unlock all.\n");

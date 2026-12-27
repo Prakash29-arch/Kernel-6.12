@@ -14,6 +14,7 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/of.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/device.h>
@@ -61,7 +62,6 @@ static ssize_t tcpc_store_property(struct device *dev,
 }
 
 static struct class *tcpc_class;
-EXPORT_SYMBOL_GPL(tcpc_class);
 
 static struct device_type tcpc_dev_type;
 
@@ -818,7 +818,7 @@ static int __init tcpc_class_init(void)
 	dpm_check_supported_modes();
 #endif /* CONFIG_USB_POWER_DELIVERY */
 
-	tcpc_class = class_create(THIS_MODULE, "tcpc");
+	tcpc_class = class_create("tcpc");
 	if (IS_ERR(tcpc_class)) {
 		pr_info("Unable to create tcpc class; errno = %ld\n",
 		       PTR_ERR(tcpc_class));

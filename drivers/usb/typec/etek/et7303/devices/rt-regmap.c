@@ -1214,7 +1214,6 @@ static void rt_check_dump_config_file(struct rt_regmap_device *rd,
 {
 	char *token, *buf, *tmp_type;
 	char PATH[64];
-	mm_segment_t fs;
 	struct file *fp;
 	int ret, tmp_cnt = 0;
 
@@ -1225,10 +1224,7 @@ static void rt_check_dump_config_file(struct rt_regmap_device *rd,
 		pr_info("There is no Dump config file in sdcard\n");
 		devm_kfree(&rd->dev, buf);
 	} else {
-		fs = get_fs();
-		set_fs(get_ds());
-		fp->f_op->read(fp, buf, 64, &fp->f_pos);
-		set_fs(fs);
+		kernel_read(fp, buf, 64, &fp->f_pos);
 
 		tmp_type = token = strsep(&buf, " ");
 		token = strsep(&buf, " ");

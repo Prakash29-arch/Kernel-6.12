@@ -16,7 +16,7 @@
 #include <linux/usb/cdc.h>
 #include <linux/netdevice.h>
 
-#define QMULT_DEFAULT 5
+#define QMULT_DEFAULT 10
 
 /*
  * dev_addr: initial value
@@ -37,6 +37,23 @@
 	MODULE_PARM_DESC(host_addr, "Host Ethernet Address")
 
 struct eth_dev;
+
+struct rndis_multipacket {
+	int tx_skb_hold_count;
+	u32 tx_req_bufsize;
+	struct hrtimer tx_timer;
+	bool en_timer;
+#define MAX_TX_TIMEOUT_NSECS	6000000
+#define MIN_TX_TIMEOUT_NSECS	500000
+	bool occurred_timeout;
+	unsigned int ul_max_pkts_per_xfer;
+	unsigned int dl_max_pkts_per_xfer;
+	unsigned int link_ul_max_pkts_per_xfer;
+	unsigned int link_dl_max_pkts_per_xfer;
+	bool multi_pkt_xfer;
+};
+
+extern struct rndis_multipacket g_rndis_mp;
 
 /*
  * This represents the USB side of an "ethernet" link, managed by a USB

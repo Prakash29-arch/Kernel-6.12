@@ -58,3 +58,16 @@ usb_f_tcm-y			:= f_tcm.o
 obj-$(CONFIG_USB_F_TCM)		+= usb_f_tcm.o
 usb_f_acc-y			:= android_f_accessory.o
 obj-$(CONFIG_ANDROID_USB_F_ACC)	+= usb_f_acc.o
+# Android and Samsung functions of the A13
+usb_f_uts-y			:= f_uts.o
+obj-$(CONFIG_USB_F_ACM)		+= usb_f_uts.o
+usb_f_dm-y			:= f_dm.o
+obj-$(CONFIG_USB_CONFIGFS_F_DM)	+= usb_f_dm.o
+usb_f_dm1-y			:= f_dm1.o
+obj-$(CONFIG_USB_CONFIGFS_F_DM)	+= usb_f_dm1.o
+usb_f_audio_source-y		:= f_audio_source.o
+obj-$(CONFIG_USB_F_AUDIO_SRC)	+= usb_f_audio_source.o
+usb_f_conn_gadget-y		:= f_conn_gadget.o
+obj-$(CONFIG_USB_F_CONN_GADGET)	+= usb_f_conn_gadget.o
+usb_f_ss_mon_gadget-y		:= f_ss_mon_gadget.o
+obj-$(CONFIG_USB_F_SS_MON_GADGET) += usb_f_ss_mon_gadget.o

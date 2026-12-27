@@ -428,6 +428,13 @@ void xhci_plat_remove(struct platform_device *dev)
 	struct clk *reg_clk = xhci->reg_clk;
 	struct usb_hcd *shared_hcd = xhci->shared_hcd;
 
+#if defined(CONFIG_USB_HOST_SAMSUNG_FEATURE)
+	/* wake the root hubs first, removing them suspended can panic */
+	if (shared_hcd && !pm_runtime_suspended(&shared_hcd->self.root_hub->dev))
+		pm_runtime_forbid(&shared_hcd->self.root_hub->dev);
+	if (!pm_runtime_suspended(&hcd->self.root_hub->dev))
+		pm_runtime_forbid(&hcd->self.root_hub->dev);
+#endif
 	xhci->xhc_state |= XHCI_STATE_REMOVING;
 	pm_runtime_get_sync(&dev->dev);
 

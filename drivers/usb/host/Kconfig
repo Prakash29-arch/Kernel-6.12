@@ -113,6 +113,13 @@ config USB_XHCI_SIDEBAND
 	  xHCI USB endpoints directly, allowing CPU to sleep while playing
 	  audio.
 
+config USB_XHCI_EXYNOS
+	bool "xHCI support of the Galaxy A13, from the 5.10 vendor kernel"
+	depends on USB_XHCI_HCD=y && USB_DWC3_EXYNOS3830
+	help
+	  Say 'Y' to enable the support for the xHCI host controller
+	  found in Exynos SoCs.
+
 config USB_XHCI_TEGRA
 	tristate "xHCI support for NVIDIA Tegra SoCs"
 	depends on PHY_TEGRA_XUSB

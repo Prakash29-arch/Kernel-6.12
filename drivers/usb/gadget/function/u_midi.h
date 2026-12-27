@@ -31,6 +31,8 @@ struct f_midi_opts {
 	 */
 	struct mutex			lock;
 	int				refcnt;
+	struct device			*alsa_dev;
+	struct usb_function		*func;
 };
 
 #endif /* U_MIDI_H */

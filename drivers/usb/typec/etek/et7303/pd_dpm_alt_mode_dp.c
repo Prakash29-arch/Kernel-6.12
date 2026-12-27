@@ -14,6 +14,7 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/of.h>
 #include <linux/delay.h>
 
 #include <linux/usb/typec/etek/et7303/tcpci.h>

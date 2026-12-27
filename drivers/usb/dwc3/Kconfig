@@ -74,6 +74,22 @@ config USB_DWC3_EXYNOS
 	  Exynos5800, Exynos5433, Exynos7) ship with one DesignWare Core USB3
 	  IP inside, say 'Y' or 'M' if you have one such device.
 
+config USB_DWC3_EXYNOS3830
+	bool "Samsung Galaxy A13 (Exynos 850), from the 5.10 vendor kernel"
+	depends on ARCH_EXYNOS && OF && USB_DWC3=y && USB_XHCI_HCD=y
+	depends on KRETPROBES && USB_NOTIFY_LAYER=y
+	depends on USB_DWC3_DUAL_ROLE
+	select USB_XHCI_EXYNOS
+	help
+	  The glue layer of the Galaxy A13's 5.10 kernel, with cable detection
+	  through Samsung's USB notifier. It replaces USB_DWC3_EXYNOS there.
+
+config USB_EXYNOS_TPMON
+	bool "Samsung Exynos USB throughput monitor"
+	depends on USB_DWC3_EXYNOS3830
+	help
+	  Holds the bus clock up while USB moves more than 40 MB/s.
+
 config USB_DWC3_PCI
 	tristate "PCIe-based Platforms"
 	depends on USB_PCI && ACPI

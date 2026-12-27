@@ -36,6 +36,7 @@
 #include <linux/usb/midi.h>
 
 #include "u_midi.h"
+#include "../android_configfs_uevent.h"
 
 MODULE_AUTHOR("Ben Williamson");
 MODULE_DESCRIPTION("USB MIDI class function driver");
@@ -1265,11 +1266,63 @@ static void f_midi_free_inst(struct usb_function_instance *f)
 	mutex_unlock(&opts->lock);
 
 	if (free) {
+		if (opts->alsa_dev)
+			device_destroy(opts->alsa_dev->class, opts->alsa_dev->devt);
 		if (opts->id_allocated)
 			kfree(opts->id);
 		kfree(opts);
 	}
 }
+
+#ifdef CONFIG_ANDROID_USB_CONFIGFS_UEVENT
+static ssize_t alsa_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct f_midi_opts *opts = dev_get_drvdata(dev);
+	int card = -1, device = -1;
+
+	mutex_lock(&opts->lock);
+	if (opts->func) {
+		struct f_midi *midi = func_to_midi(opts->func);
+
+		if (midi->rmidi && midi->card && midi->rmidi->card) {
+			card = midi->rmidi->card->number;
+			device = midi->rmidi->device;
+		}
+	}
+	mutex_unlock(&opts->lock);
+
+	/* ALSA card and device numbers, -1 if there are none */
+	return sysfs_emit(buf, "%d %d\n", card, device);
+}
+
+static DEVICE_ATTR(alsa, 0444, alsa_show, NULL);
+
+static int create_alsa_device(struct f_midi_opts *opts)
+{
+	struct device *dev;
+	int err;
+
+	dev = create_function_device("f_midi");
+	if (IS_ERR(dev))
+		return PTR_ERR(dev);
+
+	dev_set_drvdata(dev, opts);
+	err = device_create_file(dev, &dev_attr_alsa);
+	if (err) {
+		device_destroy(dev->class, dev->devt);
+		return err;
+	}
+	opts->alsa_dev = dev;
+
+	return 0;
+}
+#else
+static int create_alsa_device(struct f_midi_opts *opts)
+{
+	return 0;
+}
+#endif
 
 static struct usb_function_instance *f_midi_alloc_inst(void)
 {
@@ -1288,6 +1341,11 @@ static struct usb_function_instance *f_midi_alloc_inst(void)
 	opts->in_ports = 1;
 	opts->out_ports = 1;
 	opts->refcnt = 1;
+
+	if (create_alsa_device(opts)) {
+		kfree(opts);
+		return ERR_PTR(-ENODEV);
+	}
 
 	config_group_init_type_name(&opts->func_inst.group, "",
 				    &midi_func_type);
@@ -1310,6 +1368,7 @@ static void f_midi_free(struct usb_function *f)
 		kfifo_free(&midi->in_req_fifo);
 		kfree(midi);
 		free = true;
+		opts->func = NULL;
 	}
 	mutex_unlock(&opts->lock);
 
@@ -1387,8 +1446,10 @@ static struct usb_function *f_midi_alloc(struct usb_function_instance *fi)
 		goto midi_free;
 
 	spin_lock_init(&midi->transmit_lock);
+	INIT_WORK(&midi->work, f_midi_in_work);
 
 	++opts->refcnt;
+	opts->func = &midi->func;
 	mutex_unlock(&opts->lock);
 
 	midi->func.name		= "gmidi function";

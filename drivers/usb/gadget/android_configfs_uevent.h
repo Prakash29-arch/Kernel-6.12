@@ -51,6 +51,8 @@ int android_device_create(struct android_uevent_opts *opts);
  */
 void android_device_destroy(struct android_uevent_opts *opts);
 
+struct device *create_function_device(char *name);
+
 /**
  * android_set_connected - set the internal state of android_uevent_opts to
  * connected and schedule the work to emit a uevent with this status update.
@@ -112,6 +114,11 @@ void android_set_configured(struct android_uevent_opts *opts);
 void android_set_unconfigured(struct android_uevent_opts *opts);
 
 #else
+
+static inline struct device *create_function_device(char *name)
+{
+	return ERR_PTR(-EINVAL);
+}
 
 static inline int android_class_create(void)
 {

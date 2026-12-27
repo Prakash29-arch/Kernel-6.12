@@ -55,7 +55,6 @@
 /* Debug Register */
 #define DWC3_BU31RHBDBG_TOUTCTL	(0x1 << 3)
 
-#define DWC3_EXYNOS_IGNORE_CORE_OPS	0xff
 
 #define USB_BUS_CLOCK_DELAY_MS 3000
 

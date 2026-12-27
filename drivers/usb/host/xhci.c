@@ -114,7 +114,7 @@ void xhci_quiesce(struct xhci_hcd *xhci)
  */
 int xhci_halt(struct xhci_hcd *xhci)
 {
-	int ret;
+	int ret, i;
 
 	xhci_dbg_trace(xhci, trace_xhci_dbg_init, "// Halt the HC");
 	xhci_quiesce(xhci);
@@ -124,7 +124,22 @@ int xhci_halt(struct xhci_hcd *xhci)
 	if (ret) {
 		if (!(xhci->xhc_state & XHCI_STATE_DYING))
 			xhci_warn(xhci, "Host halt failed, %d\n", ret);
-		return ret;
+		if (!IS_ENABLED(CONFIG_USB_HOST_SAMSUNG_FEATURE))
+			return ret;
+
+		/* Reset the internal HC memory state and registers. */
+		for (i = 0; i < 5; i++) {
+			ret = xhci_reset(xhci, XHCI_RESET_SHORT_USEC);
+			if (!ret)
+				ret = xhci_handshake(&xhci->op_regs->status,
+					STS_HALT, STS_HALT, XHCI_MAX_HALT_USEC);
+			if (!ret)
+				break;
+		}
+		if (ret) {
+			xhci_warn(xhci, "Host halt retry failed, %d\n", ret);
+			return ret;
+		}
 	}
 
 	xhci->xhc_state |= XHCI_STATE_HALTED;
