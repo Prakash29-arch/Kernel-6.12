@@ -4961,6 +4961,8 @@ static const struct address_space_operations shmem_aops = {
 	.error_remove_folio = shmem_error_remove_folio,
 };
 
+#include "memfd-ashmem-shim.h"
+
 #ifdef CONFIG_ASHMEM_RUST
 extern long ashmem_memfd_ioctl(struct file *file, unsigned int cmd,
 			       unsigned long arg);
@@ -4983,6 +4985,11 @@ static const struct file_operations shmem_file_operations = {
 	.unlocked_ioctl	= ashmem_memfd_ioctl,
 #ifdef CONFIG_COMPAT
 	.compat_ioctl	= ashmem_memfd_ioctl,
+#endif
+#elif defined(CONFIG_MEMFD_ASHMEM_SHIM)
+	.unlocked_ioctl	= memfd_ashmem_shim_ioctl,
+#ifdef CONFIG_COMPAT
+	.compat_ioctl	= memfd_ashmem_shim_compat_ioctl,
 #endif
 #endif
 };

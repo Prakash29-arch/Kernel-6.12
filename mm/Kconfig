@@ -1428,4 +1428,52 @@ config IO_RECORD
 	help
 	  Enable this for IO_RECORD
 
+config KSWAPD_CPU
+	hex "Set kswapd cpu affinity by default"
+	default 0x0F
+	help
+	  Set kswapd cpu affinity by default. 0x3F means allowing CPU as 0 to 5.
+	  To disable this config, set this to 0.
+
+config KCOMPRESSD
+	bool "Compress swapped-out anon pages on a separate thread (Kcompressd)"
+	depends on SWAP
+	default n
+	help
+	  kswapd hands anonymous pages headed for a synchronous swap device
+	  (zram) to a per-node kcompressd thread instead of compressing them
+	  itself, so reclaim keeps scanning while compression runs. From
+	  MediaTek (Qun-Wei Lin, Barry Song), as carried by the Melt kernel.
+
+config MMAP_READAROUND_LIMIT
+	int "Limit mmap readaround upperbound"
+	default 16
+	help
+	  Inappropriate mmap readaround size can hurt device performance
+	  during the sluggish situation. Add the hard upper-limit for
+	  mmap readaround.
+
+config DIRECT_RECLAIM_FILE_PAGES_ONLY
+	bool "Reclaim file pages only on direct reclaim path"
+	depends on SWAP
+	default n
+
+config FAULT_AROUND_4KB
+	bool "Map only the faulting page"
+	help
+	  Do not map the pages around the one that faulted.
+
+config MEMFD_ASHMEM_SHIM
+	bool "Memfd ashmem ioctl compatibility support"
+	depends on MEMFD_CREATE
+	help
+	  This provides compatibility support for ashmem ioctl commands against
+	  memfd file descriptors. This is useful for compatibility on Android
+	  for older applications that may use ashmem's ioctl commands on the
+	  now memfds passed to them.
+
+	  Unless you are running Android, say N.
+
+source "mm/sec_mm/Kconfig"
+
 endmenu

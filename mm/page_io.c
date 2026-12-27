@@ -25,7 +25,10 @@
 #include <linux/sched/task.h>
 #include <linux/delayacct.h>
 #include <linux/zswap.h>
+#include <linux/kfifo.h>
+#include <linux/kthread.h>
 #include "swap.h"
+#include "internal.h"
 
 #undef CREATE_TRACE_POINTS
 #include <trace/hooks/mm.h>
@@ -237,6 +240,131 @@ static void swap_zeromap_folio_clear(struct folio *folio)
 	}
 }
 
+#ifdef CONFIG_KCOMPRESSD
+/*
+ * Kcompressd: kswapd queues anon pages bound for a synchronous swap device
+ * (zram) here and goes on scanning; a per-node thread does the compressing
+ * write. Based on Melt's port of the MediaTek patch, with two fixes:
+ *  - the wait also ends on kthread_stop(), so stopping the thread can't hang;
+ *  - producers use kfifo_in_spinlocked(): with several kswapd threads per
+ *    node the unlocked kfifo_in() could corrupt the queue.
+ * The state lives here rather than in pg_data_t: including kfifo.h from
+ * mmzone.h creates a header cycle.
+ */
+#define KCOMPRESS_FIFO_SIZE 256
+
+struct kcompress_node {
+	wait_queue_head_t wait;
+	struct task_struct *task;
+	spinlock_t lock;
+	DECLARE_KFIFO_PTR(fifo, struct folio *);
+};
+
+static struct kcompress_node kcompress_data[MAX_NUMNODES];
+
+static bool swap_sched_async_compress(struct folio *folio)
+{
+	struct kcompress_node *kc = &kcompress_data[numa_node_id()];
+	struct swap_info_struct *sis;
+
+	if (unlikely(!READ_ONCE(kc->task)))
+		return false;
+
+	if (!current_is_kswapd() || !folio_test_anon(folio))
+		return false;
+
+	sis = swp_swap_info(folio->swap);
+	if (!data_race(sis->flags & SWP_SYNCHRONOUS_IO))
+		return false;
+
+	if (!kfifo_in_spinlocked(&kc->fifo, &folio, 1, &kc->lock))
+		return false;
+
+	wake_up_interruptible(&kc->wait);
+	return true;
+}
+
+static int kcompressd(void *p)
+{
+	pg_data_t *pgdat = p;
+	struct kcompress_node *kc = &kcompress_data[pgdat->node_id];
+	struct folio *folio;
+	struct writeback_control wbc = {
+		.sync_mode = WB_SYNC_NONE,
+		.nr_to_write = SWAP_CLUSTER_MAX,
+		.range_start = 0,
+		.range_end = LLONG_MAX,
+		.for_reclaim = 1,
+	};
+
+	/* we write pages out for reclaim, like kswapd */
+	current->flags |= PF_MEMALLOC | PF_KSWAPD;
+
+	while (!kthread_should_stop()) {
+		wait_event_interruptible(kc->wait,
+			!kfifo_is_empty(&kc->fifo) || kthread_should_stop());
+
+		/* single consumer: no lock needed on the out side */
+		while (kfifo_out(&kc->fifo, &folio, 1))
+			__swap_writepage(folio, &wbc);
+	}
+
+	/* hand anything still queued back to the normal path */
+	while (kfifo_out_spinlocked(&kc->fifo, &folio, 1, &kc->lock))
+		__swap_writepage(folio, &wbc);
+
+	current->flags &= ~(PF_MEMALLOC | PF_KSWAPD);
+	return 0;
+}
+
+int kcompressd_run(pg_data_t *pgdat, const struct cpumask *mask)
+{
+	struct kcompress_node *kc = &kcompress_data[pgdat->node_id];
+	struct task_struct *t;
+	int ret;
+
+	if (kc->task)
+		return 0;
+
+	init_waitqueue_head(&kc->wait);
+	spin_lock_init(&kc->lock);
+	ret = kfifo_alloc(&kc->fifo, KCOMPRESS_FIFO_SIZE, GFP_KERNEL);
+	if (ret)
+		return ret;
+
+	t = kthread_create_on_node(kcompressd, pgdat, pgdat->node_id,
+				   "kcompressd%d", pgdat->node_id);
+	if (IS_ERR(t)) {
+		kfifo_free(&kc->fifo);
+		return PTR_ERR(t);
+	}
+	if (mask && !cpumask_empty(mask))
+		set_cpus_allowed_ptr(t, mask);
+
+	WRITE_ONCE(kc->task, t);
+	wake_up_process(t);
+	return 0;
+}
+
+void kcompressd_stop(int nid)
+{
+	struct kcompress_node *kc = &kcompress_data[nid];
+	struct task_struct *t = kc->task;
+
+	if (!t)
+		return;
+
+	WRITE_ONCE(kc->task, NULL);
+	kthread_stop(t);
+	kfifo_free(&kc->fifo);
+}
+#else
+static inline bool swap_sched_async_compress(struct folio *folio)
+{
+	return false;
+}
+#endif
+
 /*
  * We may have stale swap cache pages in memory: notice
  * them here and get rid of the unnecessary final write.
@@ -287,6 +415,10 @@ int swap_writepage(struct page *page, struct writeback_control *wbc)
 		folio_mark_dirty(folio);
 		return AOP_WRITEPAGE_ACTIVATE;
 	}
+
+	/* let kcompressd do zram's compression so kswapd keeps reclaiming */
+	if (swap_sched_async_compress(folio))
+		return 0;
 
 	__swap_writepage(folio, wbc);
 	return 0;

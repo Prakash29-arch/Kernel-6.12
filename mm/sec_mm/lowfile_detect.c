@@ -35,8 +35,16 @@ static unsigned long lowfile_count(struct shrinker *s,
 	return 0; /* return 0 not to call to scan_objects */
 }
 
+/*
+ * The detector is a shrinker whose count callback runs on every reclaim
+ * pass only to print debug output when file pages run low. Don't register
+ * it (FloppyKernel did the same).
+ */
 void init_lowfile_detect(void)
 {
+	if (!IS_ENABLED(CONFIG_SEC_MM_LOWFILE_DETECT))
+		return;
+
 	if (totalram_pages() > GB_TO_PAGES(MIN_FILE_SIZE_THR_GB))
 		min_file = MB_TO_PAGES(MIN_FILE_SIZE_HIGH);
 	else

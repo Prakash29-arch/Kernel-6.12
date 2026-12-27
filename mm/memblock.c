@@ -2983,9 +2983,11 @@ static int __init memblock_init_debugfs(void)
 	if (memsize_state == MEMBLOCK_MEMSIZE_DEBUGFS)
 		debugfs_create_file("memsize", 0444, root, NULL,
 				    &memblock_memsize_fops);
-	else if (memsize_state == MEMBLOCK_MEMSIZE_PROCFS)
-		proc_create_single("memsize", 0, NULL,
-				    memblock_memsize_show);
+	else if (memsize_state == MEMBLOCK_MEMSIZE_PROCFS &&
+		 proc_mkdir("memsize", NULL))
+		/* The same path as in 5.10: Android's bug report reads it */
+		proc_create_single("memsize/reserved", 0, NULL,
+				   memblock_memsize_show);
 
 	return 0;
 }

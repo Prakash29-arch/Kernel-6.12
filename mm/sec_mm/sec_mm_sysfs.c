@@ -65,7 +65,7 @@ static ssize_t mem_boost_mode_store(struct kobject *kobj,
 	return count;
 }
 
-static struct kobj_attribute mem_boost_mode_attr = __ATTR_RW(mem_boost_mode);
+struct kobj_attribute mem_boost_mode_attr = __ATTR_RW(mem_boost_mode);
 
 static ssize_t am_app_launch_show(struct kobject *kobj,
 		struct kobj_attribute *attr, char *buf)
@@ -91,7 +91,7 @@ static ssize_t am_app_launch_store(struct kobject *kobj,
 	return count;
 }
 
-static struct kobj_attribute am_app_launch_attr = __ATTR_RW(am_app_launch);
+struct kobj_attribute am_app_launch_attr = __ATTR_RW(am_app_launch);
 
 static ssize_t mmap_readaround_limit_show(struct kobject *kobj,
 		struct kobj_attribute *attr, char *buf)

@@ -75,7 +75,7 @@ static void sec_mm_tracing_mark_begin(struct file *file, pgoff_t pgoff,
 {
 	char buf[TRACING_MARK_BUF_SIZE], *path;
 
-	if (!trace_tracing_mark_write_enabled())
+	if (!trace_sec_mm_mark_write_enabled())
 		return;
 
 	path = file_path(file, buf, TRACING_MARK_BUF_SIZE);

@@ -72,6 +72,9 @@ struct zram_table_entry {
 #ifdef CONFIG_VENDOR_ZRAM_TRACK_ENTRY_ACTIME
 	ktime_t ac_time;
 #endif
+#ifdef CONFIG_ZRAM_LRU_WRITEBACK
+	struct list_head lru;
+#endif
 };
 
 #ifdef CONFIG_ZRAM_EXT
@@ -121,6 +124,9 @@ struct zram_stats {
 	atomic64_t bd_objwrites;
 	atomic64_t error_count[NR_ERR_TYPES];
 #endif
+#ifdef CONFIG_ZRAM_LRU_WRITEBACK
+	atomic64_t lru_pages;		/* no. of pages on the LRU list */
+#endif
 #ifdef CONFIG_ZRAM_PERF_STAT
 	struct zram_perf_stat perf_stat[NR_IO_TYPES];
 #endif
@@ -138,6 +144,10 @@ struct zram_stats {
 
 struct zram {
 	struct zram_table_entry *table;
+#ifdef CONFIG_ZRAM_LRU_WRITEBACK
+	struct list_head lru_list;
+	spinlock_t lru_lock;
+#endif
 	struct zs_pool *mem_pool;
 	struct zcomp *comps[ZRAM_MAX_COMPS];
 	struct zcomp_params params[ZRAM_MAX_COMPS];
@@ -189,6 +199,12 @@ struct zram {
 	u16 *refcount_table;
 	atomic_t nr_prefetch;
 	atomic_t nr_active_ctx;
+	atomic_t nr_reads;		/* reads that still use the table */
+#endif
+#ifdef CONFIG_ZRAM_LRU_WRITEBACK
+	struct task_struct *wbd;
+	wait_queue_head_t wbd_wait;
+	bool wbd_running;
 #endif
 #ifdef CONFIG_ZRAM_PERF_STAT
 	bool perf_stat_enabled;

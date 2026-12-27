@@ -158,7 +158,7 @@ static int madvise_walk_vmas(struct zram *zram, struct mm_struct *mm,
 			tmp = end;
 
 		/* Here vma->vm_start <= start < tmp <= (end|vma->vm_end). */
-		error = zram_madvise(zram, vma, list, start, end);
+		error = zram_madvise(zram, vma, list, start, tmp);
 		prev = vma;
 		if (error)
 			return error;
@@ -240,7 +240,7 @@ static void zram_process_madvise(void *data, int pidfd,
 	struct iov_iter iter;
 	struct task_struct *task;
 	struct mm_struct *mm;
-	size_t total_len;
+	size_t total_len = 0;
 	ssize_t err;
 	unsigned int f_flags;
 	LIST_HEAD(list);
@@ -252,9 +252,20 @@ static void zram_process_madvise(void *data, int pidfd,
 	if (arg != MADV_WRITEBACK && arg != MADV_PREFETCH)
 		return;
 
+	/* the handler can't be taken away again when the device is reset */
+	if (!zram->backing_dev) {
+		if (!willneed) {
+			*bypass = true;
+			*ret = -EINVAL;
+		}
+		return;
+	}
+
 	err = import_iovec(ITER_DEST, vec, vlen, ARRAY_SIZE(iovstack), &iov, &iter);
-	if (err < 0)
-		goto out;
+	if (err < 0) {
+		iov = NULL;
+		goto free_iov;
+	}
 
 	task = __pidfd_get_task(pidfd, &f_flags);
 	if (IS_ERR(task)) {
@@ -296,11 +307,15 @@ release_task:
 	put_task_struct(task);
 free_iov:
 	kfree(iov);
-out:
 	if (willneed)
 		return;
-	if (arg == MADV_WRITEBACK)
-		err = zram_writeback_list(zram, &list);
+	/* what was gathered before an error is written all the same */
+	if (arg == MADV_WRITEBACK) {
+		int wb_err = zram_writeback_list(zram, &list);
+
+		if (wb_err || total_len)
+			err = wb_err;
+	}
 	*bypass = true;
 	*ret = err < 0 ? err : (total_len - iov_iter_count(&iter));
 }
@@ -328,14 +343,20 @@ static void zram_madvise_pageout_bypass(void *data,
 
 void init_zram_madvise(struct zram *zram)
 {
+	static bool registered;
+
 	register_trace_android_vh_madvise_pageout_return_error(
 			zram_madvise_pageout_return_error, NULL);
 	register_trace_android_vh_process_madvise_return_error(
 			zram_process_madvise_return_error, NULL);
 	register_trace_android_vh_madvise_pageout_bypass(
 			zram_madvise_pageout_bypass, NULL);
-	register_trace_android_rvh_process_madvise_bypass(
-			zram_process_madvise, zram);
+	/* a restricted hook stays for good, so it is taken only once */
+	if (!registered) {
+		register_trace_android_rvh_process_madvise_bypass(
+				zram_process_madvise, zram);
+		registered = true;
+	}
 }
 
 void exit_zram_madvise(void)

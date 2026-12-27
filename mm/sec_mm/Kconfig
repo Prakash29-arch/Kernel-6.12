@@ -1,26 +1,23 @@
 menu "SEC Memory Management Options"
 
 config SEC_MM
-	tristate "Enable SEC MM"
+	bool "Enable SEC MM"
 	depends on ANDROID_VENDOR_HOOKS
-	default m
-	help
-	  SEC memory management module.
-	  With this feature enabled, system memory status and process lists
-	  are printed in kernel log when the device goes low on file cache or
-	  kernel panic events.
-          This also supports tuning mm params via vendor hook.
-
-config SEC_MM_DUMP_DMABUF_TASKS
-	bool "Support for printing dmabuf usage information"
-	depends on SEC_MM
-	depends on !DMABUF_HEAPS_SAMSUNG_SYSTEM
 	default y
 	help
-	  Print dmabuf usage information.
+	  SEC memory management module
+
+config SEC_MM_LOWFILE_DETECT
+	bool "Log a memory dump when file pages run low"
+	depends on SEC_MM
+	default n
+	help
+	  Registers a shrinker whose count callback runs on every reclaim pass
+	  just to print debug output. Off by default.
 
 config SEC_MM_CUSTOMIZE_ZONE_PAGESET
 	bool "use custom pcp policy"
+	depends on SEC_MM
 	default y
 	help
 	  With this feature enabled, pcp batch/high will follow kernel v5.10
@@ -28,6 +25,7 @@ config SEC_MM_CUSTOMIZE_ZONE_PAGESET
 
 config MMAP_READAROUND_LIMIT
 	int "Limit mmap readaround upperbound"
+	depends on SEC_MM
 	default 16
 	help
 	  Inappropriate mmap readaround size can hurt device performance

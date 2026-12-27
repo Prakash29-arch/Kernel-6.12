@@ -5300,7 +5300,7 @@ unlock:
 }
 
 static unsigned long fault_around_pages __read_mostly =
-	65536 >> PAGE_SHIFT;
+	(IS_ENABLED(CONFIG_FAULT_AROUND_4KB) ? PAGE_SIZE : 65536) >> PAGE_SHIFT;
 
 static int __init early_fault_around_bytes_param(char *buf)
 {

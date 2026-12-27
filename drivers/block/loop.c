@@ -33,6 +33,7 @@
 #include <linux/sched/mm.h>
 #include <linux/statfs.h>
 #include <linux/uaccess.h>
+#include "loop_backing.h"
 #include <linux/loop.h>
 
 #define LOOP_IDLE_WORKER_TIMEOUT (60 * HZ)
@@ -562,6 +563,19 @@ out_putf:
 	dev_set_uevent_suppress(disk_to_dev(lo->lo_disk), 0);
 	goto done;
 }
+
+/* The A13's zram preallocates its writeback space in the file behind the loop */
+struct file *loop_backing_file(struct block_device *bdev)
+{
+	struct loop_device *lo;
+
+	if (!bdev || bdev->bd_disk->major != LOOP_MAJOR)
+		return NULL;
+
+	lo = bdev->bd_disk->private_data;
+	return lo->lo_backing_file;
+}
+EXPORT_SYMBOL_GPL(loop_backing_file);
 
 /* loop sysfs attributes */
 

@@ -1,13 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0
 config VENDOR_ZRAM
-	tristate "Compressed RAM block device support"
-	depends on BLOCK && SYSFS && MMU && ZSMALLOC
-	depends on (LZ4_COMPRESS && LZ4_DECOMPRESS) || \
-		   (LZ4HC_COMPRESS && LZ4_DECOMPRESS) || \
-		   (ZSTD_COMPRESS && ZSTD_DECOMPRESS) || \
-		   (ZLIB_DEFLATE && ZLIB_INFLATE) || \
-		   (842_COMPRESS && 842_DECOMPRESS) || \
-		   (LZO_COMPRESS && LZO_DECOMPRESS)
+	bool "Compressed RAM block device as in the Galaxy A18"
+	depends on BLOCK && SYSFS && MMU
+	select ZSMALLOC
+	depends on !ZRAM && !ZRAM_A13
 	help
 	  Creates virtual block devices called /dev/zramX (X = 0, 1, ...).
 	  Pages written to these disks are compressed and stored in memory
@@ -19,35 +15,35 @@ config VENDOR_ZRAM
 
 	  See Documentation/admin-guide/blockdev/zram.rst for more information.
 
-config VENDOR_ZRAM_BACKEND_APC
-	bool "apc compression support"
-	depends on APC && VENDOR_ZRAM_MULTI_COMP
-	default n
-	help
-	  Support memory compression HW IP APC as zram backend compressor.
-	  With this feature enabled, zram will use APC as its default compressor
-	  and work as asynchronous swap device. Default y, if APC driver is
-	  supported.
-
 config VENDOR_ZRAM_BACKEND_LZ4
 	bool "lz4 compression support"
-	depends on LZ4_COMPRESS && LZ4_DECOMPRESS
+	depends on VENDOR_ZRAM
+	select LZ4_COMPRESS
+	select LZ4_DECOMPRESS
 
 config VENDOR_ZRAM_BACKEND_LZ4HC
 	bool "lz4hc compression support"
-	depends on LZ4HC_COMPRESS && LZ4_DECOMPRESS
+	depends on VENDOR_ZRAM
+	select LZ4HC_COMPRESS
+	select LZ4_DECOMPRESS
 
 config VENDOR_ZRAM_BACKEND_ZSTD
 	bool "zstd compression support"
-	depends on ZSTD_COMPRESS && ZSTD_DECOMPRESS
+	depends on VENDOR_ZRAM
+	select ZSTD_COMPRESS
+	select ZSTD_DECOMPRESS
 
 config VENDOR_ZRAM_BACKEND_DEFLATE
 	bool "deflate compression support"
-	depends on ZLIB_DEFLATE && ZLIB_INFLATE
+	depends on VENDOR_ZRAM
+	select ZLIB_DEFLATE
+	select ZLIB_INFLATE
 
 config VENDOR_ZRAM_BACKEND_842
 	bool "842 compression support"
-	depends on 842_COMPRESS && 842_DECOMPRESS
+	depends on VENDOR_ZRAM
+	select 842_COMPRESS
+	select 842_DECOMPRESS
 
 config VENDOR_ZRAM_BACKEND_FORCE_LZO
 	depends on VENDOR_ZRAM
@@ -57,7 +53,9 @@ config VENDOR_ZRAM_BACKEND_FORCE_LZO
 
 config VENDOR_ZRAM_BACKEND_LZO
 	bool "lzo and lzo-rle compression support" if !VENDOR_ZRAM_BACKEND_FORCE_LZO
-	depends on LZO_COMPRESS && LZO_DECOMPRESS
+	depends on VENDOR_ZRAM
+	select LZO_COMPRESS
+	select LZO_DECOMPRESS
 	default VENDOR_ZRAM_BACKEND_FORCE_LZO
 
 choice
@@ -164,14 +162,16 @@ config ZRAM_PERF_STAT
 	  With this feature, read/write performance of RAM Plus will
 	  be shown via /sys/block/zram0/perf_stat.
 
-config ZRAM_VLU
-        bool
-        depends on ZRAM_EXT && VLU
-        default n
-        help
-          This feature allows RAM Plus to operate with Virutal LU driver.
+config ZRAM_LRU_WRITEBACK
+	bool
+	depends on ZRAM_EXT
+	default y
+	help
+	  The A18 writes back what Android asks for with process_madvise().
+	  The A13's One UI leaves that switched off and relies on the driver
+	  of its own kernel, which writes the oldest pages back by itself.
 
-config ZRAM_VLU_DISCARD
-        bool
-        depends on ZRAM_VLU
-        default n
+config ZRAM_LRU_WRITEBACK_LIMIT
+	int "Pages that one writeback run moves at most"
+	default 5120
+	depends on ZRAM_LRU_WRITEBACK

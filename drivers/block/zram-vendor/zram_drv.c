@@ -1260,8 +1260,12 @@ static bool zram_meta_alloc(struct zram *zram, u64 disksize)
 	if (!huge_class_size)
 		huge_class_size = zs_huge_class_size(zram->mem_pool);
 
-	for (index = 0; index < num_pages; index++)
+	for (index = 0; index < num_pages; index++) {
 		spin_lock_init(&zram->table[index].lock);
+#ifdef CONFIG_ZRAM_LRU_WRITEBACK
+		INIT_LIST_HEAD(&zram->table[index].lru);
+#endif
+	}
 	return true;
 }
 
@@ -1279,6 +1283,8 @@ void zram_free_page(struct zram *zram, size_t index)
 #endif
 	if (zram_test_flag(zram, index, ZRAM_IDLE))
 		zram_clear_flag(zram, index, ZRAM_IDLE);
+
+	zram_lru_del(zram, index);
 
 	if (zram_test_flag(zram, index, ZRAM_HUGE)) {
 		zram_clear_flag(zram, index, ZRAM_HUGE);
@@ -1557,11 +1563,14 @@ out:
 	}  else {
 		zram_set_handle(zram, index, handle);
 		zram_set_obj_size(zram, index, comp_len);
+		zram_lru_add(zram, index, page, false);
 	}
 	zram_slot_unlock(zram, index);
 
 	/* Update stats */
 	atomic64_inc(&zram->stats.pages_stored);
+	if (!flags)
+		zram_lru_wakeup(zram);
 	return ret;
 }
 
@@ -1745,6 +1754,7 @@ static int zram_recompress(struct zram *zram, u32 index, struct page *page,
 	zram_set_handle(zram, index, handle_new);
 	zram_set_obj_size(zram, index, comp_len_new);
 	zram_set_priority(zram, index, prio);
+	zram_lru_add(zram, index, NULL, true);
 
 	atomic64_add(comp_len_new, &zram->stats.compr_data_size);
 	atomic64_inc(&zram->stats.pages_stored);
@@ -2256,6 +2266,9 @@ static void zram_reset_device(struct zram *zram)
 {
 	down_write(&zram->init_lock);
 
+	/* the threads use the table */
+	stop_zram_ext(zram);
+
 	zram->limit_pages = 0;
 
 	set_capacity_and_notify(zram->disk, 0);
@@ -2508,6 +2521,11 @@ static int zram_add(void)
 	device_id = ret;
 
 	init_rwsem(&zram->init_lock);
+#ifdef CONFIG_ZRAM_LRU_WRITEBACK
+	INIT_LIST_HEAD(&zram->lru_list);
+	spin_lock_init(&zram->lru_lock);
+	init_waitqueue_head(&zram->wbd_wait);
+#endif
 #ifdef CONFIG_VENDOR_ZRAM_WRITEBACK
 	spin_lock_init(&zram->wb_limit_lock);
 #endif

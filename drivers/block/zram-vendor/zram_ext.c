@@ -12,7 +12,6 @@
 #include <linux/freezer.h>
 #include <linux/highmem.h>
 #include <linux/kernel.h>
-#include <linux/loop.h>
 #include <linux/statfs.h>
 #include <linux/sec_mm.h>
 #include <linux/swap.h>
@@ -20,6 +19,7 @@
 #include <uapi/linux/falloc.h>
 #include <trace/hooks/mm.h>
 
+#include "../loop_backing.h"
 #include "zram_ext.h"
 #include "zram_vlu.h"
 
@@ -72,6 +72,8 @@ static ssize_t perf_stat_show(struct device *dev,
 		return ret;
 
 	for (i = 0; i < NR_IO_TYPES; i++) {
+		if (!atomic64_read(&zram->stats.perf_stat[i].time))
+			continue;
 		cnt = atomic64_read(&zram->stats.perf_stat[i].cnt);
 		time = atomic64_read(&zram->stats.perf_stat[i].time);
 		tp = cnt * NSEC_PER_SEC * PAGE_SIZE / 1024 / 1024 / time;
@@ -384,6 +386,7 @@ retry:
 	zram_set_element(zram, index, handle);
 	zram_set_obj_size(zram, index, size);
 	zram_set_priority(zram, index, prio);
+	zram_lru_add(zram, index, NULL, false);
 	if (size == PAGE_SIZE) {
 		zram_set_flag(zram, index, ZRAM_HUGE);
 		atomic64_inc(&zram->stats.huge_pages);
@@ -458,6 +461,7 @@ static void zram_read_done_work(struct work_struct *work)
 	zram_free_read_work(zram, chunk_idx);
 	unpin_chunk_bdev(zram, chunk_idx);
 	bio_put(bio);
+	atomic_dec(&zram->nr_reads);
 }
 
 static void zram_read_end_io(struct bio *bio)
@@ -533,6 +537,7 @@ static bool zram_read_from_bdev(struct zram *zram, struct page *page,
 	spin_lock_irqsave(&zram->read_state_lock, flags);
 	zram->read_state[blk_to_chunk_idx(blk_idx)].nr_waits = 1;
 	spin_unlock_irqrestore(&zram->read_state_lock, flags);
+	atomic_inc(&zram->nr_reads);
 	submit_bio(bio);
 
 	return true;
@@ -637,9 +642,9 @@ static int zram_prefetchd(void *data)
 	return 0;
 }
 
-static bool zram_wb_available(struct zram *zram)
+bool zram_wb_available(struct zram *zram)
 {
-	struct loop_device *lo;
+	struct file *file;
 	struct inode *inode;
 	struct dentry *root;
 	struct kstatfs statbuf;
@@ -664,11 +669,11 @@ static bool zram_wb_available(struct zram *zram)
 	if (zram_vlu_is_configured(zram))
 		return zram_vlu_is_expandable(zram, SZ_1G);
 
-	lo = zram->bdev->bd_disk->private_data;
-	if (!lo || !lo->lo_backing_file)
+	file = loop_backing_file(zram->bdev);
+	if (!file)
 		return false;
 
-	inode = lo->lo_backing_file->f_mapping->host;
+	inode = file->f_mapping->host;
 	root = inode->i_sb->s_root;
 	if (!root->d_sb->s_op->statfs)
 		return false;
@@ -699,12 +704,16 @@ static void fallocate_block(struct zram *zram, unsigned long blk_idx)
 	mutex_lock(&zram->falloc_lock);
 	/* check 2MB block bitmap. if unset, fallocate 2MB block at once */
 	if (!test_and_set_bit(blk_idx / NR_FALLOC_PAGES, zram->falloc_bitmap)) {
-		struct loop_device *lo = bdev->bd_disk->private_data;
-		struct file *file = lo->lo_backing_file;
+		struct file *file = loop_backing_file(bdev);
 		loff_t pos = (blk_idx & FALLOC_ALIGN_MASK) << PAGE_SHIFT;
 		loff_t len = NR_FALLOC_PAGES << PAGE_SHIFT;
 		int mode = FALLOC_FL_KEEP_SIZE;
 		int ret;
+
+		if (!file || !file->f_op->fallocate) {
+			mutex_unlock(&zram->falloc_lock);
+			return;
+		}
 
 		file_start_write(file);
 		ret = file->f_op->fallocate(file, mode, pos, len);
@@ -968,8 +977,14 @@ static int zram_writeback_page(struct zram *zram, struct zram_wb_buffer *buf,
 	int i;
 	int ret = 0;
 
+	zw = kvzalloc(sizeof(struct zram_wb_work), GFP_KERNEL);
+	if (!zw) {
+		ret = -ENOMEM;
+		goto err;
+	}
 	chunk_idx = alloc_chunk_bdev(zram);
 	if (!chunk_idx) {
+		kvfree(zw);
 		ret = -ENOMEM;
 		goto err;
 	}
@@ -979,6 +994,7 @@ static int zram_writeback_page(struct zram *zram, struct zram_wb_buffer *buf,
 		if (ret < 0) {
 			clear_bit(chunk_idx, zram->chunk_bitmap);
 			atomic64_sub(NR_ZWBS, &zram->stats.bd_count);
+			kvfree(zw);
 			goto err;
 		}
 	} else {
@@ -987,7 +1003,6 @@ static int zram_writeback_page(struct zram *zram, struct zram_wb_buffer *buf,
 	}
 
 	bio = bio_alloc(zram->bdev, NR_ZWBS, REQ_OP_WRITE, GFP_KERNEL);
-	zw = kvzalloc(sizeof(struct zram_wb_work), GFP_KERNEL);
 	zw->zram = zram;
 	zw->bio = bio;
 	zw->handle = blk_idx;
@@ -1080,7 +1095,13 @@ int zram_writeback_list(struct zram *zram, struct list_head *list)
 				zram_slot_unlock(zram, index);
 				continue;
 			}
-			zram_writeback_index(zram, &buf, index, &wq, &refcount);
+			if (!zram_writeback_index(zram, &buf, index, &wq, &refcount))
+				continue;
+			/* nobody else would ever take the mark off again */
+			zram_slot_lock(zram, index);
+			if (!zram_test_flag(zram, index, ZRAM_UNDER_WB))
+				zram_clear_flag(zram, index, ZRAM_IDLE);
+			zram_slot_unlock(zram, index);
 		}
 		list_del_init(&req->list);
 		kvfree(req);
@@ -1174,8 +1195,12 @@ void zram_request_writeback(struct zram *zram,
 	req = list_first_entry_or_null(list, struct zram_request, list);
 	if (!req || req->last == MAX_REQ_IDX) {
 		req = kvzalloc(sizeof(struct zram_request), GFP_NOIO);
-		if (!req)
+		if (!req) {
+			zram_slot_lock(zram, index);
+			zram_clear_flag(zram, index, ZRAM_IDLE);
+			zram_slot_unlock(zram, index);
 			return;
+		}
 		INIT_LIST_HEAD(&req->list);
 		list_add(&req->list, list);
 	}
@@ -1331,17 +1356,33 @@ static ssize_t bd_stat_store(struct device *dev,
 
 DEVICE_ATTR_RW(bd_stat);
 
-void deinit_zram_ext(struct zram *zram)
+/* after this nothing in the background uses the table any more */
+void stop_zram_ext(struct zram *zram)
+{
+	struct zram_request *req, *n;
+
+	zram_lru_stop(zram);
+
+	if (IS_ERR_OR_NULL(zram->prefetchd))
+		return;
+
+	kthread_stop(zram->prefetchd);
+	zram->prefetchd = NULL;
+	list_for_each_entry_safe(req, n, &zram->prefetch_list, list) {
+		list_del(&req->list);
+		kvfree(req);
+	}
+	atomic_set(&zram->nr_prefetch, 0);
+	while (atomic_read(&zram->nr_reads))
+		schedule_timeout_uninterruptible(1);
+}
+
+static void free_zram_ext(struct zram *zram)
 {
 	unsigned long flags;
 	u16 *refcount_table = zram->refcount_table;
 
-	zram_vlu_deinit(zram);
-
-	if (!IS_ERR_OR_NULL(zram->prefetchd)) {
-		kthread_stop(zram->prefetchd);
-		zram->prefetchd = NULL;
-	}
+	stop_zram_ext(zram);
 	if (zram->read_state) {
 		kvfree(zram->read_state);
 		zram->read_state = NULL;
@@ -1363,7 +1404,13 @@ void deinit_zram_ext(struct zram *zram)
 	spin_unlock_irqrestore(&zram->refcount_lock, flags);
 
 	kvfree(refcount_table);
+}
+
+void deinit_zram_ext(struct zram *zram)
+{
+	zram_vlu_deinit(zram);
 	exit_zram_madvise();
+	free_zram_ext(zram);
 }
 
 int init_zram_ext(struct zram *zram, unsigned long nr_pages, unsigned int size)
@@ -1399,13 +1446,15 @@ int init_zram_ext(struct zram *zram, unsigned long nr_pages, unsigned int size)
 			"%s_prefetchd", zram->disk->disk_name);
 	if (IS_ERR(zram->prefetchd))
 		goto out;
+	if (zram_lru_start(zram))
+		goto out;
 	zram->wb_limit_enable = true;
 	init_zram_madvise(zram);
 
 	zram_vlu_init(zram, size / NR_ZWBS);
 	return 0;
 out:
-	deinit_zram_ext(zram);
+	free_zram_ext(zram);
 	return -ENOMEM;
 }
 

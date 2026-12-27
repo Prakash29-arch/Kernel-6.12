@@ -97,19 +97,50 @@ void free_block_bdev(struct zram *zram, unsigned long handle);
 void zram_decomp_fail(struct zram *zram, u32 prio,
 		u32 index, int size, int ret, void *addr);
 void zram_error_count_store(struct zram *zram, int type);
+void stop_zram_ext(struct zram *zram);
 void deinit_zram_ext(struct zram *zram);
+bool zram_wb_available(struct zram *zram);
 int init_zram_ext(struct zram *zram, unsigned long nr_pages, unsigned int size);
 void zram_register_vendor_hooks(struct zram *zram);
 void zram_unregister_vendor_hooks(struct zram *zram);
 
 /* S.LSI & MTK */
-#include <linux/sec_debug.h>
 static inline bool force_upload_mode(void)
 {
-	return sec_debug_get_force_upload();
+	return false;
 }
 #else
 static inline void try_delete_from_swap_cache(struct folio *folio)
+{
+}
+static inline void stop_zram_ext(struct zram *zram)
+{
+}
+#endif
+
+/* zram_lru.c */
+#ifdef CONFIG_ZRAM_LRU_WRITEBACK
+void zram_lru_add(struct zram *zram, u32 index, struct page *page, bool oldest);
+void zram_lru_del(struct zram *zram, u32 index);
+void zram_lru_wakeup(struct zram *zram);
+int zram_lru_start(struct zram *zram);
+void zram_lru_stop(struct zram *zram);
+#else
+static inline void zram_lru_add(struct zram *zram, u32 index,
+				struct page *page, bool oldest)
+{
+}
+static inline void zram_lru_del(struct zram *zram, u32 index)
+{
+}
+static inline void zram_lru_wakeup(struct zram *zram)
+{
+}
+static inline int zram_lru_start(struct zram *zram)
+{
+	return 0;
+}
+static inline void zram_lru_stop(struct zram *zram)
 {
 }
 #endif
