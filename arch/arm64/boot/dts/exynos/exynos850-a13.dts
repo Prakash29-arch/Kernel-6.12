@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: GPL-2.0
+// SPDX-FileCopyrightText: The LineageOS Project
+/*
+ * Samsung Galaxy A13 4G (SM-A135F), Exynos 850 / S5E3830, Linux 6.12
+ *
+ * The A13 bootloader applies the overlay in the dtbo partition to this tree.
+ * That overlay is written for Samsung's vendor device tree, so the vendor tree
+ * is kept whole and stays the overlay's target: every label and path it uses
+ * still exists, and the dtbo partition does not have to change. The drivers
+ * are Samsung's own, so there are no nodes for the generic Exynos850 drivers:
+ * two drivers on one clock or timer block work against each other.
+ *
+ * s5e3830.dtsi is Samsung's tree without a change. Everything that is different
+ * on this kernel is in this file. Board values come from Samsung's 4.19 source
+ * for the A13.
+ */
+
+/dts-v1/;
+
+#include "s5e3830.dtsi"
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
+/ {
+	model = "Samsung Galaxy A13 (SM-A135F)";
+	compatible = "samsung,armv8", "samsung,exynos3830", "samsung,exynos850";
+
+	chosen {
+		/*
+		 * Replaces the vendor arguments: "s3c2410_wdt.tmr_atboot=1"
+		 * would start a watchdog that nothing feeds yet, and
+		 * "console=ram" belongs to the 5.10 debug-snapshot driver. The
+		 * bootloader adds its own arguments, and all of these come after
+		 * CONFIG_CMDLINE, so a loglevel= from there wins over ours.
+		 */
+		bootargs = "clocksource=arch_sys_counter printk.devkmsg=on memblock_memsize=procfs";
+	};
+
+	/*
+	 * The bus numbers of 5.10, where the modules were loaded in this order.
+	 * The SELinux policy on /vendor names the power chip's files by them.
+	 */
+	aliases {
+		i2c7 = "/hsi2c@138A0000";
+		i2c8 = "/hsi2c@138B0000";
+		i2c9 = "/hsi2c@138C0000";
+		i2c10 = "/acpm_mfd_bus@11A50000";
+	};
+
+	reserved-memory {
+		/*
+		 * The bootloader's picture. Same name as in the stock overlay, which
+		 * merges into it. The display driver gives this memory back after its
+		 * first own frame, so it must stay mapped.
+		 */
+		bootloader_fb {
+			reg = <0x0 0xfa000000 0xd00000>;
+		};
+
+		debug_snapshot {
+			log_kernel {
+				no-map;
+			};
+		};
+	};
+
+	/*
+	 * EL3 on the A13 takes PSCI targets as cluster << 8 | core. The vendor
+	 * tree has the MT-shifted form of the A14; the A13 overlay fixes that
+	 * too, but older overlays may not.
+	 */
+	cpus {
+		cpu@0000 {
+			reg = <0x0 0x0>;
+		};
+
+		cpu@0001 {
+			reg = <0x0 0x1>;
+		};
+
+		cpu@0002 {
+			reg = <0x0 0x2>;
+		};
+
+		cpu@0003 {
+			reg = <0x0 0x3>;
+		};
+
+		cpu@0004 {
+			reg = <0x0 0x100>;
+		};
+
+		cpu@0005 {
+			reg = <0x0 0x101>;
+		};
+
+		cpu@0006 {
+			reg = <0x0 0x102>;
+		};
+
+		cpu@0007 {
+			reg = <0x0 0x103>;
+		};
+	};
+
+	/*
+	 * Missing in the vendor tree. Without a group the IOMMU core drops the
+	 * sensor's link to the System MMU, which is what turns the camera power
+	 * domain on. Opening one of these two first then stops the kernel.
+	 */
+	is_sensor3@14400000 {
+		samsung,iommu-group = <0x8a>;
+	};
+
+	is_sensor4@14420000 {
+		samsung,iommu-group = <0x8a>;
+	};
+
+	/* the radio sits in the audio power domain */
+	fm@14AC0000 {
+		power-domains = <0x33>;
+	};
+
+	/*
+	 * Only Samsung's crash dump tool reads these. Leave out the ones that write
+	 * at every task switch, interrupt, timer and clock change.
+	 */
+	dpm {
+		feature {
+			event {
+				method = "suspend_log", "reg_log", "clk_log", "pmu_log",
+					 "regulator_log", "thermal_log", "acpm_log", "printk_log";
+			};
+		};
+	};
+
+	exynos-cpupm {
+		/*
+		 * EL3 needs psci-index 0x100 in the CPU_SUSPEND parameter for SICD,
+		 * so only PMUCAL may arm it: no entry-allowed CPUs.
+		 */
+		sicd {
+			entry-allowed = "";
+		};
+	};
+
+	/* Samsung's own names, as in the vendor tree */
+	pinctrl@11850000 {
+		compatible = "samsung,s5e3830-pinctrl";
+
+		wakeup-interrupt-controller {
+			compatible = "samsung,exynos7-wakeup-eint";
+		};
+	};
+
+	pinctrl@11c30000 {
+		compatible = "samsung,s5e3830-pinctrl";
+
+		/* missing in the vendor tree */
+		gpm7 {
+			gpio-controller;
+			#gpio-cells = <2>;
+			interrupt-controller;
+			#interrupt-cells = <3>;
+			interrupt-parent = <0x01>;
+			interrupts = <GIC_SPI 46 IRQ_TYPE_LEVEL_HIGH>;
+		};
+
+		wakeup-interrupt-controller {
+			compatible = "samsung,exynos7-wakeup-eint";
+		};
+	};
+
+	pinctrl@12070000 {
+		compatible = "samsung,s5e3830-pinctrl";
+	};
+
+	pinctrl@13430000 {
+		compatible = "samsung,s5e3830-pinctrl";
+	};
+
+	pinctrl@139b0000 {
+		compatible = "samsung,s5e3830-pinctrl";
+	};
+
+	pinctrl@14a60000 {
+		compatible = "samsung,s5e3830-pinctrl";
+	};
+};
+
+&{/interrupt-controller@12a00000} {
+	compatible = "arm,gic-400", "arm,cortex-a15-gic";
+	reg = <0x0 0x12a01000 0x1000>,
+	      <0x0 0x12a02000 0x2000>,
+	      <0x0 0x12a04000 0x2000>,
+	      <0x0 0x12a06000 0x2000>;
+};

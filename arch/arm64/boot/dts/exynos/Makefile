@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0
+DTC_FLAGS_exynos850-a13 := -@
+
 subdir-y += google
 
 dtb-$(CONFIG_ARCH_EXYNOS) += \
+	exynos850-a13.dtb		\
 	exynos5433-tm2.dtb		\
 	exynos5433-tm2e.dtb		\
 	exynos7-espresso.dtb		\
