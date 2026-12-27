@@ -19,6 +19,7 @@
 #include "../../../sensormanager/shub_sensor.h"
 #include "../../../utility/shub_utility.h"
 
+#include <linux/of.h>
 #include <linux/device.h>
 #include <linux/of_gpio.h>
 

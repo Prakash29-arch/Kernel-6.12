@@ -21,6 +21,7 @@
 #include "../utility/shub_file_manager.h"
 #include "../others/shub_panel.h"
 #include "light.h"
+#include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <linux/slab.h>
 

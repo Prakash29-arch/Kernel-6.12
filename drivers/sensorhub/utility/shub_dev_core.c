@@ -25,7 +25,7 @@ int sensor_device_create(struct device **pdev, void *drvdata, char *name)
 	struct device* dev;
 
 	if (!sensors_class) {
-		sensors_class = class_create(THIS_MODULE, "sensors");
+		sensors_class = class_create("sensors");
 		if (IS_ERR(sensors_class)) {
 			return PTR_ERR(sensors_class);
 		}

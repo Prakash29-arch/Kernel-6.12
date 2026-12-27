@@ -14,6 +14,8 @@
  * General Public License for more details.
  *
  */
+#include <linux/of.h>
+#include <linux/vmalloc.h>
 #include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/gpio.h>
@@ -29,7 +31,7 @@
 #include <linux/uaccess.h>
 #include <linux/io.h>
 #include <linux/pm_wakeup.h>
-#include <asm/unaligned.h>
+#include <linux/unaligned.h>
 #include <linux/regulator/consumer.h>
 #include <linux/sec_class.h>
 #include <linux/pinctrl/consumer.h>
@@ -46,7 +48,7 @@
 #endif
 
 #ifdef CONFIG_OF
-#include <linux/of_gpio.h>
+#include <linux/of_gpio_legacy.h>
 #endif
 
 #ifndef CONFIG_SAMSUNG_PRODUCT_SHIP
@@ -3957,8 +3959,7 @@ static void a96t396_init_work_func(struct work_struct *work)
 #endif
 #endif
 
-static int a96t396_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+static int a96t396_probe(struct i2c_client *client)
 {
 	struct a96t396_data *data;
 	struct input_dev *input_dev;

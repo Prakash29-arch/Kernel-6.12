@@ -11,7 +11,7 @@ struct notifier_block chub_dump_nb;
 
 static atomic_t chub_state;
 
-extern int contexthub_reset_call(void);
+extern int contexthub_reset_call(bool force_load);
 extern int contexthub_poweron_call(void);
 extern int contexthub_ipc_write_call(uint8_t *tx, int length, int timeout);
 extern void get_chub_current_sram_dump(void);
@@ -109,7 +109,7 @@ int sensorhub_reset(void)
 	if (atomic_read(&chub_state) == CHUB_FW_ST_INVAL) { /* chub is no power status*/
 		ret = contexthub_poweron_call();
 	} else
-		ret = contexthub_reset_call();
+		ret = contexthub_reset_call(false);
 	return ret;
 }
 

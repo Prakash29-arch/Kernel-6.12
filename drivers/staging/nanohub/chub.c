@@ -19,10 +19,12 @@
 #include <soc/samsung/exynos-itmon.h>
 #endif
 
+#include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/soc/samsung/exynos-pmu.h>
 
 #include <linux/interrupt.h>
-//#include <linux/panic_notifier.h>
+#include <linux/panic_notifier.h>
 #include <linux/kernel.h>
 
 #include "chub.h"
@@ -383,8 +385,8 @@ static int contexthub_dt_disable_irq(struct platform_device *pdev,
 	of_property_read_u32(node, "chub-irq-pin-len", &chub->irq.irq_pin_len);
 	if (chub->irq.irq_pin_len) {
 		if (chub->irq.irq_pin_len > ARRAY_SIZE(chub->irq.irq_pins)) {
-			dev_err(&pdev->dev, "failed to get irq pin length %d, %d\n",
-				chub->irq.irq_pin_len, sizeof(chub->irq.irq_pins));
+			dev_err(&pdev->dev, "failed to get irq pin length %d, %zu\n",
+				chub->irq.irq_pin_len, ARRAY_SIZE(chub->irq.irq_pins));
 			chub->irq.irq_pin_len = 0;
 			return -EINVAL;
 		}
@@ -874,13 +876,12 @@ static int contexthub_ipc_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int contexthub_ipc_remove(struct platform_device *pdev)
+static void contexthub_ipc_remove(struct platform_device *pdev)
 {
 	struct contexthub_ipc_info *chub = platform_get_drvdata(pdev);
 
 	kthread_stop(chub->log.log_kthread);
 	chub_wake_lock_destroy(chub->ws_reset);
-	return 0;
 }
 
 

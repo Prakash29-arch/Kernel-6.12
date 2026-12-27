@@ -13,6 +13,7 @@
  *
  */
 
+#include <linux/of.h>
 #include <linux/delay.h>
 #include <linux/of_gpio.h>
 #include <linux/slab.h>

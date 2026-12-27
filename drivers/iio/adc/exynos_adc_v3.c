@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- *  exynos_adc.c - Support for ADC in EXYNOS SoCs
+ *  exynos_adc_v3.c - Support for ADC in EXYNOS SoCs
+ *  (exynos_adc.c of the Galaxy A13 5.10 kernel, with the shared ADC v3)
  *
  *  8 ~ 10 channel, 10/12-bit ADC
  *
@@ -22,13 +23,13 @@
 #include <linux/regulator/consumer.h>
 #include <linux/of_platform.h>
 #include <linux/err.h>
-#include <linux/input.h>
 
 #include <linux/iio/iio.h>
 #include <linux/iio/machine.h>
 #include <linux/iio/driver.h>
 #include <linux/mfd/syscon.h>
 #include <linux/regmap.h>
+#include <soc/samsung/exynos-cpupm.h>
 
 
 /* Semaphore for peterson algorithm  */
@@ -135,15 +136,12 @@
 struct exynos_adc {
 	struct exynos_adc_data	*data;
 	struct device		*dev;
-	struct input_dev	*input;
 	void __iomem		*regs;
 	void __iomem		*cmgp_sysreg;
 	struct regmap		*pmu_map;
 	struct clk		*clk;
 	struct clk		*sclk;
 	unsigned int		irq;
-	unsigned int		tsirq;
-	unsigned int		delay;
 	struct regulator	*vdd;
 	bool 			needs_adc_phy;
 
@@ -152,6 +150,7 @@ struct exynos_adc {
 	u32			value;
 	unsigned int            version;
 	int			idle_ip_index;
+	struct mutex		lock;	/* one conversion at a time */
 };
 
 struct exynos_adc_data {
@@ -228,7 +227,7 @@ static int exynos_adc_enable_clk(struct exynos_adc *info)
 }
 static void exynos_adc_update_ip_idle_status(struct exynos_adc *info, int idle)
 {
-#ifdef CONFIG_EXYNOS_CPUPM
+#if 0 /* CONFIG_EXYNOS_CPUPM is a module in 5.10, so this is left out there */
 	exynos_update_ip_idle_status(info->idle_ip_index, idle);
 #endif
 }
@@ -252,7 +251,7 @@ static int exynos_adc_enable_access(struct exynos_adc *info)
 
 	ret = exynos_adc_enable_clk(info);
 	if (ret)
-		goto err_unprepare_clk;;
+		goto err_unprepare_clk;
 
 	return 0;
 
@@ -293,7 +292,6 @@ static void exynos_adc_v1_init_hw(struct exynos_adc *info)
 	writel(con1, ADC_V1_CON(info->regs));
 
 	/* set touchscreen delay */
-	writel(info->delay, ADC_V1_DLY(info->regs));
 }
 
 static void exynos_adc_v1_exit_hw(struct exynos_adc *info)
@@ -671,6 +669,12 @@ static int exynos_read_raw(struct iio_dev *indio_dev,
 	unsigned long timeout, sysreg_timeout = 0;
 	int ret;
 
+	if (mask != IIO_CHAN_INFO_RAW)
+		return -EINVAL;
+
+	mutex_lock(&info->lock);
+
+	/* critical section start */
 	if (info->cmgp_sysreg) {
 		__raw_writel(true, info->cmgp_sysreg + AP_FLAG_OFFSET);
 		__raw_writel(CHUB_TURN,	info->cmgp_sysreg + INIT_TURN_OFFSET);
@@ -683,20 +687,16 @@ static int exynos_read_raw(struct iio_dev *indio_dev,
 		}
 		if (sysreg_timeout >= 100) {
 			dev_err(&indio_dev->dev, "Time out! Adc is currently being used by CHUB.\n");
-			return -ETIMEDOUT;
+			ret = -ETIMEDOUT;
+			goto err_release;
 		}
 	}
 
-	/* critical section start */
-	if (mask != IIO_CHAN_INFO_RAW)
-		return -EINVAL;
-
-	mutex_lock(&indio_dev->mlock);
 	reinit_completion(&info->completion);
 
 	ret = exynos_adc_enable_access(info);
 	if (ret)
-		goto err_unlock;
+		goto err_release;
 
 	enable_irq(info->irq);
 	if (info->data->init_hw)
@@ -722,117 +722,15 @@ static int exynos_read_raw(struct iio_dev *indio_dev,
 
 	disable_irq(info->irq);
 	exynos_adc_disable_access(info);
-err_unlock:
-	mutex_unlock(&indio_dev->mlock);
-
-
+err_release:
 	/* critical section end */
 	if (info->cmgp_sysreg)
 		__raw_writel(false, info->cmgp_sysreg + AP_FLAG_OFFSET);
+	mutex_unlock(&info->lock);
 
 	return ret;
 }
 
-#ifdef ADC_TS
-static int exynos_read_s3c64xx_ts(struct iio_dev *indio_dev, int *x, int *y)
-{
-	struct exynos_adc *info = iio_priv(indio_dev);
-	unsigned long timeout;
-	int ret;
-
-	mutex_lock(&indio_dev->mlock);
-	info->read_ts = true;
-
-	reinit_completion(&info->completion);
-
-	writel(ADC_S3C2410_TSC_PULL_UP_DISABLE | ADC_TSC_AUTOPST,
-	       ADC_V1_TSC(info->regs));
-
-	/* Select the ts channel to be used and Trigger conversion */
-	info->data->start_conv(info, ADC_S3C2410_MUX_TS);
-
-	timeout = wait_for_completion_timeout(&info->completion,
-					      EXYNOS_ADC_TIMEOUT);
-	if (timeout == 0) {
-		dev_warn(&indio_dev->dev, "Conversion timed out! Resetting\n");
-		if (info->data->init_hw)
-			info->data->init_hw(info);
-		ret = -ETIMEDOUT;
-	} else {
-		*x = info->ts_x;
-		*y = info->ts_y;
-		ret = 0;
-	}
-
-	info->read_ts = false;
-	mutex_unlock(&indio_dev->mlock);
-
-	return ret;
-}
-
-static irqreturn_t exynos_adc_isr(int irq, void *dev_id)
-{
-	struct exynos_adc *info = dev_id;
-	u32 mask = info->data->mask;
-
-	/* Read value */
-	if (info->read_ts) {
-		info->ts_x = readl(ADC_V1_DATX(info->regs));
-		info->ts_y = readl(ADC_V1_DATY(info->regs));
-		writel(ADC_TSC_WAIT4INT | ADC_S3C2443_TSC_UD_SEN, ADC_V1_TSC(info->regs));
-	} else {
-		info->value = readl(ADC_V1_DATX(info->regs)) & mask;
-	}
-
-	/* clear irq */
-	if (info->data->clear_irq)
-		info->data->clear_irq(info);
-
-	complete(&info->completion);
-
-	return IRQ_HANDLED;
-}
-
-/*
- * Here we (ab)use a threaded interrupt handler to stay running
- * for as long as the touchscreen remains pressed, we report
- * a new event with the latest data and then sleep until the
- * next timer tick. This mirrors the behavior of the old
- * driver, with much less code.
- */
-static irqreturn_t exynos_ts_isr(int irq, void *dev_id)
-{
-	struct exynos_adc *info = dev_id;
-	struct iio_dev *dev = dev_get_drvdata(info->dev);
-	u32 x, y;
-	bool pressed;
-	int ret;
-
-	while (info->input->users) {
-		ret = exynos_read_s3c64xx_ts(dev, &x, &y);
-		if (ret == -ETIMEDOUT)
-			break;
-
-		pressed = x & y & ADC_DATX_PRESSED;
-		if (!pressed) {
-			input_report_key(info->input, BTN_TOUCH, 0);
-			input_sync(info->input);
-			break;
-		}
-
-		input_report_abs(info->input, ABS_X, x & ADC_DATX_MASK);
-		input_report_abs(info->input, ABS_Y, y & ADC_DATY_MASK);
-		input_report_key(info->input, BTN_TOUCH, 1);
-		input_sync(info->input);
-
-		usleep_range(1000, 1100);
-	};
-
-	writel(0, ADC_V1_CLRINTPNDNUP(info->regs));
-
-	return IRQ_HANDLED;
-}
-#endif
 
 static int exynos_adc_reg_access(struct iio_dev *indio_dev,
 			      unsigned reg, unsigned writeval,
@@ -844,7 +742,7 @@ static int exynos_adc_reg_access(struct iio_dev *indio_dev,
 	if (readval == NULL)
 		return -EINVAL;
 
-	mutex_lock(&indio_dev->mlock);
+	mutex_lock(&info->lock);
 	ret = exynos_adc_enable_access(info);
 	if (ret)
 		goto err_unlock;
@@ -853,9 +751,9 @@ static int exynos_adc_reg_access(struct iio_dev *indio_dev,
 
 	exynos_adc_disable_access(info);
 err_unlock:
-	mutex_unlock(&indio_dev->mlock);
+	mutex_unlock(&info->lock);
 
-	return 0;
+	return ret;
 }
 
 static const struct iio_info exynos_adc_iio_info = {
@@ -883,72 +781,6 @@ static const struct iio_chan_spec exynos_adc_iio_channels[] = {
 	ADC_CHANNEL(7, "adc7"),
 	ADC_CHANNEL(8, "adc8"),
 };
-
-static int exynos_adc_remove_devices(struct device *dev, void *c)
-{
-	struct platform_device *pdev = to_platform_device(dev);
-
-	platform_device_unregister(pdev);
-
-	return 0;
-}
-
-#ifdef ADC_TS
-static int exynos_adc_ts_open(struct input_dev *dev)
-{
-	struct exynos_adc *info = input_get_drvdata(dev);
-
-	enable_irq(info->tsirq);
-
-	return 0;
-}
-
-static void exynos_adc_ts_close(struct input_dev *dev)
-{
-	struct exynos_adc *info = input_get_drvdata(dev);
-
-	disable_irq(info->tsirq);
-}
-
-static int exynos_adc_ts_init(struct exynos_adc *info)
-{
-	int ret;
-
-	if (info->tsirq <= 0)
-		return -ENODEV;
-
-	info->input = input_allocate_device();
-	if (!info->input)
-		return -ENOMEM;
-
-	info->input->evbit[0] = BIT_MASK(EV_KEY) | BIT_MASK(EV_ABS);
-	info->input->keybit[BIT_WORD(BTN_TOUCH)] = BIT_MASK(BTN_TOUCH);
-
-	input_set_abs_params(info->input, ABS_X, 0, 0x3FF, 0, 0);
-	input_set_abs_params(info->input, ABS_Y, 0, 0x3FF, 0, 0);
-
-	info->input->name = "S3C24xx TouchScreen";
-	info->input->id.bustype = BUS_HOST;
-	info->input->open = exynos_adc_ts_open;
-	info->input->close = exynos_adc_ts_close;
-
-	input_set_drvdata(info->input, info);
-
-	ret = input_register_device(info->input);
-	if (ret) {
-		input_free_device(info->input);
-		return ret;
-	}
-
-	disable_irq(info->tsirq);
-	ret = request_threaded_irq(info->tsirq, NULL, exynos_ts_isr,
-				   IRQF_ONESHOT, "touchscreen", info);
-	if (ret)
-		input_unregister_device(info->input);
-
-	return ret;
-}
-#endif
 
 static int exynos_adc_probe(struct platform_device *pdev)
 {
@@ -984,9 +816,9 @@ static int exynos_adc_probe(struct platform_device *pdev)
 		info->cmgp_sysreg = NULL;
 	} else {
 		info->cmgp_sysreg = devm_ioremap(&pdev->dev, sysreg, SZ_64K);
-		if (IS_ERR(info->cmgp_sysreg)) {
+		if (!info->cmgp_sysreg) {
 			dev_err(&pdev->dev, "Failed devm_ioremap\n");
-			return PTR_ERR(info->cmgp_sysreg);
+			return -ENOMEM;
 		}
 	}
 
@@ -1011,16 +843,11 @@ static int exynos_adc_probe(struct platform_device *pdev)
 		return irq;
 	info->irq = irq;
 
-	irq = platform_get_irq(pdev, 1);
-	if (irq == -EPROBE_DEFER)
-		return irq;
-
-	info->tsirq = irq;
-
 	info->dev = &pdev->dev;
-#ifdef CONFIG_EXYNOS_CPUPM
+#if 0 /* CONFIG_EXYNOS_CPUPM is a module in 5.10, so this is left out there */
 	info->idle_ip_index = exynos_get_idle_ip_index(dev_name(&pdev->dev), 1);
 #endif
+	mutex_init(&info->lock);
 	init_completion(&info->completion);
 
 	info->clk = devm_clk_get(&pdev->dev, "gate_adcif");
@@ -1054,22 +881,20 @@ static int exynos_adc_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, indio_dev);
 
 	indio_dev->name = dev_name(&pdev->dev);
-	indio_dev->dev.parent = &pdev->dev;
-	indio_dev->dev.of_node = pdev->dev.of_node;
 	indio_dev->info = &exynos_adc_iio_info;
 	indio_dev->modes = INDIO_DIRECT_MODE;
 	indio_dev->channels = exynos_adc_iio_channels;
 	indio_dev->num_channels = info->data->num_channels;
 
-	ret = devm_request_irq(&pdev->dev, info->irq, info->data->adc_isr,
-					0, dev_name(&pdev->dev), info);
+	/* the interrupt is only on during a conversion */
+	ret = request_irq(info->irq, info->data->adc_isr,
+					IRQF_NO_AUTOEN, dev_name(&pdev->dev), info);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "failed requesting irq, irq = %d\n",
 							info->irq);
 		goto err_disable_clk;
 	}
 
-	disable_irq(info->irq);
 	exynos_adc_disable_access(info);
 	ret = iio_device_register(indio_dev);
 	if (ret)
@@ -1086,15 +911,11 @@ static int exynos_adc_probe(struct platform_device *pdev)
 	return 0;
 
 err_of_populate:
-	device_for_each_child(&indio_dev->dev, NULL,
-				exynos_adc_remove_devices);
-
-#ifdef ADC_TS
-err_iio:
+	of_platform_depopulate(&indio_dev->dev);
 	iio_device_unregister(indio_dev);
-#endif
 err_irq:
 	free_irq(info->irq, info);
+	return ret;
 err_disable_clk:
 	if (info->data->exit_hw)
 		info->data->exit_hw(info);
@@ -1104,31 +925,24 @@ err_access:
 	return ret;
 }
 
-static int exynos_adc_remove(struct platform_device *pdev)
+static void exynos_adc_remove(struct platform_device *pdev)
 {
 	struct iio_dev *indio_dev = platform_get_drvdata(pdev);
 	struct exynos_adc *info = iio_priv(indio_dev);
 	int ret;
 
-	if (IS_REACHABLE(CONFIG_INPUT) && info->input) {
-		free_irq(info->tsirq, info);
-		input_unregister_device(info->input);
-	}
-	device_for_each_child(&indio_dev->dev, NULL,
-				exynos_adc_remove_devices);
+	of_platform_depopulate(&indio_dev->dev);
 	iio_device_unregister(indio_dev);
 	free_irq(info->irq, info);
 
 	ret = exynos_adc_enable_access(info);
 	if (ret)
-		return ret;
+		return;
 
 	if (info->data->exit_hw)
 		info->data->exit_hw(info);
 
 	exynos_adc_disable_access(info);
-
-	return 0;
 }
 
 #ifdef CONFIG_PM_SLEEP
@@ -1175,7 +989,7 @@ static SIMPLE_DEV_PM_OPS(exynos_adc_pm_ops,
 
 static struct platform_driver exynos_adc_driver = {
 	.probe		= exynos_adc_probe,
-	.remove		= exynos_adc_remove,
+	.remove_new	= exynos_adc_remove,
 	.driver		= {
 		.name	= "exynos-adc",
 		.of_match_table = exynos_adc_match,

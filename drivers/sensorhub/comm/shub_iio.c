@@ -294,9 +294,11 @@ void shub_report_sensordata(int type, u64 timestamp, char *data, int data_len)
 		shub_wake_lock_timeout(300);
 
 	memcpy(buf + data_len, &timestamp, sizeof(timestamp));
-	mutex_lock(&indio_dev->mlock);
-	iio_push_to_buffers(indio_dev, buf);
-	mutex_unlock(&indio_dev->mlock);
+	/* no buffer is enabled, so nobody reads this sensor, if this fails */
+	if (!iio_device_claim_buffer_mode(indio_dev)) {
+		iio_push_to_buffers(indio_dev, buf);
+		iio_device_release_buffer_mode(indio_dev);
+	}
 
 	kfree(buf);
 }

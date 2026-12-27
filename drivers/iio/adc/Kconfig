@@ -556,6 +556,15 @@ config EXYNOS_ADC
 	  To compile this driver as a module, choose M here: the module will be
 	  called exynos_adc.
 
+config EXYNOS_ADC_V3
+	tristate "Exynos shared ADC (v3) driver from the Galaxy A13 kernel"
+	depends on ARCH_EXYNOS && EXYNOS_ADC=n
+	depends on HAS_IOMEM && OF
+	help
+	  The ADC driver of Samsung's Exynos 850 kernel. The ADC v3 block is
+	  shared with the sensor hub. The board thermistors, the battery and
+	  the headset detection use it.
+
 config MXS_LRADC_ADC
 	tristate "Freescale i.MX23/i.MX28 LRADC ADC"
 	depends on MFD_MXS_LRADC

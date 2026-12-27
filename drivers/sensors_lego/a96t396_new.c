@@ -15,6 +15,8 @@
  *
  */
 
+#include <linux/of.h>
+#include <linux/vmalloc.h>
 #include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/gpio.h>
@@ -30,7 +32,7 @@
 #include <linux/uaccess.h>
 #include <linux/io.h>
 #include <linux/pm_wakeup.h>
-#include <asm/unaligned.h>
+#include <linux/unaligned.h>
 #include <linux/regulator/consumer.h>
 #include <linux/sec_class.h>
 #include <linux/pinctrl/consumer.h>
@@ -45,7 +47,7 @@
 #endif
 
 #ifdef CONFIG_OF
-#include <linux/of_gpio.h>
+#include <linux/of_gpio_legacy.h>
 #endif
 
 #ifndef CONFIG_SAMSUNG_PRODUCT_SHIP
@@ -144,6 +146,7 @@ struct a96t396_data {
 
 	const char *dvdd_vreg_name;	/* regulator name */
 	struct regulator *dvdd_vreg;	/* regulator */
+	bool dvdd_on;			/* we hold a vote on it */
 	int (*power)(void *, bool on);	/* power onoff function ptr */
 	const char *fw_path;
 	const u8 *firm_data_ums;
@@ -2780,23 +2783,26 @@ static int a96t396_power_onoff(void *pdata, bool on)
 
 	if (on) {
 		if (data->dvdd_vreg) {
-			if (reg_enabled == 0) {
+			/* hold our own vote, also when something else has it on */
+			if (!data->dvdd_on) {
 				ret = regulator_enable(data->dvdd_vreg);
 				if (ret) {
 					GRIP_ERR("dvdd reg enable fail\n");
 					return ret;
 				}
+				data->dvdd_on = true;
 				GRIP_INFO("dvdd_vreg turned on\n");
 			}
 		}
 	} else {
 		if (data->dvdd_vreg) {
-			if (reg_enabled == 1) {
+			if (data->dvdd_on) {
 				ret = regulator_disable(data->dvdd_vreg);
 				if (ret) {
 					GRIP_ERR("dvdd reg disable fail\n");
 					return ret;
 				}
+				data->dvdd_on = false;
 				GRIP_INFO("dvdd_vreg turned off\n");
 			}
 		}
@@ -3241,8 +3247,7 @@ static void irq_work_func(struct work_struct *work)
 #endif
 }
 
-static int a96t396_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+static int a96t396_probe(struct i2c_client *client)
 {
 	struct a96t396_data *data;
 	struct input_dev *input_dev;
@@ -3598,7 +3603,7 @@ err_alloc:
 	return ret;
 }
 
-static int a96t396_remove(struct i2c_client *client)
+static void a96t396_remove(struct i2c_client *client)
 {
 	struct a96t396_data *data = i2c_get_clientdata(client);
 
@@ -3632,8 +3637,6 @@ static int a96t396_remove(struct i2c_client *client)
 		kfree(data->mul_ch);
 #endif
 	kfree(data);
-
-	return 0;
 }
 
 static int a96t396_suspend(struct device *dev)

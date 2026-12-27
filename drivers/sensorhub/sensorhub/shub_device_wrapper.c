@@ -13,6 +13,7 @@
  *
  */
 
+#include <linux/of.h>
 #include <linux/kernel.h>
 #include <linux/device.h>
 #include <linux/platform_device.h>

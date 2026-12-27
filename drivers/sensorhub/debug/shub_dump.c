@@ -19,6 +19,7 @@
 #include "../utility/shub_utility.h"
 #include "../vendor/shub_vendor.h"
 
+#include <linux/vmalloc.h>
 #include <linux/fs.h>
 #include <linux/io.h>
 #include <linux/mm.h>

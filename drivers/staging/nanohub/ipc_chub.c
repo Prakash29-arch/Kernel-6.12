@@ -11,6 +11,7 @@
 
 #include "ipc_chub.h"
 #include "chub_exynos.h"
+#include <linux/of.h>
 #include <linux/clocksource.h>
 
 static struct ipc_info ipc;

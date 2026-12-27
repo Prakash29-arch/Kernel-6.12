@@ -23,6 +23,7 @@
 #include "../others/shub_motor_callback.h"
 #include "accelerometer.h"
 
+#include <linux/of.h>
 #include <linux/kernel.h>
 #include <linux/of_gpio.h>
 #include <linux/slab.h>

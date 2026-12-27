@@ -95,7 +95,7 @@ static void cipc_func_logout(const char *str, ...)
 	va_list vl;
 
 	va_start(vl, str);
-	printk(KERN_INFO, str, vl);
+	vprintk(str, vl);
 	va_end(vl);
 }
 

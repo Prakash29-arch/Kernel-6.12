@@ -14,6 +14,7 @@
  */
 
 #ifndef CONFIG_SHUB_MODULE
+#include <linux/of.h>
 #include <linux/module.h>
 #endif
 
@@ -41,7 +42,7 @@
 
 #include <linux/device.h>
 #include <linux/kernel.h>
-#include <linux/of_gpio.h>
+#include <linux/of_gpio_legacy.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/workqueue.h>
@@ -415,6 +416,31 @@ static int init_sensor_vdd(void)
 	return 0;
 }
 
+/*
+ * Other parts use this supply too. Whether it is on says nothing about our own
+ * share of it, so remember that here and give back only what was taken.
+ */
+static int shub_vote_sensor_vdd(bool on)
+{
+	struct shub_data_t *data = get_shub_data();
+	int ret;
+
+	if (data->sensor_vdd_voted == on)
+		return 0;
+
+	if (on)
+		ret = regulator_enable(data->sensor_vdd_regulator);
+	else
+		ret = regulator_disable(data->sensor_vdd_regulator);
+
+	if (ret)
+		shub_err("sensor vdd: can't switch %s (%d)", on ? "on" : "off", ret);
+	else
+		data->sensor_vdd_voted = on;
+
+	return ret;
+}
+
 int enable_sensor_vdd(void)
 {
 	int ret = 0;
@@ -422,13 +448,7 @@ int enable_sensor_vdd(void)
 	shub_infof();
 
 	if (shub_data->sensor_vdd_regulator) {
-		if (regulator_is_enabled(shub_data->sensor_vdd_regulator) == 0) {
-			ret = regulator_enable(shub_data->sensor_vdd_regulator);
-			if (ret)
-				shub_err("sensor vdd regulator enable failed, ret = %d", ret);
-		} else {
-			shub_info("sensor vdd regulator is already enabled");
-		}
+		ret = shub_vote_sensor_vdd(true);
 	} else if (shub_data->sensor_ldo_en) {
 		ret = gpio_request(shub_data->sensor_ldo_en, "sensor_ldo_en");
 		if (ret < 0) {
@@ -458,13 +478,7 @@ int disable_sensor_vdd(void)
 	shub_infof();
 
 	if (shub_data->sensor_vdd_regulator) {
-		if (regulator_is_enabled(shub_data->sensor_vdd_regulator)) {
-			ret = regulator_disable(shub_data->sensor_vdd_regulator);
-			if (ret)
-				shub_err("sensor vdd regulator disable failed, ret = %d", ret);
-		} else {
-			shub_info("sensor vdd regulator is already disabled");
-		}
+		ret = shub_vote_sensor_vdd(false);
 	} else if (shub_data->sensor_ldo_en) {
 		ret = gpio_request(shub_data->sensor_ldo_en, "sensor_ldo_en");
 		if (ret < 0) {

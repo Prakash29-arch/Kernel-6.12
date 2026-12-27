@@ -11,6 +11,7 @@
 
 #include <soc/samsung/cal-if.h>
 #include <soc/samsung/exynos-smc.h>
+#include <linux/of.h>
 #include <linux/firmware.h>
 #include <linux/slab.h>
 #include <linux/soc/samsung/chub.h>

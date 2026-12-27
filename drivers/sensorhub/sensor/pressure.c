@@ -22,6 +22,7 @@
 #include "../utility/shub_utility.h"
 #include "../utility/shub_file_manager.h"
 
+#include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <linux/slab.h>
 

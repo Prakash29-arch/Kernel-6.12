@@ -13,6 +13,7 @@
  *
  */
 
+#include <linux/of.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>
 #include <linux/firmware.h>

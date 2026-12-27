@@ -20,6 +20,7 @@
 #include "../../../sensormanager/shub_sensor_manager.h"
 #include "../../../utility/shub_utility.h"
 
+#include <linux/of.h>
 #include <linux/delay.h>
 #include <linux/of_gpio.h>
 #include <linux/slab.h>

@@ -474,7 +474,7 @@ int request_wakeup_ex(struct nanohub_data *data, long timeout_ms,
 				lock:%d, reset:%d, w:%d, w_lock:%d, w_acq:%d(key:%d)\n",
 				timeout, timeout_ms, data->wakeup_err_cnt, priority_lock,
 				//nanohub_irq_fired(data), current->__state,
-				nanohub_irq_fired(data), current->state,
+				nanohub_irq_fired(data), READ_ONCE(current->__state),
 				lock_mode, atomic_read(&chub->atomic.in_reset),
 				atomic_read(&data->wakeup_cnt), atomic_read(&data->wakeup_lock_cnt),
 				atomic_read(&data->wakeup_acquired), key);
@@ -823,7 +823,6 @@ static int nanohub_match_devt(struct device *dev, const void *data)
 */
 static int nanohub_open(struct inode *inode, struct file *file)
 {
-	dev_t devt = inode->i_rdev;
 	struct device *dev;
 	struct nanohub_io *io;
 
@@ -1018,19 +1017,6 @@ static int nanohub_release(struct inode *inode, struct file *file)
 	file->private_data = NULL;
 
 	return 0;
-}
-
-static int nanohub_match_name(struct device *dev, const void *data)
-{
-	const char *name = data;
-
-	if(dev->kobj.name == NULL) {
-		nanohub_info("nanohub device name invalid\n");
-		return 0;
-	}
-
-	nanohub_info("nanohub device name = %s\n", dev->kobj.name);
-	return !strcmp(dev->kobj.name, name);
 }
 
 static int chub_dev_open(struct inode *inode, struct file *file)
@@ -1367,7 +1353,7 @@ int nanohub_init(void)
 {
 	int ret = 0;
 
-	sensor_class = class_create(THIS_MODULE, "nanohub");
+	sensor_class = class_create("nanohub");
 	if (IS_ERR(sensor_class)) {
 		ret = PTR_ERR(sensor_class);
 		pr_err("nanohub: class_create failed; err=%d\n", ret);
