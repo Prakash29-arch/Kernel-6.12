@@ -5948,8 +5948,34 @@ static u8 bpf_ctx_convert_map[] = {
 #undef BPF_PROG_TYPE
 	0, /* avoid empty array */
 };
+/*
+ * A13: the kernel comes without BTF of its own, because it does not fit the
+ * boot partition. The names of the context types are known without it.
+ * Android's network programs (from 6.12.75 on) hand the packet to a global
+ * function, which is only allowed for the context.
+ */
+static const char * const bpf_ctx_names[] = {
+#define BPF_PROG_TYPE(_id, _name, prog_ctx_type, kern_ctx_type) \
+	[_id] = #prog_ctx_type,
+#include <linux/bpf_types.h>
+#undef BPF_PROG_TYPE
+};
 #undef BPF_MAP_TYPE
 #undef BPF_LINK_TYPE
+
+static const char *prog_ctx_struct_name(enum bpf_prog_type prog_type)
+{
+	const char *name = NULL;
+
+	if (prog_type < ARRAY_SIZE(bpf_ctx_names))
+		name = bpf_ctx_names[prog_type];
+	if (!name)
+		return NULL;
+	/* arm64's bpf_user_pt_regs_t is a typedef of this */
+	if (!strcmp(name, "bpf_user_pt_regs_t"))
+		return "user_pt_regs";
+	return strstarts(name, "struct ") ? name + strlen("struct ") : NULL;
+}
 
 static const struct btf_type *find_canonical_prog_ctx_type(enum bpf_prog_type prog_type)
 {
@@ -6029,6 +6055,12 @@ bool btf_is_prog_ctx_type(struct bpf_verifier_log *log, const struct btf *btf,
 	if (!tname) {
 		bpf_log(log, "arg#%d struct doesn't have a name\n", arg);
 		return false;
+	}
+
+	if (!bpf_ctx_convert.t) {
+		ctx_tname = prog_ctx_struct_name(prog_type);
+		return ctx_tname && (!strcmp(ctx_tname, tname) ||
+				     btf_is_projection_of(ctx_tname, tname));
 	}
 
 	ctx_type = find_canonical_prog_ctx_type(prog_type);
@@ -6181,6 +6213,14 @@ static int btf_validate_prog_ctx_type(struct bpf_verifier_log *log, const struct
 		return 0; /* anything goes */
 	default:
 		break;
+	}
+
+	if (!bpf_ctx_convert.t) {
+		ctx_tname = prog_ctx_struct_name(prog_type);
+		if (ctx_tname && __btf_type_is_struct(t) && !strcmp(ctx_tname, tname))
+			return 0;
+		bpf_log(log, "arg#%d should be `struct %s *`\n", arg, ctx_tname ?: "?");
+		return -EINVAL;
 	}
 
 	ctx_type = find_canonical_prog_ctx_type(prog_type);
