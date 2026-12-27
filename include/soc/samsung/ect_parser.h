@@ -410,6 +410,7 @@ struct ect_info
 #if defined(CONFIG_ECT) || defined(CONFIG_ECT_MODULE)
 void ect_init(phys_addr_t address, phys_addr_t size);
 int ect_parse_binary_header(void);
+int ect_wait_ready(void);
 void* ect_get_block(char *block_name);
 struct ect_dvfs_domain *ect_dvfs_get_domain(void *block, char *domain_name);
 struct ect_pll *ect_pll_get_pll(void *block, char *pll_name);
@@ -437,6 +438,7 @@ unsigned long long ect_read_value64(unsigned int *address, int index);
 
 static inline void ect_init(phys_addr_t address, phys_addr_t size) {}
 static inline int ect_parse_binary_header(void) { return 0; }
+static inline int ect_wait_ready(void) { return 0; }
 static inline void* ect_get_block(char *block_name) { return NULL; }
 static inline struct ect_dvfs_domain *ect_dvfs_get_domain(void *block, char *domain_name) { return NULL; }
 static inline struct ect_pll *ect_pll_get_pll(void *block, char *pll_name) { return NULL; }

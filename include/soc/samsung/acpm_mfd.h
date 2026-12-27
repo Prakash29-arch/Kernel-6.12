@@ -1,5 +1,10 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef __ACPM_MFD_H__
 #define __ACPM_MFD_H__
+
+#include <linux/types.h>
+
+struct device_node;
 
 /* Define shift */
 #define SHIFT_BYTE			(8)
@@ -36,16 +41,6 @@
 #define read_bulk_protocol(data, protocol, n)	        ((data >> (SHIFT_##protocol * (n))) & MASK_##protocol)
 
 #define ACPM_MFD_PREFIX		"ACPM-MFD: "
-
-#ifndef pr_fmt
-#define pr_fmt(fmt) fmt
-#endif
-
-#ifdef ACPM_MFD_DEBUG
-#define ACPM_MFD_PRINT(fmt, ...) printk(ACPM_MFD_PREFIX pr_fmt(fmt), ##__VA_ARGS__)
-#else
-#define ACPM_MFD_PRINT(fmt, ...)
-#endif
 
 enum mfd_func {
         FUNC_READ,

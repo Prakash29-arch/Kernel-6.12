@@ -17,8 +17,10 @@
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/dma-mapping.h>
+#include <linux/unaligned.h>
 #include <linux/dmaengine.h>
 #include <linux/amba/bus.h>
+#include <linux/amba/pl330.h>
 #include <linux/scatterlist.h>
 #include <linux/of.h>
 #include <linux/of_dma.h>
@@ -246,10 +248,18 @@ enum pl330_byteswap {
  * For typical scenario, at 1word/burst, 10MB and 20MB xfers per req
  * should be enough for P<->M and M<->M respectively.
  */
-#define MCODE_BUFF_PER_REQ	256
+#define MCODE_BUFF_PER_REQ	512
 
 /* Use this _only_ to wait on transient states */
-#define UNTIL(t, s)	while (!(_state(t) & (s))) cpu_relax();
+#define UNTIL(t, s)	do {						\
+	int __loops = 5000;						\
+									\
+	while (!(_state(t) & (s)) && --__loops)				\
+		udelay(1);						\
+	if (!__loops)							\
+		pr_err_ratelimited("%s: thread %d is stuck\n",		\
+				   __func__, (t)->id);			\
+} while (0)
 
 #ifdef PL330_DEBUG_MCGEN
 static unsigned cmd_line;
@@ -263,6 +273,7 @@ static unsigned cmd_line;
 #define PL330_DBGCMD_DUMP(off, x...)	do {} while (0)
 #define PL330_DBGMC_START(addr)		do {} while (0)
 #endif
+
 
 /* The number of default descriptors */
 
@@ -319,8 +330,8 @@ struct pl330_reqcfg {
  * There may be more than one xfer in a request.
  */
 struct pl330_xfer {
-	u32 src_addr;
-	u32 dst_addr;
+	dma_addr_t src_addr;
+	dma_addr_t dst_addr;
 	/* Size to xfer */
 	u32 bytes;
 };
@@ -381,6 +392,8 @@ struct pl330_thread {
 	unsigned lstenq;
 	/* Index of the last submitted request or -1 if the DMA is stopped */
 	int req_running;
+	void __iomem *ar_wrapper;
+	void __iomem *aw_wrapper;
 };
 
 enum pl330_dmac_state {
@@ -475,6 +488,10 @@ struct pl330_dmac {
 	unsigned mcbufsz;
 	/* ioremap'ed address of PL330 registers. */
 	void __iomem	*base;
+	/* Used the DMA wrapper */
+	bool wrapper;
+	void __iomem *inst_wrapper;
+	int 			usage_count;
 	/* Populated by the PL330 core driver during pl330_add */
 	struct pl330_config	pcfg;
 
@@ -500,6 +517,9 @@ struct pl330_dmac {
 	/* Peripheral channels connected to this DMAC */
 	unsigned int num_peripherals;
 	struct dma_pl330_chan *peripherals; /* keep at end */
+
+	bool multi_irq;
+
 	int quirks;
 
 	struct dentry		*dbgfs;
@@ -514,10 +534,6 @@ static struct pl330_of_quirks {
 	{
 		.quirk = "arm,pl330-broken-no-flushp",
 		.id = PL330_QUIRK_BROKEN_NO_FLUSHP,
-	},
-	{
-		.quirk = "arm,pl330-periph-burst",
-		.id = PL330_QUIRK_PERIPH_BURST,
 	}
 };
 
@@ -546,16 +562,13 @@ struct dma_pl330_desc {
 	unsigned peri:5;
 	/* Hook to attach to DMAC's list of reqs with due callback */
 	struct list_head rqd;
+	unsigned int infiniteloop;
 };
 
 struct _xfer_spec {
 	u32 ccr;
 	struct dma_pl330_desc *desc;
 };
-
-static int pl330_config_write(struct dma_chan *chan,
-			struct dma_slave_config *slave_config,
-			enum dma_transfer_direction direction);
 
 static inline bool _queue_full(struct pl330_thread *thrd)
 {
@@ -576,6 +589,122 @@ static inline bool _manager_ns(struct pl330_thread *thrd)
 static inline u32 get_revision(u32 periph_id)
 {
 	return (periph_id >> PERIPH_REV_SHIFT) & PERIPH_REV_MASK;
+}
+
+/**
+ * of_dma_get_arwrapper_address - Get the DMA WAPPER AR address
+ * @np:		device node of DMA controller
+ * @num:	DMA channel thread number
+ *
+ * Return the virtual address.
+ */
+static void __iomem *of_dma_get_arwrapper_address(struct device_node *np, unsigned int num)
+{
+	const __be32 *reg_list;
+	unsigned int length, count;
+
+	reg_list = of_get_property(np, "dma-arwrapper", &length);
+	count = (unsigned int)(length / sizeof(unsigned int));
+
+	if (!reg_list || num >= count)
+		return NULL;
+
+	return ioremap(be32_to_cpup(reg_list + num), SZ_32);
+}
+
+/**
+ * of_dma_get_arwrapper_address - Get the DMA WAPPER AW address
+ * @np:		device node of DMA controller
+ * @num:	DMA channel thread number
+ *
+ * Return the virtual address.
+ */
+static void __iomem *of_dma_get_awwrapper_address(struct device_node *np, unsigned int num)
+{
+	const __be32 *reg_list;
+	unsigned int length, count;
+
+	reg_list = of_get_property(np, "dma-awwrapper", &length);
+	count = (unsigned int)(length / sizeof(unsigned int));
+
+	if (!reg_list || num >= count)
+		return NULL;
+
+	return ioremap(be32_to_cpup(reg_list + num), SZ_32);
+}
+
+/**
+ * of_dma_get_arwrapper_address - Get the DMA WAPPER AR address of DMA instruction
+ * @np:		device node of DMA controller
+ *
+ * Return the virtual address.
+ */
+static void __iomem *of_dma_get_instwrapper_address(struct device_node *np)
+{
+	const __be32 *reg_list;
+	int ret = 0;
+
+	reg_list = of_get_property(np, "dma-instwrapper", NULL);
+
+	if (!reg_list)
+		return NULL;
+
+	ret = be32_to_cpup(reg_list);
+	if (!ret)
+		return NULL;
+
+	return ioremap(ret, SZ_32);
+}
+
+/**
+ * of_dma_get_arwrapper_address - Get the DMA WAPPER availableilable
+ * @np:		device node of DMA controller
+ *
+ */
+static bool of_dma_get_wrapper_available(struct device_node *np)
+{
+	const __be32 *reg_list;
+	int ret = 0;
+
+	reg_list = of_get_property(np, "dma-instwrapper", NULL);
+
+	if (!reg_list)
+		return false;
+
+	ret = be32_to_cpup(reg_list);
+	if (ret)
+		return true;
+	else
+		return false;
+}
+
+/**
+ * of_dma_get_arwrapper_address - Get the DMA WAPPER availableilable
+ * @np:		device node of DMA controller
+ *
+ */
+static u64 of_dma_get_mask(struct device_node *np, char *name)
+{
+	int bit_cnt = 0;
+
+	of_property_read_u32(np, name, &bit_cnt);
+
+	if (bit_cnt)
+		return ((u64)1 << bit_cnt) - 1;
+	else
+		return -1;
+}
+
+static bool of_dma_multi_irq(struct device_node *np)
+{
+	bool ret = 0;
+	const __be32	*prop;
+
+	prop = of_get_property(np, "#dma-multi-irq", NULL);
+	if (prop)
+		ret = be32_to_cpup(prop);
+
+	return ret;
 }
 
 static inline u32 _emit_END(unsigned dry_run, u8 buf[])
@@ -735,6 +864,18 @@ static inline u32 _emit_MOV(unsigned dry_run, u8 buf[],
 	return SZ_DMAMOV;
 }
 
+static inline u32 _emit_NOP(unsigned dry_run, u8 buf[])
+{
+	if (dry_run)
+		return SZ_DMANOP;
+
+	buf[0] = CMD_DMANOP;
+
+	PL330_DBGCMD_DUMP(SZ_DMANOP, "\tDMANOP\n");
+
+	return SZ_DMANOP;
+}
+
 static inline u32 _emit_RMB(unsigned dry_run, u8 buf[])
 {
 	if (dry_run)
@@ -866,26 +1007,21 @@ static inline u32 _emit_GO(unsigned dry_run, u8 buf[],
 	return SZ_DMAGO;
 }
 
-#define msecs_to_loops(t) (loops_per_jiffy / 1000 * HZ * t)
-
 /* Returns Time-Out */
 static bool _until_dmac_idle(struct pl330_thread *thrd)
 {
 	void __iomem *regs = thrd->dmac->base;
-	unsigned long loops = msecs_to_loops(5);
+	unsigned long timeout = jiffies + msecs_to_jiffies(5);
 
 	do {
 		/* Until Manager is Idle */
 		if (!(readl(regs + DBGSTATUS) & DBG_BUSY))
-			break;
+			return false;
 
 		cpu_relax();
-	} while (--loops);
+	} while (time_before(jiffies, timeout));
 
-	if (!loops)
-		return true;
-
-	return false;
+	return true;
 }
 
 static inline void _execute_DBGINSN(struct pl330_thread *thrd,
@@ -907,7 +1043,7 @@ static inline void _execute_DBGINSN(struct pl330_thread *thrd,
 	}
 	writel(val, regs + DBGINST0);
 
-	val = le32_to_cpu(*((__le32 *)&insn[2]));
+	val = get_unaligned_le32(&insn[2]);
 	writel(val, regs + DBGINST1);
 
 	/* Get going */
@@ -1064,7 +1200,7 @@ static bool pl330_start_thread(struct pl330_thread *thrd)
 		UNTIL(thrd, PL330_STATE_FAULTING | PL330_STATE_KILLING);
 
 		if (_state(thrd) == PL330_STATE_KILLING)
-			UNTIL(thrd, PL330_STATE_STOPPED)
+			UNTIL(thrd, PL330_STATE_STOPPED);
 		fallthrough;
 
 	case PL330_STATE_FAULTING:
@@ -1073,7 +1209,7 @@ static bool pl330_start_thread(struct pl330_thread *thrd)
 
 	case PL330_STATE_KILLING:
 	case PL330_STATE_COMPLETING:
-		UNTIL(thrd, PL330_STATE_STOPPED)
+		UNTIL(thrd, PL330_STATE_STOPPED);
 		fallthrough;
 
 	case PL330_STATE_STOPPED:
@@ -1166,11 +1302,9 @@ static inline u32 _emit_store(unsigned int dry_run, u8 buf[],
 		if (cond == ALWAYS) {
 			off += _emit_STP(dry_run, &buf[off], SINGLE,
 				peri);
-			off += _emit_STP(dry_run, &buf[off], BURST,
-				peri);
+			off += _emit_ST(dry_run, &buf[off], BURST);
 		} else {
-			off += _emit_STP(dry_run, &buf[off], cond,
-				peri);
+			off += _emit_ST(dry_run, &buf[off], cond);
 		}
 		break;
 
@@ -1190,18 +1324,20 @@ static inline int _ldst_peripheral(struct pl330_dmac *pl330,
 {
 	int off = 0;
 
-	/*
-	 * do FLUSHP at beginning to clear any stale dma requests before the
-	 * first WFP.
-	 */
-	if (!(pl330->quirks & PL330_QUIRK_BROKEN_NO_FLUSHP))
-		off += _emit_FLUSHP(dry_run, &buf[off], pxs->desc->peri);
+	if (pl330->quirks & PL330_QUIRK_BROKEN_NO_FLUSHP)
+		cond = BURST;
+
 	while (cyc--) {
 		off += _emit_WFP(dry_run, &buf[off], cond, pxs->desc->peri);
 		off += _emit_load(dry_run, &buf[off], cond, pxs->desc->rqtype,
 			pxs->desc->peri);
 		off += _emit_store(dry_run, &buf[off], cond, pxs->desc->rqtype,
 			pxs->desc->peri);
+
+		if (pxs->desc->rqtype == DMA_MEM_TO_DEV) {
+			if (!(pl330->quirks & PL330_QUIRK_BROKEN_NO_FLUSHP))
+				off += _emit_FLUSHP(dry_run, &buf[off], pxs->desc->peri);
+		}
 	}
 
 	return off;
@@ -1212,9 +1348,6 @@ static int _bursts(struct pl330_dmac *pl330, unsigned dry_run, u8 buf[],
 {
 	int off = 0;
 	enum pl330_cond cond = BRST_LEN(pxs->ccr) > 1 ? BURST : SINGLE;
-
-	if (pl330->quirks & PL330_QUIRK_PERIPH_BURST)
-		cond = BURST;
 
 	switch (pxs->desc->rqtype) {
 	case DMA_MEM_TO_DEV:
@@ -1250,30 +1383,21 @@ static int _dregs(struct pl330_dmac *pl330, unsigned int dry_run, u8 buf[],
 	if (transfer_length == 0)
 		return off;
 
-	/*
-	 * dregs_len = (total bytes - BURST_TO_BYTE(bursts, ccr)) /
-	 *             BRST_SIZE(ccr)
-	 * the dregs len must be smaller than burst len,
-	 * so, for higher efficiency, we can modify CCR
-	 * to use a reduced size burst len for the dregs.
-	 */
-	dregs_ccr = pxs->ccr;
-	dregs_ccr &= ~((0xf << CC_SRCBRSTLEN_SHFT) |
-		(0xf << CC_DSTBRSTLEN_SHFT));
-	dregs_ccr |= (((transfer_length - 1) & 0xf) <<
-		CC_SRCBRSTLEN_SHFT);
-	dregs_ccr |= (((transfer_length - 1) & 0xf) <<
-		CC_DSTBRSTLEN_SHFT);
-
 	switch (pxs->desc->rqtype) {
 	case DMA_MEM_TO_DEV:
 	case DMA_DEV_TO_MEM:
-		off += _emit_MOV(dry_run, &buf[off], CCR, dregs_ccr);
-		off += _ldst_peripheral(pl330, dry_run, &buf[off], pxs, 1,
-					BURST);
+		off += _ldst_peripheral(pl330, dry_run, &buf[off], pxs,
+			transfer_length, SINGLE);
 		break;
 
 	case DMA_MEM_TO_MEM:
+		dregs_ccr = pxs->ccr;
+		dregs_ccr &= ~((0xf << CC_SRCBRSTLEN_SHFT) |
+			(0xf << CC_DSTBRSTLEN_SHFT));
+		dregs_ccr |= (((transfer_length - 1) & 0xf) <<
+			CC_SRCBRSTLEN_SHFT);
+		dregs_ccr |= (((transfer_length - 1) & 0xf) <<
+			CC_DSTBRSTLEN_SHFT);
 		off += _emit_MOV(dry_run, &buf[off], CCR, dregs_ccr);
 		off += _ldst_memtomem(dry_run, &buf[off], pxs, 1);
 		break;
@@ -1283,6 +1407,78 @@ static int _dregs(struct pl330_dmac *pl330, unsigned int dry_run, u8 buf[],
 		WARN_ON(1);
 		break;
 	}
+
+	return off;
+}
+
+/* Returns bytes consumed */
+static inline int _loop_infiniteloop(struct pl330_dmac *pl330, unsigned dry_run, u8 buf[],
+		unsigned long bursts, const struct _xfer_spec *pxs, int ev)
+{
+	int cyc, off;
+	unsigned lcnt0, lcnt1, ljmp0, ljmp1, ljmpfe;
+	struct _arg_LPEND lpend;
+
+	off = 0;
+	ljmpfe = off;
+	lcnt0 = pxs->desc->infiniteloop;
+
+	if (bursts > 256) {
+		lcnt1 = 256;
+		cyc = bursts / 256;
+	} else {
+		lcnt1 = (unsigned int)bursts;
+		cyc = 1;
+	}
+
+	/* forever loop */
+	off += _emit_MOV(dry_run, &buf[off], SAR, pxs->desc->px.src_addr);
+	off += _emit_MOV(dry_run, &buf[off], DAR, pxs->desc->px.dst_addr);
+
+	off += _emit_NOP(dry_run, &buf[off]);
+	off += _emit_NOP(dry_run, &buf[off]);
+
+	/* loop0 */
+	off += _emit_LP(dry_run, &buf[off], 0,  lcnt0);
+	ljmp0 = off;
+
+	/* loop1 */
+	off += _emit_LP(dry_run, &buf[off], 1, lcnt1);
+	ljmp1 = off;
+	off += _bursts(pl330, dry_run, &buf[off], pxs, cyc);
+	lpend.cond = ALWAYS;
+	lpend.forever = false;
+	lpend.loop = 1;
+	lpend.bjump = off - ljmp1;
+	off += _emit_LPEND(dry_run, &buf[off], &lpend);
+
+	/* remainder */
+	lcnt1 = (unsigned int)(bursts - (lcnt1 * cyc));
+
+	if (lcnt1) {
+		off += _emit_LP(dry_run, &buf[off], 1, lcnt1);
+		ljmp1 = off;
+		off += _bursts(pl330, dry_run, &buf[off], pxs, 1);
+		lpend.cond = ALWAYS;
+		lpend.forever = false;
+		lpend.loop = 1;
+		lpend.bjump = off - ljmp1;
+		off += _emit_LPEND(dry_run, &buf[off], &lpend);
+	}
+
+	off += _emit_SEV(dry_run, &buf[off], ev);
+
+	lpend.cond = ALWAYS;
+	lpend.forever = false;
+	lpend.loop = 0;
+	lpend.bjump = off - ljmp0;
+	off += _emit_LPEND(dry_run, &buf[off], &lpend);
+
+	lpend.cond = ALWAYS;
+	lpend.forever = true;
+	lpend.loop = 1;
+	lpend.bjump = off - ljmpfe;
+	off +=  _emit_LPEND(dry_run, &buf[off], &lpend);
 
 	return off;
 }
@@ -1305,10 +1501,10 @@ static inline int _loop(struct pl330_dmac *pl330, unsigned dry_run, u8 buf[],
 		cyc = *bursts / lcnt1 / lcnt0;
 	} else if (*bursts > 256) {
 		lcnt1 = 256;
-		lcnt0 = *bursts / lcnt1;
+		lcnt0 = (unsigned int)((unsigned int)(*bursts) / lcnt1);
 		cyc = 1;
 	} else {
-		lcnt1 = *bursts;
+		lcnt1 = (unsigned int)(*bursts);
 		lcnt0 = 0;
 		cyc = 1;
 	}
@@ -1362,9 +1558,24 @@ static inline int _loop(struct pl330_dmac *pl330, unsigned dry_run, u8 buf[],
 		off += _emit_LPEND(dry_run, &buf[off], &lpend);
 	}
 
-	*bursts = lcnt1 * cyc;
+	*bursts = (unsigned long)lcnt1 * cyc;
 	if (lcnt0)
 		*bursts *= lcnt0;
+
+	return off;
+}
+
+static inline int _setup_xfer_infiniteloop(struct pl330_dmac *pl330,
+		unsigned dry_run, u8 buf[],
+		const struct _xfer_spec *pxs, int ev)
+{
+	struct pl330_xfer *x = &pxs->desc->px;
+	u32 ccr = pxs->ccr;
+	unsigned long bursts = BYTE_TO_BURST(x->bytes, ccr);
+	int off = 0;
+
+	/* Setup Loop(s) */
+	off += _loop_infiniteloop(pl330, dry_run, &buf[off], bursts, pxs, ev);
 
 	return off;
 }
@@ -1425,12 +1636,17 @@ static int _setup_req(struct pl330_dmac *pl330, unsigned dry_run,
 	/* DMAMOV CCR, ccr */
 	off += _emit_MOV(dry_run, &buf[off], CCR, pxs->ccr);
 
-	off += _setup_xfer(pl330, dry_run, &buf[off], pxs);
-
-	/* DMASEV peripheral/event */
-	off += _emit_SEV(dry_run, &buf[off], thrd->ev);
-	/* DMAEND */
-	off += _emit_END(dry_run, &buf[off]);
+	if (!pxs->desc->infiniteloop) {
+		off += _setup_xfer(pl330, dry_run, &buf[off], pxs);
+		/* DMASEV peripheral/event */
+		off += _emit_SEV(dry_run, &buf[off], thrd->ev);
+		/* DMAEND */
+		off += _emit_END(dry_run, &buf[off]);
+	} else {
+		off += _setup_xfer_infiniteloop(pl330,
+				dry_run, &buf[off],
+				pxs, thrd->ev);
+	}
 
 	return off;
 }
@@ -1481,6 +1697,7 @@ static int pl330_submit_req(struct pl330_thread *thrd,
 	unsigned idx;
 	u32 ccr;
 	int ret = 0;
+	struct device_node *np = thrd->dmac->ddma.dev->of_node;
 
 	switch (desc->rqtype) {
 	case DMA_MEM_TO_DEV:
@@ -1547,6 +1764,11 @@ static int pl330_submit_req(struct pl330_thread *thrd,
 	thrd->req[idx].desc = desc;
 	_setup_req(pl330, 0, thrd, idx, &xs);
 
+	if (np && pl330->wrapper) {
+		__raw_writel((xs.desc->px.src_addr >> 32) & 0xf, thrd->ar_wrapper);
+		__raw_writel((xs.desc->px.dst_addr >> 32) & 0xf, thrd->aw_wrapper);
+	}
+
 	ret = 0;
 
 xfer_exit:
@@ -1554,6 +1776,8 @@ xfer_exit:
 
 	return ret;
 }
+
+static void pl330_tasklet(unsigned long data);
 
 static void dma_pl330_rqcb(struct dma_pl330_desc *desc, enum pl330_op_err err)
 {
@@ -1575,16 +1799,25 @@ static void dma_pl330_rqcb(struct dma_pl330_desc *desc, enum pl330_op_err err)
 
 	spin_unlock_irqrestore(&pch->lock, flags);
 
-	tasklet_schedule(&pch->task);
+	if (desc->infiniteloop)
+		pl330_tasklet((unsigned long)pch);
+	else
+		tasklet_schedule(&pch->task);
 }
 
-static void pl330_dotask(struct tasklet_struct *t)
+static void pl330_dotask(unsigned long data)
 {
-	struct pl330_dmac *pl330 = from_tasklet(pl330, t, tasks);
+	struct pl330_dmac *pl330 = (struct pl330_dmac *) data;
 	unsigned long flags;
 	int i;
 
 	spin_lock_irqsave(&pl330->lock, flags);
+
+	if (!pl330->usage_count) {
+		pr_info("[%s] Channel is already free!\n",__func__);
+		spin_unlock_irqrestore(&pl330->lock, flags);
+		return;
+	}
 
 	/* The DMAC itself gone nuts */
 	if (pl330->dmac_tbd.reset_dmac) {
@@ -1649,6 +1882,12 @@ static int pl330_update(struct pl330_dmac *pl330)
 
 	spin_lock_irqsave(&pl330->lock, flags);
 
+	if (!pl330->usage_count) {
+		dev_err(pl330->ddma.dev, "%s:%d event is not exist!\n", __func__, __LINE__);
+		spin_unlock_irqrestore(&pl330->lock, flags);
+		return 0;
+	}
+
 	val = readl(regs + FSM) & 0x1;
 	if (val)
 		pl330->dmac_tbd.reset_mngr = true;
@@ -1696,6 +1935,9 @@ static int pl330_update(struct pl330_dmac *pl330)
 
 			id = pl330->events[ev];
 
+			if (id == -1)
+				continue;
+
 			thrd = &pl330->channels[id];
 
 			active = thrd->req_running;
@@ -1704,12 +1946,14 @@ static int pl330_update(struct pl330_dmac *pl330)
 
 			/* Detach the req */
 			descdone = thrd->req[active].desc;
-			thrd->req[active].desc = NULL;
 
-			thrd->req_running = -1;
+			if (!descdone->infiniteloop) {
+				thrd->req[active].desc = NULL;
+				thrd->req_running = -1;
 
-			/* Get going again ASAP */
-			pl330_start_thread(thrd);
+				/* Get going again ASAP */
+				pl330_start_thread(thrd);
+			}
 
 			/* For now, just make a list of callbacks to be done */
 			list_add_tail(&descdone->rqd, &pl330->req_done);
@@ -1783,6 +2027,7 @@ static struct pl330_thread *pl330_request_channel(struct pl330_dmac *pl330)
 				thrd->req[0].desc = NULL;
 				thrd->req[1].desc = NULL;
 				thrd->req_running = -1;
+				pl330->usage_count++;
 				break;
 			}
 		}
@@ -1799,8 +2044,10 @@ static inline void _free_event(struct pl330_thread *thrd, int ev)
 
 	/* If the event is valid and was held by the thread */
 	if (ev >= 0 && ev < pl330->pcfg.num_events
-			&& pl330->events[ev] == thrd->id)
+			&& pl330->events[ev] == thrd->id) {
 		pl330->events[ev] = -1;
+		pl330->usage_count--;
+	}
 }
 
 static void pl330_release_channel(struct pl330_thread *thrd)
@@ -1900,6 +2147,13 @@ static int dmac_alloc_threads(struct pl330_dmac *pl330)
 		thrd->dmac = pl330;
 		_reset_thread(thrd);
 		thrd->free = true;
+
+		if (pl330->ddma.dev->of_node && pl330->wrapper) {
+			thrd->ar_wrapper = of_dma_get_arwrapper_address(
+					pl330->ddma.dev->of_node, i);
+			thrd->aw_wrapper = of_dma_get_awwrapper_address(
+					pl330->ddma.dev->of_node, i);
+		}
 	}
 
 	/* MANAGER is indexed at the end */
@@ -1917,6 +2171,9 @@ static int dmac_alloc_resources(struct pl330_dmac *pl330)
 	int chans = pl330->pcfg.num_chan;
 	int ret;
 
+	if (pl330->ddma.dev->of_node && pl330->wrapper)
+		pl330->inst_wrapper = of_dma_get_instwrapper_address(pl330->ddma.dev->of_node);
+
 	/*
 	 * Alloc MicroCode buffer for 'chans' Channel threads.
 	 * A channel's buffer offset is (Channel_Id * MCODE_BUFF_PERCHAN)
@@ -1925,11 +2182,15 @@ static int dmac_alloc_resources(struct pl330_dmac *pl330)
 				chans * pl330->mcbufsz,
 				&pl330->mcode_bus, GFP_KERNEL,
 				DMA_ATTR_PRIVILEGED);
+
 	if (!pl330->mcode_cpu) {
 		dev_err(pl330->ddma.dev, "%s:%d Can't allocate memory!\n",
 			__func__, __LINE__);
 		return -ENOMEM;
 	}
+
+	if (pl330->inst_wrapper)
+		__raw_writel((pl330->mcode_bus >> 32) & 0xf, pl330->inst_wrapper);
 
 	ret = dmac_alloc_threads(pl330);
 	if (ret) {
@@ -1938,7 +2199,7 @@ static int dmac_alloc_resources(struct pl330_dmac *pl330)
 		dma_free_attrs(pl330->ddma.dev,
 				chans * pl330->mcbufsz,
 				pl330->mcode_cpu, pl330->mcode_bus,
-				DMA_ATTR_PRIVILEGED);
+			DMA_ATTR_PRIVILEGED);
 		return ret;
 	}
 
@@ -1984,9 +2245,10 @@ static int pl330_add(struct pl330_dmac *pl330)
 		return ret;
 	}
 
-	tasklet_setup(&pl330->tasks, pl330_dotask);
+	tasklet_init(&pl330->tasks, pl330_dotask, (unsigned long) pl330);
 
 	pl330->state = INIT;
+	pl330->usage_count = 0;
 
 	return 0;
 }
@@ -2019,7 +2281,8 @@ static void pl330_del(struct pl330_dmac *pl330)
 
 	dma_free_attrs(pl330->ddma.dev,
 		pl330->pcfg.num_chan * pl330->mcbufsz, pl330->mcode_cpu,
-		pl330->mcode_bus, DMA_ATTR_PRIVILEGED);
+		pl330->mcode_bus,
+			DMA_ATTR_PRIVILEGED);
 }
 
 /* forward declaration */
@@ -2067,9 +2330,9 @@ static inline void fill_queue(struct dma_pl330_chan *pch)
 	}
 }
 
-static void pl330_tasklet(struct tasklet_struct *t)
+static void pl330_tasklet(unsigned long data)
 {
-	struct dma_pl330_chan *pch = from_tasklet(pch, t, task);
+	struct dma_pl330_chan *pch = (struct dma_pl330_chan *)data;
 	struct dma_pl330_desc *desc, *_dt;
 	unsigned long flags;
 	bool power_down = false;
@@ -2120,7 +2383,9 @@ static void pl330_tasklet(struct tasklet_struct *t)
 			}
 		} else {
 			desc->status = FREE;
+			spin_lock(&pch->dmac->pool_lock);
 			list_move_tail(&desc->node, &pch->dmac->desc_pool);
+			spin_unlock(&pch->dmac->pool_lock);
 		}
 
 		dma_descriptor_unmap(&desc->txd);
@@ -2177,7 +2442,7 @@ static int pl330_alloc_chan_resources(struct dma_chan *chan)
 		return -ENOMEM;
 	}
 
-	tasklet_setup(&pch->task, pl330_tasklet);
+	tasklet_init(&pch->task, pl330_tasklet, (unsigned long) pch);
 
 	spin_unlock_irqrestore(&pl330->lock, flags);
 
@@ -2234,7 +2499,9 @@ static bool pl330_prep_slave_fifo(struct dma_pl330_chan *pch,
 
 static int fixup_burst_len(int max_burst_len, int quirks)
 {
-	if (max_burst_len > PL330_MAX_BURST)
+	if (quirks & PL330_QUIRK_BROKEN_NO_FLUSHP)
+		return 1;
+	else if (max_burst_len > PL330_MAX_BURST)
 		return PL330_MAX_BURST;
 	else if (max_burst_len < 1)
 		return 1;
@@ -2242,21 +2509,20 @@ static int fixup_burst_len(int max_burst_len, int quirks)
 		return max_burst_len;
 }
 
-static int pl330_config_write(struct dma_chan *chan,
-			struct dma_slave_config *slave_config,
-			enum dma_transfer_direction direction)
+static int pl330_config(struct dma_chan *chan,
+			struct dma_slave_config *slave_config)
 {
 	struct dma_pl330_chan *pch = to_pchan(chan);
 
 	pl330_unprep_slave_fifo(pch);
-	if (direction == DMA_MEM_TO_DEV) {
+	if (slave_config->direction == DMA_MEM_TO_DEV) {
 		if (slave_config->dst_addr)
 			pch->fifo_addr = slave_config->dst_addr;
 		if (slave_config->dst_addr_width)
 			pch->burst_sz = __ffs(slave_config->dst_addr_width);
 		pch->burst_len = fixup_burst_len(slave_config->dst_maxburst,
 			pch->dmac->quirks);
-	} else if (direction == DMA_DEV_TO_MEM) {
+	} else if (slave_config->direction == DMA_DEV_TO_MEM) {
 		if (slave_config->src_addr)
 			pch->fifo_addr = slave_config->src_addr;
 		if (slave_config->src_addr_width)
@@ -2268,22 +2534,13 @@ static int pl330_config_write(struct dma_chan *chan,
 	return 0;
 }
 
-static int pl330_config(struct dma_chan *chan,
-			struct dma_slave_config *slave_config)
-{
-	struct dma_pl330_chan *pch = to_pchan(chan);
-
-	memcpy(&pch->slave_config, slave_config, sizeof(*slave_config));
-
-	return 0;
-}
-
 static int pl330_terminate_all(struct dma_chan *chan)
 {
 	struct dma_pl330_chan *pch = to_pchan(chan);
 	struct dma_pl330_desc *desc;
 	unsigned long flags;
 	struct pl330_dmac *pl330 = pch->dmac;
+	LIST_HEAD(list);
 	bool power_down = false;
 
 	pm_runtime_get_sync(pl330->ddma.dev);
@@ -2497,7 +2754,7 @@ static void pl330_issue_pending(struct dma_chan *chan)
 	list_splice_tail_init(&pch->submitted_list, &pch->work_list);
 	spin_unlock_irqrestore(&pch->lock, flags);
 
-	pl330_tasklet(&pch->task);
+	pl330_tasklet((unsigned long)pch);
 }
 
 /*
@@ -2539,8 +2796,8 @@ static dma_cookie_t pl330_tx_submit(struct dma_async_tx_descriptor *tx)
 static inline void _init_desc(struct dma_pl330_desc *desc)
 {
 	desc->rqcfg.swap = SWAP_NO;
-	desc->rqcfg.scctl = CCTRL0;
-	desc->rqcfg.dcctl = CCTRL0;
+	desc->rqcfg.scctl = CCTRL2;
+	desc->rqcfg.dcctl = CCTRL2;
 	desc->txd.tx_submit = pl330_tx_submit;
 
 	INIT_LIST_HEAD(&desc->node);
@@ -2620,6 +2877,7 @@ static struct dma_pl330_desc *pl330_get_desc(struct dma_pl330_chan *pch)
 	desc->txd.cookie = 0;
 	async_tx_ack(&desc->txd);
 
+	desc->infiniteloop = 0;
 	desc->peri = peri_id ? pch->chan.chan_id : 0;
 	desc->rqcfg.pcfg = &pch->dmac->pcfg;
 
@@ -2631,7 +2889,7 @@ static struct dma_pl330_desc *pl330_get_desc(struct dma_pl330_chan *pch)
 static inline void fill_px(struct pl330_xfer *px,
 		dma_addr_t dst, dma_addr_t src, size_t len)
 {
-	px->bytes = len;
+	px->bytes = (u32)len;
 	px->dst_addr = dst;
 	px->src_addr = src;
 }
@@ -2681,10 +2939,10 @@ static inline int get_burst_len(struct dma_pl330_desc *desc, size_t len)
 	return burst_len;
 }
 
-static struct dma_async_tx_descriptor *pl330_prep_dma_cyclic(
+struct dma_async_tx_descriptor *__pl330_prep_dma_cyclic(
 		struct dma_chan *chan, dma_addr_t dma_addr, size_t len,
 		size_t period_len, enum dma_transfer_direction direction,
-		unsigned long flags)
+		unsigned long flags, void *context)
 {
 	struct dma_pl330_desc *desc = NULL, *first = NULL;
 	struct dma_pl330_chan *pch = to_pchan(chan);
@@ -2692,6 +2950,7 @@ static struct dma_async_tx_descriptor *pl330_prep_dma_cyclic(
 	unsigned int i;
 	dma_addr_t dst;
 	dma_addr_t src;
+	unsigned int *infinite = context;
 
 	if (len % period_len != 0)
 		return NULL;
@@ -2701,8 +2960,6 @@ static struct dma_async_tx_descriptor *pl330_prep_dma_cyclic(
 		__func__, __LINE__);
 		return NULL;
 	}
-
-	pl330_config_write(chan, &pch->slave_config, direction);
 
 	if (!pl330_prep_slave_fifo(pch, direction))
 		return NULL;
@@ -2754,6 +3011,7 @@ static struct dma_async_tx_descriptor *pl330_prep_dma_cyclic(
 		desc->rqcfg.brst_size = pch->burst_sz;
 		desc->rqcfg.brst_len = pch->burst_len;
 		desc->bytes_requested = period_len;
+		desc->infiniteloop = infinite ? *infinite : 0;
 		fill_px(&desc->px, dst, src, period_len);
 
 		if (!first)
@@ -2770,6 +3028,16 @@ static struct dma_async_tx_descriptor *pl330_prep_dma_cyclic(
 	pch->cyclic = true;
 
 	return &desc->txd;
+}
+EXPORT_SYMBOL(__pl330_prep_dma_cyclic);
+
+static struct dma_async_tx_descriptor *pl330_prep_dma_cyclic(
+		struct dma_chan *chan, dma_addr_t dma_addr, size_t len,
+		size_t period_len, enum dma_transfer_direction direction,
+		unsigned long flags)
+{
+	return __pl330_prep_dma_cyclic(chan, dma_addr, len, period_len,
+			direction, flags, NULL);
 }
 
 static struct dma_async_tx_descriptor *
@@ -2809,14 +3077,14 @@ pl330_prep_dma_memcpy(struct dma_chan *chan, dma_addr_t dst,
 	while (burst != (1 << desc->rqcfg.brst_size))
 		desc->rqcfg.brst_size++;
 
-	desc->rqcfg.brst_len = get_burst_len(desc, len);
 	/*
 	 * If burst size is smaller than bus width then make sure we only
 	 * transfer one at a time to avoid a burst stradling an MFIFO entry.
 	 */
-	if (burst * 8 < pl330->pcfg.data_bus_width)
+	if (desc->rqcfg.brst_size * 8 < pl330->pcfg.data_bus_width)
 		desc->rqcfg.brst_len = 1;
 
+	desc->rqcfg.brst_len = get_burst_len(desc, len);
 	desc->bytes_requested = len;
 
 	return &desc->txd;
@@ -2856,8 +3124,6 @@ pl330_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 
 	if (unlikely(!pch || !sgl || !sg_len))
 		return NULL;
-
-	pl330_config_write(chan, &pch->slave_config, direction);
 
 	if (!pl330_prep_slave_fifo(pch, direction))
 		return NULL;
@@ -2902,6 +3168,7 @@ pl330_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 	}
 
 	/* Return the last desc in the chain */
+	desc->txd.flags = flg;
 	return &desc->txd;
 }
 
@@ -2912,6 +3179,90 @@ static irqreturn_t pl330_irq_handler(int irq, void *data)
 	else
 		return IRQ_NONE;
 }
+
+int pl330_dma_debug(struct dma_chan *chan)
+{
+	struct dma_pl330_chan *pch = to_pchan(chan);
+	void __iomem *regs;
+	struct pl330_thread *thrd;
+	unsigned idx;
+
+	if (unlikely(!pch))
+		return -EINVAL;
+
+	thrd = pch->thread;
+	regs = pch->dmac->base;
+
+	idx = 1 - thrd->lstenq;
+	if (thrd->req[idx].desc != NULL) {
+		dev_info(pch->dmac->ddma.dev,"%d: mc_cpu:%lu\n",
+				thrd->lstenq, (unsigned long)thrd->req[idx].mc_cpu);
+		dev_info(pch->dmac->ddma.dev,"%d: mc_bus:%lu\n", thrd->lstenq,
+				(unsigned long)thrd->req[idx].mc_bus);
+	} else {
+		idx = thrd->lstenq;
+		if (thrd->req[idx].desc != NULL) {
+			dev_info(pch->dmac->ddma.dev,"%d: mc_cpu:%lu\n",
+					thrd->lstenq, (unsigned long)thrd->req[idx].mc_cpu);
+			dev_info(pch->dmac->ddma.dev,"%d: mc_bus:%lu\n",thrd->lstenq,
+					(unsigned long)thrd->req[idx].mc_bus);
+		} else {
+			dev_info(pch->dmac->ddma.dev,"No Information\n");
+		}
+	}
+
+	dev_info(pch->dmac->ddma.dev,"[ DMA Register Dump(id: %d) ]\n", thrd->id);
+	dev_info(pch->dmac->ddma.dev,"DAR:0x%x\n", readl(regs + DA(thrd->id)));
+	dev_info(pch->dmac->ddma.dev,"SAR:0x%x\n", readl(regs + SA(thrd->id)));
+	if (pch->dmac->wrapper) {
+		dev_info(pch->dmac->ddma.dev, "arwrapper_inst:0x%x\n",
+			 readl(pch->dmac->inst_wrapper));
+		dev_info(pch->dmac->ddma.dev, "arwrapper:0x%x\n", readl(thrd->ar_wrapper));
+		dev_info(pch->dmac->ddma.dev, "awwrapper:0x%x\n", readl(thrd->aw_wrapper));
+	}
+	dev_info(pch->dmac->ddma.dev,"DBGSTATUS:0x%x\n", readl(regs + DBGSTATUS));
+	dev_info(pch->dmac->ddma.dev,"INTMIS:0x%x\n", readl(regs + INTSTATUS));
+	dev_info(pch->dmac->ddma.dev,"INTEN:0x%x\n", readl(regs + INTEN));
+	dev_info(pch->dmac->ddma.dev,"DSR:0x%x\n", readl(regs + DS));
+	dev_info(pch->dmac->ddma.dev,"CPC:0x%x\n", readl(regs + CPC(thrd->id)));
+	dev_info(pch->dmac->ddma.dev,"CCR:0x%x\n", readl(regs + CC(thrd->id)));
+	dev_info(pch->dmac->ddma.dev,"CSR:0x%x\n", readl(regs + CS(thrd->id)));
+	dev_info(pch->dmac->ddma.dev,"CRD:0x%x\n", readl(regs + CRD));
+	dev_info(pch->dmac->ddma.dev,"LC0:0x%x\n", readl(regs + LC0(thrd->id)));
+	dev_info(pch->dmac->ddma.dev,"LC1:0x%x\n", readl(regs + LC1(thrd->id)));
+	dev_info(pch->dmac->ddma.dev,"FTR:0x%x\n", readl(regs + FTC(thrd->id)));
+	dev_info(pch->dmac->ddma.dev,"FTRD:0x%x\n", readl(regs + FTM));
+	dev_info(pch->dmac->ddma.dev,"FSRC:0x%x\n", readl(regs + FSC));
+	dev_info(pch->dmac->ddma.dev,"FSRD:0x%x\n", readl(regs + FSM));
+
+	return 0;
+}
+EXPORT_SYMBOL(pl330_dma_debug);
+
+int pl330_dma_getposition(struct dma_chan *chan,
+		dma_addr_t *src, dma_addr_t *dst)
+{
+	struct dma_pl330_chan *pch = to_pchan(chan);
+	void __iomem *regs;
+	struct pl330_thread *thrd;
+
+	if (unlikely(!pch))
+		return -EINVAL;
+
+	thrd = pch->thread;
+	regs = pch->dmac->base;
+
+	*src = readl(regs + SA(thrd->id));
+	*dst = readl(regs + DA(thrd->id));
+
+	if (pch->dmac->wrapper) {
+		*src |= (dma_addr_t)readl(thrd->ar_wrapper) << 32;
+		*dst |= (dma_addr_t)readl(thrd->aw_wrapper) << 32;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL(pl330_dma_getposition);
 
 #define PL330_DMA_BUSWIDTHS \
 	BIT(DMA_SLAVE_BUSWIDTH_UNDEFINED) | \
@@ -2998,6 +3349,7 @@ static int __maybe_unused pl330_suspend(struct device *dev)
 static int __maybe_unused pl330_resume(struct device *dev)
 {
 	struct amba_device *pcdev = to_amba_device(dev);
+	struct pl330_dmac *pl330 = amba_get_drvdata(pcdev);
 	int ret;
 
 	ret = clk_prepare(pcdev->pclk);
@@ -3006,15 +3358,18 @@ static int __maybe_unused pl330_resume(struct device *dev)
 
 	pm_runtime_force_resume(dev);
 
-	return ret;
+	/* The wrapper loses its upper address bits in system sleep */
+	if (pl330->inst_wrapper)
+		__raw_writel((pl330->mcode_bus >> 32) & 0xf, pl330->inst_wrapper);
+
+	return 0;
 }
 
 static const struct dev_pm_ops pl330_pm = {
 	SET_LATE_SYSTEM_SLEEP_PM_OPS(pl330_suspend, pl330_resume)
 };
 
-static int
-pl330_probe(struct amba_device *adev, const struct amba_id *id)
+static int pl330_probe(struct amba_device *adev, const struct amba_id *id)
 {
 	struct pl330_config *pcfg;
 	struct pl330_dmac *pl330;
@@ -3025,7 +3380,11 @@ pl330_probe(struct amba_device *adev, const struct amba_id *id)
 	int num_chan;
 	struct device_node *np = adev->dev.of_node;
 
+#ifdef  CONFIG_ZONE_DMA
 	ret = dma_set_mask_and_coherent(&adev->dev, DMA_BIT_MASK(32));
+#else
+	ret = dma_set_mask_and_coherent(&adev->dev, DMA_BIT_MASK(36));
+#endif
 	if (ret)
 		return ret;
 
@@ -3037,7 +3396,6 @@ pl330_probe(struct amba_device *adev, const struct amba_id *id)
 	pd = &pl330->ddma;
 	pd->dev = &adev->dev;
 
-	pl330->mcbufsz = 0;
 
 	/* get quirk */
 	for (i = 0; i < ARRAY_SIZE(of_quirks); i++)
@@ -3050,6 +3408,10 @@ pl330_probe(struct amba_device *adev, const struct amba_id *id)
 		return PTR_ERR(pl330->base);
 
 	amba_set_drvdata(adev, pl330);
+
+	if (adev->dev.of_node) {
+		pl330->multi_irq = of_dma_multi_irq(adev->dev.of_node);
+	}
 
 	pl330->rstc = devm_reset_control_get_optional(&adev->dev, "dma");
 	if (IS_ERR(pl330->rstc)) {
@@ -3082,9 +3444,19 @@ pl330_probe(struct amba_device *adev, const struct amba_id *id)
 					       dev_name(&adev->dev), pl330);
 			if (ret)
 				return ret;
+			if (pl330->multi_irq)
+				irq_set_affinity_hint(irq, cpu_all_mask);
 		} else {
 			break;
 		}
+	}
+
+	if (adev->dev.of_node) {
+		*adev->dev.dma_mask = of_dma_get_mask(adev->dev.of_node,
+				"dma-mask-bit");
+		adev->dev.coherent_dma_mask = of_dma_get_mask(adev->dev.of_node,
+				"coherent-mask-bit");
+		pl330->wrapper = of_dma_get_wrapper_available(adev->dev.of_node);
 	}
 
 	pcfg = &pl330->pcfg;
@@ -3153,7 +3525,8 @@ pl330_probe(struct amba_device *adev, const struct amba_id *id)
 	pd->dst_addr_widths = PL330_DMA_BUSWIDTHS;
 	pd->directions = BIT(DMA_DEV_TO_MEM) | BIT(DMA_MEM_TO_DEV);
 	pd->residue_granularity = DMA_RESIDUE_GRANULARITY_BURST;
-	pd->max_burst = PL330_MAX_BURST;
+	pd->max_burst = ((pl330->quirks & PL330_QUIRK_BROKEN_NO_FLUSHP) ?
+			 1 : PL330_MAX_BURST);
 
 	ret = dma_async_device_register(pd);
 	if (ret) {
@@ -3231,8 +3604,10 @@ static void pl330_remove(struct amba_device *adev)
 
 	for (i = 0; i < AMBA_NR_IRQS; i++) {
 		irq = adev->irq[i];
-		if (irq)
+		if (irq) {
+			irq_set_affinity_hint(irq, NULL);
 			devm_free_irq(&adev->dev, irq, pl330);
+		}
 	}
 
 	dma_async_device_unregister(&pl330->ddma);

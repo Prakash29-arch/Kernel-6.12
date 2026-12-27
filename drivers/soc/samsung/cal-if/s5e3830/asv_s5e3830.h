@@ -146,7 +146,7 @@ int asv_table_init(void)
 	int i;
 	unsigned int *p_table;
 	unsigned int *regs;
-	unsigned long tmp;
+	unsigned long tmp = 0;
 
 	p_table = (unsigned int *)&asv_tbl;
 

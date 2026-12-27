@@ -1,190 +1,222 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
+ * APM power firmware: plugins, timer and shutdown commands.
+ *
  * Copyright (c) 2015 Samsung Electronics Co., Ltd.
  *		http://www.samsung.com
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
+ * From the Galaxy A13's 5.10 kernel. Differences for 6.12:
+ *  - Plugin entries and names are copied out of SRAM, see acpm_ipc.c.
+ *  - A plugin whose file cannot be loaded, or does not fit, is not attached.
+ *  - Nothing waits for "ipc_done" any more. It was set by the same function
+ *    that then waited for it.
  */
 
+#include <linux/debugfs.h>
+#include <linux/firmware.h>
+#include <linux/init.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
-#include <linux/init.h>
-#include <linux/firmware.h>
-#include <linux/of.h>
-#include <linux/of_address.h>
-#include <linux/platform_device.h>
-#include <linux/debugfs.h>
-#include <linux/interrupt.h>
-#include <linux/slab.h>
-//#include <linux/debug-snapshot.h>
-#include <linux/soc/samsung/exynos-soc.h>
-#include <linux/sched/clock.h>
 #include <linux/module.h>
+#include <linux/of.h>
+#include <linux/platform_device.h>
+#include <linux/sched/clock.h>
+#include <linux/slab.h>
 
 #include "acpm.h"
 #include "acpm_ipc.h"
-#include <soc/samsung/fvmap.h>
 #include "fw_header/framework.h"
 
-static int ipc_done;
-static unsigned long long ipc_time_start;
-#ifdef CONFIG_DEBUG_FS
-static unsigned long long ipc_time_end;
-#endif
+#define FW_NAME_LEN	52
+
 static void __iomem *fvmap_base_address;
 
 static struct acpm_info *exynos_acpm;
 
-static int acpm_send_data(struct device_node *node, unsigned int check_id,
-		struct ipc_config *config);
-
-static int handle_dynamic_plugin(struct device_node *node, unsigned int id, unsigned int attach)
+static int acpm_send_data(struct device_node *node, struct ipc_config *config)
 {
-	struct ipc_config config;
-	unsigned int cmd[4] = {0, };
-	int ret = 0;
+	unsigned int channel_num, size;
+	int ret;
 
-	config.cmd = cmd;
-	if (attach)
-		config.cmd[0] = (1 << ACPM_IPC_PROTOCOL_DP_A);
-	else
-		config.cmd[0] = (1 << ACPM_IPC_PROTOCOL_DP_D);
-
-	config.cmd[0] |= id << ACPM_IPC_PROTOCOL_ID;
-
-	config.response = true;
-	config.indirection = false;
-
-	ret = acpm_send_data(node, id, &config);
-
-	config.cmd = NULL;
-
-	if (!ret) {
-		if (attach)
-			pr_info("[ACPM] plugin(id = %d) attach done!\n", id);
-		else
-			pr_info("[ACPM] plugin(id = %d) detach done!\n", id);
+	ret = acpm_ipc_request_channel(node, NULL, &channel_num, &size);
+	if (ret) {
+		pr_err("%s ipc request_channel fail: %d\n", __func__, ret);
+		return ret;
 	}
+
+	ret = acpm_ipc_send_data(channel_num, config);
+	acpm_ipc_release_channel(node, channel_num);
 
 	return ret;
 }
 
-static void firmware_load(void *base, const char *firmware, int size)
+static int handle_dynamic_plugin(struct device_node *node, unsigned int id, unsigned int attach)
 {
-	memcpy(base, firmware, size);
+	unsigned int cmd[4] = {0, };
+	struct ipc_config config = {
+		.cmd = cmd,
+		.response = true,
+	};
+	int ret;
+
+	if (attach)
+		cmd[0] = (1 << ACPM_IPC_PROTOCOL_DP_A);
+	else
+		cmd[0] = (1 << ACPM_IPC_PROTOCOL_DP_D);
+
+	cmd[0] |= id << ACPM_IPC_PROTOCOL_ID;
+
+	ret = acpm_send_data(node, &config);
+	if (!ret)
+		pr_info("[ACPM] plugin(id = %d) %s done!\n", id,
+				attach ? "attach" : "detach");
+
+	return ret;
 }
 
-static int firmware_update(struct device *dev, void *fw_base, const char *fw_name)
+static int firmware_update(struct device *dev, u32 offset, const char *fw_name)
 {
 	const struct firmware *fw_entry = NULL;
 	int err;
 
-	dev_info(dev, "Loading %s firmware ... ", fw_name);
-	err = request_firmware(&fw_entry, fw_name, dev);
-	if (err || !fw_entry) {
-		release_firmware(fw_entry);
-		dev_err(dev, "firmware request FAIL \n");
+	dev_info(dev, "Loading %s firmware ...\n", fw_name);
+	err = request_firmware_direct(&fw_entry, fw_name, dev);
+	if (err) {
+		dev_err(dev, "firmware request FAIL: %d\n", err);
 		return err;
 	}
 
-	firmware_load(fw_base, fw_entry->data, fw_entry->size);
-
-	dev_info(dev, "OK \n");
+	if (!acpm_sram_range_ok(offset, fw_entry->size)) {
+		dev_err(dev, "%s does not fit: %zu bytes\n", fw_name, fw_entry->size);
+		err = -EFBIG;
+	} else {
+		memcpy_toio(acpm_srambase + offset, fw_entry->data, fw_entry->size);
+	}
 
 	release_firmware(fw_entry);
 
-	return 0;
+	return err;
 }
 
-void *get_fvmap_base(void)
+void __iomem *get_fvmap_base(void)
 {
 	return fvmap_base_address;
 }
 EXPORT_SYMBOL_GPL(get_fvmap_base);
 
+static void plugin_name(u32 offset, char *name)
+{
+	int i;
+
+	memset(name, 0, FW_NAME_LEN);
+	if (!offset)
+		return;
+
+	for (i = 0; i < FW_NAME_LEN - 1 && acpm_sram_range_ok(offset + i, 1); i++) {
+		name[i] = readb(acpm_srambase + offset + i);
+		if (!name[i])
+			break;
+	}
+}
+
+/* The device tree can name another file than the firmware does */
+static int plugin_dt_name(struct device *dev, unsigned int index, char *name)
+{
+	struct device_node *node __free(device_node) =
+		of_get_child_by_name(dev->of_node, "dynamic-plugins");
+	const char *fw_name;
+	u32 plugin_id;
+
+	if (!node)
+		return 0;
+
+	for_each_child_of_node_scoped(node, child) {
+		if (of_property_read_u32(child, "plugin-id", &plugin_id) || plugin_id != index)
+			continue;
+
+		if (of_property_read_string(child, "fw-name", &fw_name)) {
+			dev_err(dev, "fw name of plugin %d is invalid in DT.\n", index);
+			return -EINVAL;
+		}
+		strscpy(name, fw_name, FW_NAME_LEN);
+	}
+
+	return 0;
+}
+
 static int plugins_init(void)
 {
-	struct plugin *plugins;
-	int i, len, ret = 0;
-	unsigned int plugin_id;
-	char name[50];
-	const char *fw_name = NULL;
-	void __iomem *fw_base_addr = NULL;
-	struct device_node *node, *child;
-	const __be32 *prop;
-	unsigned int offset;
+	struct device *dev = exynos_acpm->dev;
+	u32 table = acpm_initdata->plugins;
+	char fw_name[FW_NAME_LEN];
+	struct plugin plugin;
+	bool attached, stay;
+	u32 base, offset;
+	int i, ret = 0;
 
-	plugins = (struct plugin *)(acpm_srambase + acpm_initdata->plugins);
+	if (table % 4 || acpm_initdata->num_plugins > 32 ||
+			!acpm_sram_range_ok(table, acpm_initdata->num_plugins * sizeof(plugin))) {
+		dev_err(dev, "bad firmware header: %u plugins at 0x%x\n",
+				acpm_initdata->num_plugins, table);
+		return -EINVAL;
+	}
 
 	for (i = 0; i < acpm_initdata->num_plugins; i++) {
-		if ((plugins[i].is_attached == 0 && plugins[i].stay_attached == 1) ||
-			(plugins[i].is_attached == 1 && plugins[i].stay_attached == 0)) {
+		memcpy_fromio(&plugin, acpm_srambase + table + i * sizeof(plugin),
+				sizeof(plugin));
+		plugin_name(plugin.fw_name, fw_name);
+		base = plugin.base_addr & ~0x1;
 
-			if (plugins[i].is_attached == 0 && plugins[i].stay_attached == 1) {
-				fw_name = (const char *)(acpm_srambase + plugins[i].fw_name);
-				if (!plugins[i].fw_name) {
-					dev_err(exynos_acpm->dev, "fw_name missing on plugins %d.\n", plugins[i].id);
+		dev_info(dev, "plugin %u: %s, base 0x%x size 0x%x, attached %u stay %u\n",
+				plugin.id, fw_name, base, plugin.size,
+				plugin.is_attached, plugin.stay_attached);
+
+		if (plugin.is_attached > 1 || plugin.stay_attached > 1)
+			continue;
+		attached = plugin.is_attached;
+		stay = plugin.stay_attached;
+
+		if (attached != stay) {
+			if (stay) {
+				if (!fw_name[0] || !plugin.base_addr) {
+					dev_err(dev, "name or base_addr missing on plugin %u.\n",
+							plugin.id);
 					return -ENOENT;
 				}
 
-				fw_base_addr = acpm_srambase + (plugins[i].base_addr & ~0x1);
-				if (!plugins[i].base_addr) {
-					dev_err(exynos_acpm->dev, "base_addr missing on plugins %d.\n", plugins[i].id);
-					return -ENOENT;
-				}
+				ret = plugin_dt_name(dev, i, fw_name);
+				if (ret)
+					return ret;
 
-				/* Override fw_name from acpm firmware if it is described on DT. */
-				node = of_get_child_by_name(exynos_acpm->dev->of_node, "dynamic-plugins");
-				for_each_child_of_node(node, child) {
-					prop = of_get_property(child, "plugin-id", &len);
-					if (!prop)
-						continue;
-					plugin_id = be32_to_cpup(prop);
-
-					if (plugin_id != i)
-						continue;
-
-					if (of_property_read_string(child, "fw-name", &fw_name)) {
-						dev_err(exynos_acpm->dev, "fw name of plugin %d is invalid in DT.\n", i);
-						return -EINVAL;
-					}
-				}
-
-				strncpy(name, fw_name, 50);
-				name[49]= 0;
-
-				firmware_update(exynos_acpm->dev, fw_base_addr, name);
+				ret = firmware_update(dev, base, fw_name);
+				if (ret)
+					continue;
 			}
 
-			ret = handle_dynamic_plugin(exynos_acpm->dev->of_node, plugins[i].id, plugins[i].stay_attached);
+			ret = handle_dynamic_plugin(dev->of_node, plugin.id, stay);
 			if (ret < 0)
-				dev_err(exynos_acpm->dev, "plugin attach/detach:%u fail! plugin_id:%d, ret:%d",
-						plugins[i].stay_attached, plugins[i].id, ret);
+				dev_err(dev, "plugin attach/detach:%u fail! plugin_id:%u, ret:%d",
+						stay, plugin.id, ret);
 
-			if (fw_name && strstr(fw_name, "dvfs"))
-				fvmap_base_address = fw_base_addr + plugins[i].size;
+			if (stay && strstr(fw_name, "dvfs") &&
+					acpm_sram_range_ok(base, plugin.size))
+				fvmap_base_address = acpm_srambase + base + plugin.size;
 
-		} else if (plugins[i].is_attached == 1 && plugins[i].stay_attached == 1) {
-			fw_name = (const char *)(acpm_srambase + plugins[i].fw_name);
+		} else if (attached && stay) {
+			if (!strstr(fw_name, "DVFS") && !strstr(fw_name, "dvfs"))
+				continue;
 
-			if (plugins[i].fw_name && fw_name &&
-					(strstr(fw_name, "DVFS") || strstr(fw_name, "dvfs"))) {
+			offset = 0;
+			of_property_read_u32(dev->of_node, "fvmap_offset", &offset);
+			if (!offset || !of_property_read_bool(dev->of_node, "use-plugin-library"))
+				offset += base;
 
-				fvmap_base_address = acpm_srambase + (plugins[i].base_addr & ~0x1);
-				prop = of_get_property(exynos_acpm->dev->of_node, "fvmap_offset", &len);
-				if (prop) {
-					offset = be32_to_cpup(prop);
-					fvmap_base_address += offset;
-
-					if (of_property_read_bool(exynos_acpm->dev->of_node, "use-plugin-library"))
-						fvmap_base_address = acpm_srambase + offset;
-
-					pr_err("acpm_sram_base: 0x%x\n", acpm_srambase);
-					pr_err("plugins[i].base_addr & ~0x1: 0x%x\n", (plugins[i].base_addr & ~0x1));
-					pr_err("fvmap_base_address: 0x%x\n", fvmap_base_address);
-				}
+			if (!acpm_sram_range_ok(offset, 4)) {
+				dev_err(dev, "voltage table outside SRAM: 0x%x\n", offset);
+				continue;
 			}
+			fvmap_base_address = acpm_srambase + offset;
+			dev_info(dev, "voltage table at SRAM + 0x%x\n", offset);
 		}
 	}
 
@@ -192,12 +224,6 @@ static int plugins_init(void)
 }
 
 #ifdef CONFIG_DEBUG_FS
-static int debug_log_level_get(void *data, unsigned long long *val)
-{
-
-	return 0;
-}
-
 static int debug_log_level_set(void *data, unsigned long long val)
 {
 	acpm_fw_log_level((unsigned int)val);
@@ -207,98 +233,62 @@ static int debug_log_level_set(void *data, unsigned long long val)
 
 static int debug_ipc_loopback_test_get(void *data, unsigned long long *val)
 {
-	struct ipc_config config;
-	int ret = 0;
 	unsigned int cmd[4] = {0, };
+	struct ipc_config config = {
+		.cmd = cmd,
+		.response = true,
+	};
+	unsigned long long start;
+	int ret;
 
-	config.cmd = cmd;
-	config.cmd[0] = (1 << ACPM_IPC_PROTOCOL_TEST);
-	config.cmd[0] |= 0x3 << ACPM_IPC_PROTOCOL_ID;
+	cmd[0] = (1 << ACPM_IPC_PROTOCOL_TEST);
+	cmd[0] |= 0x3 << ACPM_IPC_PROTOCOL_ID;
 
-	config.response = true;
-	config.indirection = false;
-
-	ipc_time_start = sched_clock();
-	ret = acpm_send_data(exynos_acpm->dev->of_node, 3, &config);
-	ipc_time_end = sched_clock();
-
-	if (!ret)
-		*val = ipc_time_end - ipc_time_start;
-	else
-		*val = 0;
-
-	config.cmd = NULL;
+	start = sched_clock();
+	ret = acpm_send_data(exynos_acpm->dev->of_node, &config);
+	*val = ret ? 0 : sched_clock() - start;
 
 	return 0;
 }
 
-static int debug_ipc_loopback_test_set(void *data, unsigned long long val)
-{
-
-	return 0;
-}
-
-DEFINE_SIMPLE_ATTRIBUTE(debug_log_level_fops,
-		debug_log_level_get, debug_log_level_set, "%llu\n");
-DEFINE_SIMPLE_ATTRIBUTE(debug_ipc_loopback_test_fops,
-		debug_ipc_loopback_test_get, debug_ipc_loopback_test_set, "%llu\n");
+DEFINE_DEBUGFS_ATTRIBUTE(debug_log_level_fops,
+		NULL, debug_log_level_set, "%llu\n");
+DEFINE_DEBUGFS_ATTRIBUTE(debug_ipc_loopback_test_fops,
+		debug_ipc_loopback_test_get, NULL, "%llu\n");
 
 static void acpm_debugfs_init(struct acpm_info *acpm)
 {
 	struct dentry *den;
 
 	den = debugfs_create_dir("acpm_framework", NULL);
-	debugfs_create_file("ipc_loopback_test", 0644, den, acpm, &debug_ipc_loopback_test_fops);
-	debugfs_create_file("log_level", 0644, den, NULL, &debug_log_level_fops);
+	debugfs_create_file("ipc_loopback_test", 0400, den, acpm, &debug_ipc_loopback_test_fops);
+	debugfs_create_file("log_level", 0200, den, NULL, &debug_log_level_fops);
 }
 #endif
 
-void *memcpy_align_4(void *dest, const void *src, unsigned int n)
+static int acpm_send_stop(unsigned int arg)
 {
-	unsigned int *dp = dest;
-	const unsigned int *sp = src;
-	int i;
+	unsigned int cmd[4] = {0, };
+	struct ipc_config config = {
+		.cmd = cmd,
+		.response = true,
+	};
 
-	if ((n % 4))
-		BUG();
+	cmd[0] = (1 << ACPM_IPC_PROTOCOL_STOP) | arg;
 
-	n = n >> 2;
-
-	for (i = 0; i < n; i++)
-		*dp++ = *sp++;
-
-	return dest;
+	return acpm_send_data(exynos_acpm->dev->of_node, &config);
 }
 
-void acpm_enter_wfi(void)
+bool exynos_acpm_timer_ready(void)
 {
-	struct ipc_config config;
-	int ret = 0;
-	unsigned int cmd[4] = {0, };
-
-	if (exynos_acpm->enter_wfi)
-		return;
-
-	config.cmd = cmd;
-	config.response = true;
-	config.indirection = false;
-	config.cmd[0] = 1 << ACPM_IPC_PROTOCOL_STOP;
-
-	ret = acpm_send_data(exynos_acpm->dev->of_node, ACPM_IPC_PROTOCOL_STOP, &config);
-
-	config.cmd = NULL;
-
-	if (ret) {
-		pr_err("[ACPM] acpm enter wfi fail!!\n");
-	} else {
-		pr_err("[ACPM] wfi done\n");
-		exynos_acpm->enter_wfi++;
-	}
+	return !!smp_load_acquire(&exynos_acpm);
 }
 
 u32 exynos_get_peri_timer_icvra(void)
 {
-       return (EXYNOS_PERI_TIMER_MAX - __raw_readl(exynos_acpm->timer_base + EXYNOS_TIMER_APM_TCVR)) & EXYNOS_PERI_TIMER_MAX;
+	return (EXYNOS_PERI_TIMER_MAX -
+		__raw_readl(exynos_acpm->timer_base + EXYNOS_TIMER_APM_TCVR)) &
+		EXYNOS_PERI_TIMER_MAX;
 }
 
 void exynos_acpm_timer_clear(void)
@@ -308,118 +298,70 @@ void exynos_acpm_timer_clear(void)
 
 void exynos_acpm_reboot(void)
 {
-	u32 soc_id, revision;
+	int ret;
+
+	if (!exynos_acpm || exynos_acpm->enter_wfi)
+		return;
 
 	acpm_ipc_set_waiting_mode(BUSY_WAIT);
 
-	soc_id = exynos_soc_info.product_id;
-	revision = exynos_soc_info.revision;
-
-	acpm_enter_wfi();
+	ret = acpm_send_stop(0);
+	if (ret) {
+		pr_err("[ACPM] acpm enter wfi fail!!\n");
+	} else {
+		pr_err("[ACPM] wfi done\n");
+		exynos_acpm->enter_wfi++;
+	}
 }
 EXPORT_SYMBOL_GPL(exynos_acpm_reboot);
 
 void exynos_acpm_ps_hold_down(void)
 {
-	struct ipc_config config;
-	int ret = 0;
-	unsigned int cmd[4] = {0, };
+	int ret;
+
+	if (!exynos_acpm)
+		return;
 
 	acpm_ipc_set_waiting_mode(BUSY_WAIT);
 
-	config.cmd = cmd;
-	config.response = true;
-	config.indirection = false;
-	config.cmd[0] = (1 << ACPM_IPC_PROTOCOL_STOP) | (ACPM_IPC_PS_HOLD_DOWN);
-
-	ret = acpm_send_data(exynos_acpm->dev->of_node, ACPM_IPC_PROTOCOL_STOP, &config);
+	/* The phone is off if this works */
+	ret = acpm_send_stop(ACPM_IPC_PS_HOLD_DOWN);
 
 	pr_err("PS HOLD down fail. (ret: %d)\n", ret);
 }
 EXPORT_SYMBOL_GPL(exynos_acpm_ps_hold_down);
 
-static int acpm_send_data(struct device_node *node, unsigned int check_id,
-		struct ipc_config *config)
-{
-	unsigned int channel_num, size;
-	int ret = 0;
-	int timeout_flag;
-	unsigned int id = 0;
-
-	if (!acpm_ipc_request_channel(node, NULL,
-				&channel_num, &size)) {
-		ipc_done = -1;
-
-		ipc_time_start = sched_clock();
-		ret = acpm_ipc_send_data(channel_num, config);
-
-		if (config->cmd[0] & ACPM_IPC_PROTOCOL_DP_CMD) {
-			id = config->cmd[0] & ACPM_IPC_PROTOCOL_IDX;
-			id = id	>> ACPM_IPC_PROTOCOL_ID;
-			ipc_done = id;
-		} else if (config->cmd[0] & (1 << ACPM_IPC_PROTOCOL_STOP)) {
-			ipc_done = ACPM_IPC_PROTOCOL_STOP;
-		} else if (config->cmd[0] & (1 << ACPM_IPC_PROTOCOL_TEST)) {
-			id = config->cmd[0] & ACPM_IPC_PROTOCOL_IDX;
-			id = id	>> ACPM_IPC_PROTOCOL_ID;
-			ipc_done = id;
-		} else {
-			id = config->cmd[0] & ACPM_IPC_PROTOCOL_IDX;
-			id = id	>> ACPM_IPC_PROTOCOL_ID;
-			ipc_done = id;
-		}
-
-		/* Response interrupt waiting */
-		UNTIL_EQUAL(ipc_done, check_id, timeout_flag);
-
-		if (timeout_flag)
-			ret = -ETIMEDOUT;
-
-		acpm_ipc_release_channel(node, channel_num);
-	} else {
-		pr_err("%s ipc request_channel fail, id:%u, size:%u\n",
-				__func__, channel_num, size);
-		ret = -EBUSY;
-	}
-
-	return ret;
-}
-
 static int acpm_probe(struct platform_device *pdev)
 {
-	struct acpm_info *acpm;
 	struct device_node *node = pdev->dev.of_node;
-	struct resource *res;
-	int ret = 0;
-
-	dev_info(&pdev->dev, "acpm probe\n");
+	struct acpm_info *acpm;
 
 	if (!node) {
-		dev_err(&pdev->dev, "driver doesnt support"
-				"non-dt devices\n");
+		dev_err(&pdev->dev, "driver doesnt support non-dt devices\n");
 		return -ENODEV;
 	}
 
-	acpm = devm_kzalloc(&pdev->dev,
-			sizeof(struct acpm_info), GFP_KERNEL);
-	if (IS_ERR(acpm))
-		return PTR_ERR(acpm);
+	/* The mailbox has its own node, which comes after this one */
+	if (!acpm_initdata || !acpm_sram_range_ok(0, 0))
+		return -EPROBE_DEFER;
+
+	acpm = devm_kzalloc(&pdev->dev, sizeof(struct acpm_info), GFP_KERNEL);
 	if (!acpm)
 		return -ENOMEM;
 
 	acpm->dev = &pdev->dev;
 
-	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "timer_apm");
-	acpm->timer_base = devm_ioremap_resource(&pdev->dev, res);
+	acpm->timer_base = devm_platform_ioremap_resource_byname(pdev, "timer_apm");
 	if (IS_ERR(acpm->timer_base))
-		dev_info(&pdev->dev, "could not find timer base addr \n");
+		return dev_err_probe(&pdev->dev, PTR_ERR(acpm->timer_base),
+				"could not find timer base addr\n");
 
-		if (of_property_read_u32(node, "peritimer-cnt", &acpm->timer_cnt))
-		pr_warn("No matching property: peritiemr_cnt\n");
+	if (of_property_read_u32(node, "peritimer-cnt", &acpm->timer_cnt)) {
+		dev_warn(&pdev->dev, "No matching property: peritimer-cnt\n");
+		acpm->timer_cnt = EXYNOS_PERI_TIMER_MAX;
+	}
 
-//	exynos_reboot_register_acpm_ops(exynos_acpm_reboot);
-
-	exynos_acpm = acpm;
+	smp_store_release(&exynos_acpm, acpm);
 
 #ifdef CONFIG_DEBUG_FS
 	acpm_debugfs_init(acpm);
@@ -430,11 +372,7 @@ static int acpm_probe(struct platform_device *pdev)
 	acpm_ipc_set_waiting_mode(BUSY_WAIT);
 	plugins_init();
 	dev_info(&pdev->dev, "acpm probe done.\n");
-	return ret;
-}
 
-static int acpm_remove(struct platform_device *pdev)
-{
 	return 0;
 }
 
@@ -442,15 +380,13 @@ static const struct of_device_id acpm_ipc_match[] = {
 	{ .compatible = "samsung,exynos-acpm-ipc" },
 	{},
 };
-MODULE_DEVICE_TABLE(of, acpm_ipc_match);
 
 static struct platform_driver samsung_acpm_ipc_driver = {
 	.probe	= acpm_ipc_probe,
-	.remove	= acpm_ipc_remove,
 	.driver	= {
 		.name = "exynos-acpm-ipc",
-		.owner	= THIS_MODULE,
 		.of_match_table	= acpm_ipc_match,
+		.suppress_bind_attrs = true,
 	},
 };
 
@@ -458,31 +394,29 @@ static const struct of_device_id acpm_match[] = {
 	{ .compatible = "samsung,exynos-acpm" },
 	{},
 };
-MODULE_DEVICE_TABLE(of, acpm_match);
 
 static struct platform_driver samsung_acpm_driver = {
 	.probe	= acpm_probe,
-	.remove	= acpm_remove,
 	.driver	= {
 		.name = "exynos-acpm",
-		.owner	= THIS_MODULE,
 		.of_match_table	= acpm_match,
+		.suppress_bind_attrs = true,
 	},
 };
 
-static int exynos_acpm_init(void)
+/*
+ * Built in, unlike in 5.10. The devices exist from arch_initcall_sync on, so
+ * each of these two probes here, the mailbox first. The power chip's drivers
+ * use the same initcall level and are linked after drivers/soc.
+ */
+static int __init exynos_acpm_init(void)
 {
-	platform_driver_register(&samsung_acpm_ipc_driver);
-	platform_driver_register(&samsung_acpm_driver);
-	return 0;
-}
-postcore_initcall_sync(exynos_acpm_init);
+	int ret;
 
-static void exynos_acpm_exit(void)
-{
-	platform_driver_unregister(&samsung_acpm_ipc_driver);
-	platform_driver_unregister(&samsung_acpm_driver);
-}
-module_exit(exynos_acpm_exit);
+	ret = platform_driver_register(&samsung_acpm_ipc_driver);
+	if (ret)
+		return ret;
 
-MODULE_LICENSE("GPL");
+	return platform_driver_register(&samsung_acpm_driver);
+}
+subsys_initcall(exynos_acpm_init);

@@ -30,6 +30,15 @@
 #include <linux/kthread.h>
 #include <dt-bindings/thermal/thermal_exynos.h>
 
+/*
+ * The mainline header of the same name numbers the calibration types
+ * differently. Here the value comes straight from the TRIMINFO register.
+ */
+#undef TYPE_ONE_POINT_TRIMMING
+#undef TYPE_TWO_POINT_TRIMMING
+#define TYPE_ONE_POINT_TRIMMING	0
+#define TYPE_TWO_POINT_TRIMMING	1
+
 #define MCELSIUS        1000
 
 enum soc_type {

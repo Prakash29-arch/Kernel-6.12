@@ -3,6 +3,7 @@
  * Copyright (c) 2020 Samsung Electronics Co., Ltd.
  */
 
+#include <linux/of.h>
 #include <linux/iommu.h>
 #include <linux/kmemleak.h>
 #include <linux/module.h>

@@ -5,6 +5,7 @@
 
 #define pr_fmt(fmt) "sysmmu: " fmt
 
+#include <linux/of.h>
 #include <linux/smc.h>
 #include <linux/arm-smccc.h>
 #include <linux/sec_debug.h>
@@ -91,7 +92,7 @@ static int sysmmu_fault_type[SYSMMU_FAULTS_NUM] = {
 
 struct samsung_sysmmu_fault_info {
 	struct sysmmu_drvdata *drvdata;
-	struct iommu_fault_event event;
+	struct samsung_iommu_fault fault;
 };
 
 static inline u32 __sysmmu_get_intr_status(struct sysmmu_drvdata *data,
@@ -496,6 +497,32 @@ irqreturn_t samsung_sysmmu_irq(int irq, void *dev_id)
 	return IRQ_WAKE_THREAD;
 }
 
+int samsung_iommu_register_fault_handler(struct device *dev,
+					 samsung_iommu_fault_handler_t handler,
+					 void *data)
+{
+	struct sysmmu_clientdata *client;
+
+	/* the private data of another IOMMU driver is not ours to read */
+	if (!dev_iommu_fwspec_get(dev))
+		return -ENODEV;
+
+	client = dev_iommu_priv_get(dev);
+	if (!client)
+		return -EINVAL;
+
+	client->fault_data = data;
+	smp_store_release(&client->fault_handler, handler);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(samsung_iommu_register_fault_handler);
+
+int samsung_iommu_unregister_fault_handler(struct device *dev)
+{
+	return samsung_iommu_register_fault_handler(dev, NULL, NULL);
+}
+EXPORT_SYMBOL_GPL(samsung_iommu_unregister_fault_handler);
+
 static int samsung_sysmmu_fault_notifier(struct device *dev, void *data)
 {
 	struct samsung_sysmmu_fault_info *fi;
@@ -510,7 +537,8 @@ static int samsung_sysmmu_fault_notifier(struct device *dev, void *data)
 
 	for (i = 0; i < client->sysmmu_count; i++) {
 		if (drvdata == client->sysmmus[i]) {
-			ret = iommu_report_device_fault(dev, &fi->event);
+			ret = client->fault_handler ?
+				client->fault_handler(&fi->fault, client->fault_data) : -EINVAL;
 			if (ret == -EAGAIN)
 				result = ret;
 			break;
@@ -530,17 +558,17 @@ irqreturn_t samsung_sysmmu_irq_thread(int irq, void *dev_id)
 	enum iommu_fault_reason reason;
 	struct samsung_sysmmu_fault_info fi = {
 		.drvdata = drvdata,
-		.event.fault.type = IOMMU_FAULT_DMA_UNRECOV,
+		.fault.type = SAMSUNG_FAULT_DMA_UNRECOV,
 	};
 
 	sysmmu_get_interrupt_info(drvdata, &itype, &addr, &vmid, is_secure);
 	reason = sysmmu_fault_type[itype];
 
-	fi.event.fault.event.addr = addr;
-	fi.event.fault.event.reason = reason;
+	fi.fault.event.addr = addr;
+	fi.fault.event.reason = reason;
 	if (reason == IOMMU_FAULT_REASON_PTE_FETCH ||
 	    reason == IOMMU_FAULT_REASON_PERMISSION)
-		fi.event.fault.type = IOMMU_FAULT_PAGE_REQ;
+		fi.fault.type = SAMSUNG_FAULT_PAGE_REQ;
 
 	ret = iommu_group_for_each_dev(group, &fi,
 				       samsung_sysmmu_fault_notifier);

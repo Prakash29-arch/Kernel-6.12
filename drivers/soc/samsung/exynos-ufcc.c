@@ -25,6 +25,7 @@
 
 #include <soc/samsung/exynos-cpupm.h>
 #include <soc/samsung/exynos-ufcc.h>
+#include <soc/samsung/cpu_subsys.h>
 #include <soc/samsung/freq-qos-tracer.h>
 
 /*********************************************************************/
@@ -796,7 +797,9 @@ int ufc_update_request(enum ufc_user_type user, enum ufc_ctrl_type type, int fre
 
 	req = get_ufc_request(type);
 	req->freq[user] = freq;
-	req->update();
+	/* not set before the driver is ready, a touch can come earlier */
+	if (req->update)
+		req->update();
 
 	mutex_unlock(&ufc.lock);
 
@@ -1140,9 +1143,11 @@ static const struct sysfs_ops ufc_sysfs_ops = {
 	.store	= ufc_sysfs_store,
 };
 
+ATTRIBUTE_GROUPS(exynos_ufc);
+
 static struct kobj_type ktype_ufc = {
 	.sysfs_ops	= &ufc_sysfs_ops,
-	.default_attrs	= exynos_ufc_attrs,
+	.default_groups	= exynos_ufc_groups,
 };
 
 static int init_ufc_sysfs(struct kobject *kobj)
@@ -1157,7 +1162,7 @@ static int init_ufc_sysfs(struct kobject *kobj)
 	}
 
 	/* /sys/devices/system/cpu/cpufreq_limit */
-	ret = sysfs_create_link(&cpu_subsys.dev_root->kobj, &ufc.kobj, "cpufreq_limit");
+	ret = cpu_subsys_create_link(&ufc.kobj, "cpufreq_limit");
 	if (ret) {
 		pr_info("Failed to link UFC sysfs to cpuctrl\n");
 		return ret;
@@ -1203,20 +1208,29 @@ static void ufc_free_all(void)
 
 	/* Free min/max_limit_table */
 	for (i = 0; i < ufc.row_size; i++) {
-		kfree(ufc.min_limit_table[i]);
-		kfree(ufc.min_limit_table[i]);
+		if (ufc.min_limit_table)
+			kfree(ufc.min_limit_table[i]);
+		if (ufc.max_limit_table)
+			kfree(ufc.max_limit_table[i]);
 	}
 	kfree(ufc.min_limit_table);
-	kfree(ufc.min_limit_table);
+	kfree(ufc.max_limit_table);
 
 	/* Free ufc_domain of domain_list */
 	for (i = 0; i < ufc.num_of_domain; i++) {
 		struct ufc_domain *dom = ufc.domain_list[i];
 
-		freq_qos_tracer_remove_request(&dom->min_qos_req);
-		freq_qos_tracer_remove_request(&dom->max_qos_req);
-		freq_qos_tracer_remove_request(&dom->min_qos_wo_boost_req);
-		if (cpumask_test_cpu(0, &dom->cpus))
+		if (!dom)
+			continue;
+
+		if (freq_qos_request_active(&dom->min_qos_req))
+			freq_qos_tracer_remove_request(&dom->min_qos_req);
+		if (freq_qos_request_active(&dom->max_qos_req))
+			freq_qos_tracer_remove_request(&dom->max_qos_req);
+		if (freq_qos_request_active(&dom->min_qos_wo_boost_req))
+			freq_qos_tracer_remove_request(&dom->min_qos_wo_boost_req);
+		if (cpumask_test_cpu(0, &dom->cpus) &&
+		    freq_qos_request_active(&dom->lit_max_qos_req))
 			freq_qos_tracer_remove_request(&dom->lit_max_qos_req);
 
 		kfree(dom->freq_table);
@@ -1546,7 +1560,16 @@ static int exynos_ufc_init(struct platform_device *pdev)
  *********************************************************************/
 static int exynos_ufcc_probe(struct platform_device *pdev)
 {
-	int ret;
+	int ret, cpu;
+
+	/* The limits go into the CPU frequency policies, so those come first */
+	for_each_online_cpu(cpu) {
+		struct cpufreq_policy *policy = cpufreq_cpu_get(cpu);
+
+		if (!policy)
+			return -EPROBE_DEFER;
+		cpufreq_cpu_put(policy);
+	}
 
 	ret = exynos_ucc_init(pdev);
 	if (ret)

@@ -64,4 +64,5 @@ static inline int exynos_tmu_isp_add_notifier(struct notifier_block *n)
 	return 0;
 }
 #endif
+bool exynos_tmu_ready(void);
 #endif /* __ASM_ARCH_TMU_H */

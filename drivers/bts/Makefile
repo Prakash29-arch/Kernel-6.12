@@ -1,3 +1,6 @@
+# The vendor code has printk formats that 5.10 did not check
+subdir-ccflags-y += -Wno-format -Wno-format-truncation -Wno-implicit-fallthrough
+
 #
 # Makefile for BTS device driver
 #

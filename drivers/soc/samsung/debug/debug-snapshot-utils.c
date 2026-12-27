@@ -4,6 +4,8 @@
  *		http://www.samsung.com
  */
 
+#include <linux/bitfield.h>
+#include <linux/panic_notifier.h>
 #include <linux/kernel.h>
 #include <linux/io.h>
 #include <linux/notifier.h>
@@ -232,9 +234,7 @@ static void dbg_snapshot_backtrace_stop(void)
 static int dbg_snapshot_on_accessable_stack(const struct task_struct *tsk,
 						unsigned long sp)
 {
-	struct stack_info __maybe_unused info;
-
-	if (on_task_stack(tsk, sp, 16, &info))
+	if (on_task_stack(tsk, sp, 16))
 		return true;
 	if (tsk != current || preemptible())
 		return false;
@@ -244,8 +244,23 @@ static int dbg_snapshot_on_accessable_stack(const struct task_struct *tsk,
 	return true;
 }
 
+/* struct stackframe and start_backtrace() of 5.10 */
+struct dss_stackframe {
+	unsigned long fp;
+	unsigned long pc;
+	unsigned long prev_fp;
+};
+
+static void dss_start_backtrace(struct dss_stackframe *frame, unsigned long fp,
+				unsigned long pc)
+{
+	frame->fp = fp;
+	frame->pc = pc;
+	frame->prev_fp = 0;
+}
+
 static int dbg_snapshot_unwind_frame(struct task_struct *tsk,
-					struct stackframe *frame)
+					struct dss_stackframe *frame)
 {
 	unsigned long fp = frame->fp;
 
@@ -293,7 +308,7 @@ static int dbg_snapshot_unwind_frame(struct task_struct *tsk,
 void dbg_snapshot_dump_backtrace(struct pt_regs *regs,
 				struct task_struct *tsk, void *data)
 {
-	struct stackframe frame;
+	struct dss_stackframe frame;
 	int skip = 0;
 	unsigned long pc = 0;
 	unsigned long lr = 0;
@@ -314,14 +329,14 @@ void dbg_snapshot_dump_backtrace(struct pt_regs *regs,
 		return;
 
 	if (tsk == current) {
-		start_backtrace(&frame,
+		dss_start_backtrace(&frame,
 				(unsigned long)__builtin_frame_address(0),
 				(unsigned long)dbg_snapshot_dump_backtrace);
 	} else {
 		/*
 		 * task blocked in __switch_to
 		 */
-		start_backtrace(&frame,
+		dss_start_backtrace(&frame,
 				thread_saved_fp(tsk),
 				thread_saved_pc(tsk));
 	}
@@ -593,9 +608,9 @@ int dbg_snapshot_kick_watchdog(void)
 }
 EXPORT_SYMBOL_GPL(dbg_snapshot_kick_watchdog);
 
-#define task_contributes_to_load(task)  ((task->state & TASK_UNINTERRUPTIBLE) != 0 && \
-		(task->flags & PF_FROZEN) == 0 && \
-		(task->state & TASK_NOLOAD) == 0)
+/* A frozen task is in TASK_FROZEN in 6.12, without TASK_UNINTERRUPTIBLE */
+#define state_contributes_to_load(state)  (((state) & TASK_UNINTERRUPTIBLE) != 0 && \
+		((state) & TASK_NOLOAD) == 0)
 
 static unsigned long dbg_snapshot_get_wchan(struct task_struct *p)
 {
@@ -612,22 +627,16 @@ static unsigned long dbg_snapshot_get_wchan(struct task_struct *p)
 
 static void dbg_snapshot_dump_one_task_info(struct task_struct *tsk, bool is_main)
 {
-	char state_array[] = {'R', 'S', 'D', 'T', 't', 'X',
-			'Z', 'P', 'x', 'K', 'W', 'I', 'N'};
-	unsigned char idx = 0;
-	unsigned long state, pc = 0;
+	unsigned int state;
+	unsigned long pc = 0;
 	unsigned long wchan;
 	char symname[KSYM_NAME_LEN];
 
 	if ((tsk == NULL) || !try_get_task_stack(tsk))
 		return;
 
-	state = tsk->state | tsk->exit_state;
+	state = READ_ONCE(tsk->__state);
 	pc = KSTK_EIP(tsk);
-	while (state) {
-		idx++;
-		state >>= 1;
-	}
 
 	wchan = dbg_snapshot_get_wchan(tsk);
 	snprintf(symname, KSYM_NAME_LEN, "%ps", wchan);
@@ -638,31 +647,25 @@ static void dbg_snapshot_dump_one_task_info(struct task_struct *tsk, bool is_mai
 	 */
 	touch_softlockup_watchdog();
 
-	pr_info("%8d %16llu %16llu %16llu %c(%4ld) %1d %16zx %16zx %c %16s [%s]\n",
+	pr_info("%8d %16llu %16llu %16llu %c(%4u) %1d %16zx %16zx %c %16s [%s]\n",
 		tsk->pid, tsk->utime, tsk->stime,
-		tsk->se.exec_start, state_array[idx], tsk->state,
+		tsk->se.exec_start, task_state_to_char(tsk), state,
 		task_cpu(tsk), pc, (unsigned long)tsk,
 		is_main ? '*' : ' ', tsk->comm, symname);
 
-	if (tsk->on_cpu && tsk->on_rq && tsk->cpu != smp_processor_id())
+	if (tsk->on_cpu && tsk->on_rq && task_cpu(tsk) != smp_processor_id())
 		return;
 
-	if (tsk->state == TASK_RUNNING || tsk->state == TASK_WAKING ||
-			task_contributes_to_load(tsk)) {
+	if (state == TASK_RUNNING || state == TASK_WAKING ||
+			state_contributes_to_load(state)) {
 		atomic_notifier_call_chain(&dump_task_notifier_list, 0,	(void *)tsk);
 		dump_backtrace(NULL, tsk, KERN_DEFAULT);
 	}
 }
 
-static inline struct task_struct *get_next_thread(struct task_struct *tsk)
-{
-	return container_of(tsk->thread_group.next, struct task_struct, thread_group);
-}
-
 static void dbg_snapshot_dump_task_info(void)
 {
-	struct task_struct *frst_tsk, *curr_tsk;
-	struct task_struct *frst_thr, *curr_thr;
+	struct task_struct *curr_tsk, *curr_thr;
 
 	pr_info("\n");
 	pr_info(" current proc : %d %s\n",
@@ -675,29 +678,10 @@ static void dbg_snapshot_dump_task_info(void)
 	pr_info("--------------------------------------------------------"
 			"-------------------------------------------------\n");
 
-	/* processes */
-	frst_tsk = &init_task;
-	curr_tsk = frst_tsk;
-	while (curr_tsk) {
-		dbg_snapshot_dump_one_task_info(curr_tsk,  true);
-		/* threads */
-		if (curr_tsk->thread_group.next != NULL) {
-			frst_thr = get_next_thread(curr_tsk);
-			curr_thr = frst_thr;
-			if (frst_thr != curr_tsk) {
-				while (curr_thr != NULL) {
-					dbg_snapshot_dump_one_task_info(curr_thr, false);
-					curr_thr = get_next_thread(curr_thr);
-					if (curr_thr == curr_tsk)
-						break;
-				}
-			}
-		}
-		curr_tsk = container_of(curr_tsk->tasks.next,
-					struct task_struct, tasks);
-		if (curr_tsk == frst_tsk)
-			break;
-	}
+	/* processes and their threads, no locks: this runs in a panic */
+	dbg_snapshot_dump_one_task_info(&init_task, true);
+	for_each_process_thread(curr_tsk, curr_thr)
+		dbg_snapshot_dump_one_task_info(curr_thr, curr_thr == curr_tsk);
 	pr_info("--------------------------------------------------------"
 			"-------------------------------------------------\n");
 }
@@ -1089,18 +1073,22 @@ static int dbg_snapshot_post_panic_handler(struct notifier_block *nb,
 	return 0;
 }
 
-static long probe_kernel_addr(void *dst, const void *src, size_t size)
+/*
+ * A register may point to device memory, and reading that can abort again, for
+ * example when its power domain is off. The CPU would then hang on ctrl_lock.
+ */
+static bool is_device_memory(const void *addr)
 {
-	long ret;
-	mm_segment_t old_fs = get_fs();
+	unsigned long flags, par;
 
-	set_fs(KERNEL_DS);
-	pagefault_disable();
-	ret = __copy_from_user_inatomic(dst, src, size);
-	pagefault_enable();
-	set_fs(old_fs);
+	local_irq_save(flags);
+	asm volatile("at s1e1r, %0" : : "r" (addr));
+	isb();
+	par = read_sysreg_par();
+	local_irq_restore(flags);
 
-	return ret;
+	/* not mapped is fine, copy_from_kernel_nofault() handles that */
+	return !(par & SYS_PAR_EL1_F) && !(FIELD_GET(SYS_PAR_EL1_ATTR, par) & 0xf0);
 }
 
 static void show_data(unsigned long addr, int nbytes, const char *name)
@@ -1126,7 +1114,8 @@ static void show_data(unsigned long addr, int nbytes, const char *name)
 	for (i = 0; i < nlines; i++) {
 		pr_cont("%04lx :", (unsigned long)p & 0xffff);
 		for (j = 0; j < 8; j++, p++) {
-			if (probe_kernel_addr(&data, p, sizeof(data)))
+			if (is_device_memory(p) ||
+			    copy_from_kernel_nofault(&data, p, sizeof(data)))
 				pr_cont(" ********");
 			else
 				pr_cont(" %08X", data);
@@ -1139,11 +1128,8 @@ static void show_extra_register_data(struct pt_regs *regs, int nbytes)
 {
 	unsigned int i;
 	unsigned long flags;
-	mm_segment_t fs;
 
 	raw_spin_lock_irqsave(&dss_desc.ctrl_lock, flags);
-	fs = get_fs();
-	set_fs(KERNEL_DS);
 
 	show_data(regs->pc - nbytes, nbytes * 2, "PC");
 	show_data(regs->regs[30] - nbytes, nbytes * 2, "LR");
@@ -1155,7 +1141,6 @@ static void show_extra_register_data(struct pt_regs *regs, int nbytes)
 		show_data(regs->regs[i] - nbytes, nbytes * 2, name);
 	}
 
-	set_fs(fs);
 	raw_spin_unlock_irqrestore(&dss_desc.ctrl_lock, flags);
 }
 
@@ -1415,8 +1400,6 @@ static struct input_handler dbg_snapshot_input_handler = {
 static void set_smc_pre_reading_ecc_sysreg(struct device *dev)
 {
 	struct device_node *np = dev->of_node;
-	struct property *prop;
-	const __be32 *cur;
 	int count, idx;
 	u32 val;
 
@@ -1425,7 +1408,7 @@ static void set_smc_pre_reading_ecc_sysreg(struct device *dev)
 		return;
 
 	idx = 0;
-	of_property_for_each_u32(np, "wa-pre-reading-ecc-sysreg", prop, cur, val)
+	of_property_for_each_u32(np, "wa-pre-reading-ecc-sysreg", val)
 		smc_pre_reading_ecc_sysreg[idx++] = (unsigned long)val;
 
 	dev_info(dev, "%s:[%lx][%lx][%lx][%lx]\n", __func__, smc_pre_reading_ecc_sysreg[0],

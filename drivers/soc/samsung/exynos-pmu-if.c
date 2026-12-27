@@ -10,23 +10,20 @@
  */
 
 #include <linux/module.h>
-#include <linux/of_platform.h>
 #include <linux/smp.h>
 #include <linux/regmap.h>
 #include <linux/mfd/syscon.h>
-#include <linux/platform_device.h>
 #include <linux/io.h>
 #include <linux/of.h>
-#include <soc/samsung/exynos-pmu-if.h>
-#include <linux/slab.h>
+#include <linux/of_address.h>
+#include <soc/samsung/exynos-pmu.h>
 
 /**
  * "pmureg" has the mapped base address of PMU(Power Management Unit)
  */
 static struct regmap *pmureg;
 static void __iomem *pmu_alive;
-static unsigned int *cpu_offset;
-static spinlock_t update_lock;
+static DEFINE_SPINLOCK(update_lock);
 
 /* Atomic operation for PMU_ALIVE registers. (offset 0~0x3FFF)
    When the targer register can be accessed by multiple masters,
@@ -76,28 +73,50 @@ int exynos_pmu_update(unsigned int offset, unsigned int mask, unsigned int val)
 	}
 }
 
-#if 0
-struct regmap *exynos_get_pmuregmap(void)
-{
-	return pmureg;
-}
-EXPORT_SYMBOL_GPL(exynos_get_pmuregmap);
-#endif
-
+/* exynos_get_pmu_regmap() comes from the mainline exynos-pmu.c in 6.12 */
 EXPORT_SYMBOL(exynos_pmu_read);
 EXPORT_SYMBOL(exynos_pmu_write);
 EXPORT_SYMBOL(exynos_pmu_update);
 
-
-//#define PMU_CPU_CONFIG_BASE			0x1000
+#define PMU_CPU_CONFIG_BASE			0x1000
 #define PMU_CPU_STATUS_BASE			0x1004
 #define CPU_LOCAL_PWR_CFG			0x1
 
 static int pmu_cpu_offset(unsigned int cpu)
 {
-	return cpu_offset[cpu];
-}
+	unsigned int offset = 0;
 
+	switch (cpu) {
+	case 0:
+		offset = 0x0;
+		break;
+	case 1:
+		offset = 0x80;
+		break;
+	case 2:
+		offset = 0x100;
+		break;
+	case 3:
+		offset = 0x180;
+		break;
+	case 4:
+		offset = 0x400;
+		break;
+	case 5:
+		offset = 0x480;
+		break;
+	case 6:
+		offset = 0x500;
+		break;
+	case 7:
+		offset = 0x580;
+		break;
+	default:
+		BUG();
+		break;
+	}
+	return offset;
+}
 #if 0
 static void pmu_cpu_ctrl(unsigned int cpu, int enable)
 {
@@ -109,7 +128,6 @@ static void pmu_cpu_ctrl(unsigned int cpu, int enable)
 			enable ? CPU_LOCAL_PWR_CFG : 0);
 }
 #endif
-
 static int pmu_cpu_state(unsigned int cpu)
 {
 	unsigned int offset, val = 0;
@@ -120,7 +138,6 @@ static int pmu_cpu_state(unsigned int cpu)
 	return ((val & CPU_LOCAL_PWR_CFG) == CPU_LOCAL_PWR_CFG);
 }
 
-#if 0
 #define CLUSTER_ADDR_OFFSET			0x8
 #define PMU_NONCPU_CONFIG_BASE			0x2040
 #define PMU_NONCPU_STATUS_BASE			0x2044
@@ -128,12 +145,12 @@ static int pmu_cpu_state(unsigned int cpu)
 #define MEMORY_CLUSTER_ADDR_OFFSET		0x21C
 #define NONCPU_LOCAL_PWR_CFG			0xF
 #define SHARED_CACHE_LOCAL_PWR_CFG		0x1
-
+#if 0
 static void pmu_cluster_ctrl(unsigned int cpu, int enable)
 {
 	unsigned int offset;
 
-	offset = topology_physical_package_id(cpu) * CLUSTER_ADDR_OFFSET;
+	offset = phy_cluster(cpu) * CLUSTER_ADDR_OFFSET;
 	regmap_update_bits(pmureg,
 			PMU_NONCPU_CONFIG_BASE + offset,
 			NONCPU_LOCAL_PWR_CFG,
@@ -145,7 +162,7 @@ static bool pmu_noncpu_state(unsigned int cpu)
 	unsigned int noncpu_stat = 0;
 	unsigned int offset;
 
-	offset = topology_physical_package_id(cpu) * CLUSTER_ADDR_OFFSET;
+	offset = phy_cluster(cpu) * CLUSTER_ADDR_OFFSET;
 	regmap_read(pmureg,
 		PMU_NONCPU_STATUS_BASE + offset, &noncpu_stat);
 
@@ -157,7 +174,7 @@ static int pmu_shared_cache_state(unsigned int cpu)
 	unsigned int shared_stat = 0;
 	unsigned int offset;
 
-	offset = topology_physical_package_id(cpu) * MEMORY_CLUSTER_ADDR_OFFSET;
+	offset = phy_cluster(cpu) * MEMORY_CLUSTER_ADDR_OFFSET;
 
 	regmap_read(pmureg,
 		PMU_MEMORY_CLUSTER1_NONCPU_STATUS + offset, &shared_stat);
@@ -175,10 +192,12 @@ static void exynos_cpu_down(unsigned int cpu)
 	pmu_cpu_ctrl(cpu, 0);
 }
 #endif
+
 static int exynos_cpu_state(unsigned int cpu)
 {
 	return pmu_cpu_state(cpu);
 }
+
 #if 0
 static void exynos_cluster_up(unsigned int cpu)
 {
@@ -204,10 +223,9 @@ struct exynos_cpu_power_ops exynos_cpu = {
 //	.cluster_down = exynos_cluster_down,
 //	.cluster_state = exynos_cluster_state,
 };
-EXPORT_SYMBOL_GPL(exynos_cpu);
+EXPORT_SYMBOL(exynos_cpu);
 
-
-#ifdef CONFIG_CP_PMUCAL
+#if 0 /* CONFIG_CP_PMUCAL is a module in 5.10, so this is left out there */
 #define PMU_CP_STAT		0x0038
 int exynos_check_cp_status(void)
 {
@@ -219,110 +237,40 @@ int exynos_check_cp_status(void)
 }
 #endif
 
-static struct bus_type exynos_info_subsys = {
-	.name = "exynos_info",
-	.dev_name = "exynos_info",
-};
-
-#define NR_CPUS_PER_CLUSTER		4
-static ssize_t core_status_show(struct device *dev,
-			struct device_attribute *attr, char *buf)
+/*
+ * 5.10 loads this module before the drivers that need the PMU. Built in, those
+ * can probe as soon as the devices exist, so take the registers from the
+ * device tree before that instead of in a probe of its own.
+ */
+static int __init exynos_pmu_init(void)
 {
-	ssize_t n = 0;
-	int cpu;
+	struct device_node *np;
+	void __iomem *alive;
+	struct regmap *map;
+	int idx;
 
-	for_each_possible_cpu(cpu) {
-		n += scnprintf(buf + n, 24, "CPU%d : %d\n",
-				cpu, exynos_cpu_state(cpu));
-	}
+	np = of_find_compatible_node(NULL, NULL, "samsung,exynos-pmu");
+	if (!np)
+		return -ENODEV;
 
-	return n;
-}
-
-static struct device_attribute cs_attr =
-	__ATTR(core_status, 0644, core_status_show, NULL);
-
-static struct attribute *cs_sysfs_attrs[] = {
-	&cs_attr.attr,
-	NULL,
-};
-
-static struct attribute_group cs_sysfs_group = {
-	.attrs = cs_sysfs_attrs,
-};
-
-static const struct attribute_group *cs_sysfs_groups[] = {
-	&cs_sysfs_group,
-	NULL,
-};
-
-static int exynos_pmu_probe(struct platform_device *pdev)
-{
-	struct device *dev = &pdev->dev;
-	struct resource *res;
-	int ret;
-
-	pmureg = syscon_regmap_lookup_by_phandle(dev->of_node,
-						"samsung,syscon-phandle");
-	if (IS_ERR(pmureg)) {
+	map = syscon_regmap_lookup_by_phandle(np, "samsung,syscon-phandle");
+	if (IS_ERR(map)) {
 		pr_err("Fail to get regmap of PMU\n");
-		return PTR_ERR(pmureg);
+		of_node_put(np);
+		return PTR_ERR(map);
 	}
 
-	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "pmu_alive");
-	pmu_alive = devm_ioremap_resource(dev, res);
-	if (IS_ERR(pmu_alive)) {
+	idx = of_property_match_string(np, "reg-names", "pmu_alive");
+	alive = idx < 0 ? NULL : of_iomap(np, idx);
+	of_node_put(np);
+	if (!alive) {
 		pr_err("Failed to get address of PMU_ALIVE\n");
-		return PTR_ERR(pmu_alive);
+		return -ENOMEM;
 	}
-	spin_lock_init(&update_lock);
 
-	if (subsys_system_register(&exynos_info_subsys,
-					cs_sysfs_groups))
-		pr_err("Fail to register exynos_info subsys\n");
-
-	ret = of_property_count_u32_elems(dev->of_node, "cpu_offset");
-	if (!ret) {
-		pr_err("%s: unabled to get cpu_offset\n",  __func__);
-	} else if (ret > 0) {
-		cpu_offset = kzalloc(sizeof(unsigned int) * ret, GFP_KERNEL);
-		of_property_read_u32_array(dev->of_node, "cpu_offset", cpu_offset, ret);
-	}
-	dev_info(dev, "exynos_pmu_if probe\n");
-
+	pmu_alive = alive;
+	pmureg = map;
 	return 0;
 }
-
-static const struct of_device_id of_exynos_pmu_match[] = {
-	{ .compatible = "samsung,exynos-pmu", },
-	{ },
-};
-MODULE_DEVICE_TABLE(of, of_exynos_pmu_match);
-
-static const struct platform_device_id exynos_pmu_ids[] = {
-	{ "exynos-pmu", },
-	{ }
-};
-
-static struct platform_driver exynos_pmu_if_driver = {
-	.driver = {
-		.name = "exynos-pmu-if",
-		.of_match_table = of_exynos_pmu_match,
-	},
-	.probe		= exynos_pmu_probe,
-	.id_table	= exynos_pmu_ids,
-};
-
-static int exynos_pmu_if_init(void)
-{
-	return platform_driver_register(&exynos_pmu_if_driver);
-}
-postcore_initcall_sync(exynos_pmu_if_init);
-
-static void exynos_pmu_if_exit(void)
-{
-	return platform_driver_unregister(&exynos_pmu_if_driver);
-}
-module_exit(exynos_pmu_if_exit);
-
+arch_initcall(exynos_pmu_init);
 MODULE_LICENSE("GPL");

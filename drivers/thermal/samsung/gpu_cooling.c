@@ -18,6 +18,7 @@
  *
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  */
+#include <linux/of.h>
 #include <linux/module.h>
 #include <linux/thermal.h>
 #include <linux/cpufreq.h>
@@ -470,7 +471,8 @@ static int gpufreq_apply_cooling(struct gpufreq_cooling_device *gpufreq_cdev,
 				     gpufreq_cdev->gpufreq_state);
 		return -EINVAL;
 	}
-#if defined(CONFIG_GPU_THERMAL_MODULE)
+#if IS_ENABLED(CONFIG_MALI_EXYNOS_THERMAL)
+	/* the Exynos 850 backend registers no notifier, it wants the direct call */
 	gpu_tmu_notifier(NULL, GPU_THROTTLING, &gpu_cooling_freq);
 #else
 	blocking_notifier_call_chain(&gpu_notifier, GPU_THROTTLING, &gpu_cooling_freq);
@@ -697,29 +699,39 @@ int exynos_gpu_add_notifier(struct notifier_block *n)
 }
 EXPORT_SYMBOL_GPL(exynos_gpu_add_notifier);
 
+/* get_thermal_instance() of 5.10, under tz->lock */
+static struct thermal_instance *
+find_thermal_instance(struct thermal_zone_device *tz,
+		      struct thermal_cooling_device *cdev, int trip)
+{
+	struct thermal_instance *instance;
+
+	if (trip < 0 || trip >= tz->num_trips)
+		return NULL;
+
+	list_for_each_entry(instance, &tz->trips[trip].thermal_instances, trip_node)
+		if (instance->cdev == cdev)
+			return instance;
+
+	return NULL;
+}
+
 static struct thermal_zone_device* parse_ect_cooling_level(struct thermal_cooling_device *cdev,
 				   char *tz_name)
 {
 	struct thermal_instance *instance;
 	struct thermal_zone_device *tz = NULL;
-	bool foundtz = false;
 	void *thermal_block;
 	struct ect_ap_thermal_function *function;
 	int i, temperature;
-	unsigned int freq;
+	unsigned int freq, rated = 0;
 
-	mutex_lock(&cdev->lock);
-	list_for_each_entry(instance, &cdev->thermal_instances, cdev_node) {
-		tz = instance->tz;
-		if (!strncasecmp(tz_name, tz->type, THERMAL_NAME_LENGTH)) {
-			foundtz = true;
-			break;
-		}
+	/* 6.12: an instance no longer points to its zone, look it up by name */
+	tz = thermal_zone_get_zone_by_name(tz_name);
+	if (IS_ERR(tz)) {
+		pr_err("%s: no thermal zone %s\n", __func__, tz_name);
+		return NULL;
 	}
-	mutex_unlock(&cdev->lock);
-
-	if (!foundtz)
-		goto skip_ect;
 
 	thermal_block = ect_get_block(BLOCK_AP_THERMAL);
 	if (!thermal_block)
@@ -729,6 +741,10 @@ static struct thermal_zone_device* parse_ect_cooling_level(struct thermal_coolin
 	if (!function)
 		goto skip_ect;
 
+	/* the ranges are sorted by temperature, so the first one is "no limit" */
+	if (function->num_of_range)
+		rated = function->range_list[0].max_frequency;
+
 	for (i = 0; i < function->num_of_range; ++i) {
 		unsigned long max_level = 0;
 		int level;
@@ -736,23 +752,32 @@ static struct thermal_zone_device* parse_ect_cooling_level(struct thermal_coolin
 		temperature = function->range_list[i].lower_bound_temperature;
 		freq = function->range_list[i].max_frequency;
 
-		instance = get_thermal_instance(tz, cdev, i);
+		cdev->ops->get_max_state(cdev, &max_level);
+		/*
+		 * The table in the phone ends at the clock Samsung sold the chip
+		 * with. The device tree may allow more, so "no limit" is the top
+		 * entry of the GPU's own table and not a number from this one.
+		 */
+		level = freq == rated ? 0 : gpufreq_cooling_get_level(0, freq);
+
+		if (level == THERMAL_CSTATE_INVALID)
+			level = max_level;
+
+		mutex_lock(&tz->lock);
+		instance = find_thermal_instance(tz, cdev, i);
+		if (instance)
+			instance->upper = level;
+		mutex_unlock(&tz->lock);
 		if (!instance) {
 			pr_err("%s: (%s, %d)instance isn't valid\n", __func__, tz_name, i);
 			goto skip_ect;
 		}
 
-		cdev->ops->get_max_state(cdev, &max_level);
-		level = gpufreq_cooling_get_level(0, freq);
-
-		if (level == THERMAL_CSTATE_INVALID)
-			level = max_level;
-
-		instance->upper = level;
-
 		pr_info("Parsed From ECT : %s: [%d] Temperature : %d, frequency : %u, level: %d\n",
 			tz_name, i, temperature, freq, level);
 	}
+	/* A zone that is hot already must not wait for its next event */
+	thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);
 skip_ect:
 	return tz;
 }
@@ -1005,13 +1030,11 @@ static int gpu_cooling_table_init(void)
 	return 0;
 }
 
-int exynos_gpu_cooling_init(void)
+static int exynos_gpu_cooling_init(void)
 {
 	struct device_node *np = NULL;
 	struct thermal_cooling_device *dev;
-	void *gen_block;
-	struct ect_gen_param_table *pwr_coeff;
-	u32 capacitance = 0, index;
+	u32 capacitance = 0;
 	int ret = 0;
 
 	ret = gpu_cooling_table_init();
@@ -1030,29 +1053,6 @@ int exynos_gpu_cooling_init(void)
 		pr_err("Fail to find device node\n");
 		return -EINVAL;
 	}
-#if 0
-	of_property_read_u32(np, "gpu_power_coeff", &capacitance);
-
-	if (of_property_read_bool(np, "use-em-coeff"))
-		goto regist;
-
-	if (!of_property_read_u32(np, "ect-coeff-index", &index)) {
-		gen_block = ect_get_block("GEN");
-		if (gen_block == NULL) {
-			pr_err("%s: Failed to get gen block from ECT\n", __func__);
-			goto regist;
-		}
-		pwr_coeff = ect_gen_param_get_table(gen_block, "DTM_PWR_Coeff");
-		if (pwr_coeff == NULL) {
-			pr_err("%s: Failed to get power coeff from ECT\n", __func__);
-			goto regist;
-		}
-		capacitance = pwr_coeff->parameter[index];
-	} else {
-		pr_err("%s: could not find ect-coeff-index\n", __func__);
-	}
-#endif
-regist:
 	dev = __gpufreq_cooling_register(np, NULL, capacitance);
 
 	if (IS_ERR(dev)) {
@@ -1062,5 +1062,34 @@ regist:
 
 	return ret;
 }
-late_initcall(exynos_gpu_cooling_init);
+
+/*
+ * 5.10 loaded this module after the GPU driver. Here the GPU may probe much
+ * later, and the temperature driver has to be there as well.
+ */
+static void gpu_cooling_retry(struct work_struct *work);
+static DECLARE_DELAYED_WORK(gpu_cooling_work, gpu_cooling_retry);
+static int gpu_cooling_tries;
+
+static void gpu_cooling_retry(struct work_struct *work)
+{
+	if (gpu_dvfs_get_step() && exynos_tmu_ready()) {
+		exynos_gpu_cooling_init();
+		return;
+	}
+
+	if (++gpu_cooling_tries > 300) {
+		pr_err("[GPU cooling] the GPU or its temperature sensor never came up\n");
+		return;
+	}
+
+	schedule_delayed_work(&gpu_cooling_work, msecs_to_jiffies(200));
+}
+
+static int __init gpu_cooling_start(void)
+{
+	schedule_delayed_work(&gpu_cooling_work, 0);
+	return 0;
+}
+late_initcall(gpu_cooling_start);
 MODULE_LICENSE("GPL");

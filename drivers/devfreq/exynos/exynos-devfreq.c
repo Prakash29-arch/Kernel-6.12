@@ -11,6 +11,7 @@
  * or (at your option) any later version.
  */
 
+#include <linux/vmalloc.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/version.h>
@@ -2171,7 +2172,14 @@ static int exynos_devfreq_suspend(struct device *dev)
 	if (!data->use_acpm && exynos_pm_qos_request_active(&data->default_pm_qos_min))
 		exynos_pm_qos_update_request(&data->default_pm_qos_min,
 				data->suspend_freq);
-	if (exynos_devfreq_get_freq(data->dev, &get_freq, data->clk, data))
+	/*
+	 * The audio (aud) domain is normally powered off by the time we
+	 * suspend; reading its clock then only logs "power domain is offed"
+	 * and "failed get freq" on every sleep. Skip the read in that case.
+	 */
+	if (data->pm_domain && !exynos_pd_status(data->pm_domain))
+		get_freq = 0;
+	else if (exynos_devfreq_get_freq(data->dev, &get_freq, data->clk, data))
 		dev_err(data->dev, "failed get freq\n");
 
 	dev->power.must_resume = true;
@@ -2234,6 +2242,9 @@ static int exynos_devfreq_resume(struct device *dev)
 #endif
 	if (!data->use_acpm && exynos_pm_qos_request_active(&data->default_pm_qos_min))
 		exynos_pm_qos_update_request(&data->default_pm_qos_min, data->default_qos);
+
+	/* The first change after sleep hung the power firmware in 6.12.17 */
+	dev_info(data->dev, "Resume done, asked for %lu\n", data->devfreq->previous_freq);
 
 	return ret;
 }
@@ -2527,7 +2538,7 @@ err_data:
 	return ret;
 }
 
-static int exynos_devfreq_remove(struct platform_device *pdev)
+static void exynos_devfreq_remove(struct platform_device *pdev)
 {
 	struct exynos_devfreq_data *data = platform_get_drvdata(pdev);
 #if defined(CONFIG_EXYNOS_DVFS_MANAGER) || defined(CONFIG_EXYNOS_DVFS_MANAGER_MODULE)
@@ -2567,8 +2578,6 @@ static int exynos_devfreq_remove(struct platform_device *pdev)
 	kfree(data->devfreq_profile.freq_table);
 	mutex_destroy(&data->lock);
 	kfree(data);
-
-	return 0;
 }
 
 static struct platform_device_id exynos_devfreq_driver_ids[] = {
@@ -2610,6 +2619,9 @@ static int exynos_devfreq_root_probe(struct platform_device *pdev)
 {
 	struct device_node *np;
 	int num_domains;
+
+	if (!cal_if_ready() || !exynos_dm_ready())
+		return -EPROBE_DEFER;
 
 	devfreq_simple_interactive_init();
 

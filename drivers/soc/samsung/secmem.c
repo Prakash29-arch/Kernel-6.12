@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
 #include <linux/device.h>
 #include <linux/uaccess.h>
 #include <linux/fs.h>
@@ -211,7 +212,7 @@ static long secmem_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		}
 
 		attachment->dma_map_attrs |= DMA_ATTR_SKIP_CPU_SYNC;
-		sgt = dma_buf_map_attachment(attachment, DMA_TO_DEVICE);
+		sgt = dma_buf_map_attachment_unlocked(attachment, DMA_TO_DEVICE);
 		if (!sgt) {
 			pr_err("smem ioctl error(%d)\n", __LINE__);
 			dma_buf_detach(dmabuf, attachment);
@@ -223,7 +224,7 @@ static long secmem_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		pr_debug("%s: physical addr from kernel space = 0x%08x\n",
 				__func__, (unsigned int)fd_info.phys);
 
-		dma_buf_unmap_attachment(attachment, sgt, DMA_TO_DEVICE);
+		dma_buf_unmap_attachment_unlocked(attachment, sgt, DMA_TO_DEVICE);
 		dma_buf_detach(dmabuf, attachment);
 		dma_buf_put(dmabuf);
 
@@ -393,13 +394,12 @@ out:
 	return 0;
 }
 
-static int exynos_secmem_remove(struct platform_device *pdev)
+static void exynos_secmem_remove(struct platform_device *pdev)
 {
 	secmem_dev = &(pdev->dev);
 #if defined(CONFIG_EXYNOS_DP_POWER_CONTROL)
 	pm_runtime_disable(secmem_dev);
 #endif
-	return 0;
 }
 
 #if 0

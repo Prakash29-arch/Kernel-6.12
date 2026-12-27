@@ -29,6 +29,7 @@ struct bts_bw {
 };
 
 #if IS_ENABLED(CONFIG_EXYNOS_BTS)
+bool bts_ready(void);
 int bts_get_bwindex(const char *name);
 int bts_update_bw(unsigned int index, struct bts_bw bw);
 unsigned int bts_get_scenindex(const char *name);
@@ -40,6 +41,7 @@ int bts_change_drex_config(int on);
 
 #else /* CONFIG_EXYNOS_BTS */
 
+static inline bool bts_ready(void) { return true; }
 #define bts_get_bwindex(a) do {} while (0)
 #define bts_update_bw(a, b) do {} while (0)
 #define bts_get_scenindex(a) do {} while (0)

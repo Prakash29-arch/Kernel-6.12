@@ -2110,7 +2110,7 @@ static int ect_dump_init(void)
 			return -ENOMEM;
 	}
 
-	ect_class = class_create(THIS_MODULE, "ect");
+	ect_class = class_create("ect");
 	if (IS_ERR(ect_class)) {
 		pr_err("%s: couldn't create class\n", __FILE__);
 		return PTR_ERR(ect_class);
@@ -2571,6 +2571,28 @@ static void *exynos_ect_request_region(unsigned long addr,
 	return v_addr;
 }
 
+static bool ect_probed;
+
+/*
+ * In 5.10 the modules are loaded in order. Built in, the users of the tables
+ * have to wait until the parameters left by the bootloader are mapped.
+ */
+int ect_wait_ready(void)
+{
+	struct device_node *np;
+	bool wait;
+
+	if (smp_load_acquire(&ect_probed))
+		return 0;
+
+	np = of_find_compatible_node(NULL, NULL, "samsung,exynos-ect");
+	wait = np && of_device_is_available(np);
+	of_node_put(np);
+
+	return wait ? -EPROBE_DEFER : 0;
+}
+EXPORT_SYMBOL_GPL(ect_wait_ready);
+
 static int exynos_ect_probe(struct platform_device *pdev)
 {
 	struct reserved_mem *rmem;
@@ -2580,19 +2602,21 @@ static int exynos_ect_probe(struct platform_device *pdev)
 	rmem = of_reserved_mem_lookup(rmem_np);
 	if (!rmem) {
 		dev_err(&pdev->dev, "failed to acquire memory region\n");
-			return 0;
+		smp_store_release(&ect_probed, true);
+		return 0;
 	}
 
 	ect_early_vm.phys_addr = rmem->base;
 	ect_early_vm.size = rmem->size;
 
-	pr_info("%s: Reserved memory for ect: addr=%lx, size=%lx\n",
-			__func__, ect_early_vm.phys_addr, ect_early_vm.size);
+	pr_info("%s: Reserved memory for ect: addr=%pa, size=%lx\n",
+			__func__, &ect_early_vm.phys_addr, ect_early_vm.size);
 
 	/* Translate PA to VA of message buffer */
 	ect_early_vm.addr = exynos_ect_request_region(ect_early_vm.phys_addr, ect_early_vm.size);
 	if (!ect_early_vm.addr) {
 		dev_err(&pdev->dev, "Fail to translate message buffer\n");
+		smp_store_release(&ect_probed, true);
 		return -EFAULT;
 	}
 
@@ -2602,6 +2626,7 @@ static int exynos_ect_probe(struct platform_device *pdev)
 	dev_info(&pdev->dev, "Exynos ect driver probe done!\n");
 
 	ect_dump_init();
+	smp_store_release(&ect_probed, true);
 
 	return 0;
 }

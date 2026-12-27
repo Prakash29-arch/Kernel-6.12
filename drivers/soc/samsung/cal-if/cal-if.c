@@ -1,4 +1,7 @@
 #include <linux/module.h>
+#include <linux/of.h>
+#include <linux/of_address.h>
+#include <linux/platform_device.h>
 #include <soc/samsung/debug-snapshot.h>
 #include <soc/samsung/ect_parser.h>
 #include <soc/samsung/cal-if.h>
@@ -526,6 +529,19 @@ int cal_chub_reset_release(void)
 EXPORT_SYMBOL(cal_chub_reset_release);
 #endif
 
+static bool cal_ready;
+
+/*
+ * The clock, power domain and cpufreq drivers call into this one without
+ * asking if it is up. In 5.10 the module load order takes care of that, here
+ * they ask with this and defer.
+ */
+bool cal_if_ready(void)
+{
+	return smp_load_acquire(&cal_ready);
+}
+EXPORT_SYMBOL_GPL(cal_if_ready);
+
 int cal_if_init(void *dev)
 {
 	static int cal_initialized;
@@ -601,6 +617,19 @@ static int cal_if_probe(struct platform_device *pdev)
 {
         struct device_node *np = pdev->dev.of_node;
         int ret;
+
+        /* The bootloader's tables and the firmware mailbox come first */
+        ret = ect_wait_ready();
+        if (ret)
+                return ret;
+
+        exynos_acpm_set_device(np);
+        ret = exynos_acpm_dvfs_request_channel();
+        if (ret)
+                return ret;
+        if (!get_fvmap_base())
+                return -EPROBE_DEFER;
+
         ret = cal_if_init(np);
         if (ret)
                 goto out;
@@ -610,6 +639,8 @@ static int cal_if_probe(struct platform_device *pdev)
 #endif
 
         ret = fvmap_init(get_fvmap_base());
+        if (!ret)
+                smp_store_release(&cal_ready, true);
 
 out:
         return ret;

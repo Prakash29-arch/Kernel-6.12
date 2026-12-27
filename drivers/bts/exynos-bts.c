@@ -10,6 +10,7 @@
  *
  */
 
+#include <linux/platform_device.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/slab.h>
@@ -2230,12 +2231,12 @@ int exynos_bts_debugfs_init(void)
 	return 0;
 }
 
-static int exynos_bts_syscore_suspend(void)
+static int exynos_bts_syscore_suspend(void *data)
 {
 	return 0;
 }
 
-static void exynos_bts_syscore_resume(void)
+static void exynos_bts_syscore_resume(void *data)
 {
 	struct bts_info *info = btsdev->bts_list;
 	unsigned int i = 0;
@@ -2250,9 +2251,13 @@ static void exynos_bts_syscore_resume(void)
 }
 
 /* Syscore operation */
-static struct syscore_ops exynos_bts_syscore_ops = {
+static const struct syscore_ops exynos_bts_syscore_ops = {
 	.suspend	= exynos_bts_syscore_suspend,
 	.resume		= exynos_bts_syscore_resume,
+};
+
+static struct syscore exynos_bts_syscore = {
+	.ops = &exynos_bts_syscore_ops,
 };
 
 /* BTS Initialize */
@@ -2519,9 +2524,21 @@ err:
 	return ret;
 }
 
+static bool bts_probed;
+
+/* Users without a device link wait for this before they call bts_*() */
+bool bts_ready(void)
+{
+	return smp_load_acquire(&bts_probed);
+}
+EXPORT_SYMBOL_GPL(bts_ready);
+
 static int bts_probe(struct platform_device *pdev)
 {
 	int ret = 0;
+
+	if (!cal_if_ready())
+		return -EPROBE_DEFER;
 
 	btsdev = devm_kmalloc(&pdev->dev, sizeof(struct bts_device), GFP_KERNEL);
 	if (btsdev == NULL)
@@ -2566,19 +2583,18 @@ static int bts_probe(struct platform_device *pdev)
 	if (ret)
 		dev_err(btsdev->dev, "exynos_bts_debugfs_init failed\n");
 #endif
-	register_syscore_ops(&exynos_bts_syscore_ops);
+	register_syscore(&exynos_bts_syscore);
+	smp_store_release(&bts_probed, true);
 
 	pr_info("%s successfully done.\n", __func__);
 
 	return ret;
 }
 
-static int bts_remove(struct platform_device *pdev)
+static void bts_remove(struct platform_device *pdev)
 {
 	devm_kfree(&pdev->dev, btsdev);
 	platform_set_drvdata(pdev, NULL);
-
-	return 0;
 }
 
 /* Device tree compatible information */

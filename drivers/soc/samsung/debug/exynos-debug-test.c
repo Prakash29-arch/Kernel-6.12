@@ -781,20 +781,24 @@ static const struct dev_pm_ops __maybe_unused s2r_lockup_pm_ops = {
 	.complete = s2r_lockup_complete,
 };
 
-static int s2r_lockup_syscore_suspend(void)
+static int s2r_lockup_syscore_suspend(void *data)
 {
 	make_lockup_matched_stage(eS2R_SYSCORE_SUSPEND);
 	return 0;
 }
 
-static void s2r_lockup_syscore_resume(void)
+static void s2r_lockup_syscore_resume(void *data)
 {
 	make_lockup_matched_stage(eS2R_SYSCORE_RESUME);
 }
 
-static struct syscore_ops s2r_lockup_syscore_ops = {
+static const struct syscore_ops s2r_lockup_syscore_ops = {
 	.suspend = s2r_lockup_syscore_suspend,
 	.resume = s2r_lockup_syscore_resume,
+};
+
+static struct syscore s2r_lockup_syscore = {
+	.ops = &s2r_lockup_syscore_ops,
 };
 
 static void simulate_S2RLOCKUP(char *arg)
@@ -1083,7 +1087,7 @@ static void init_s2r_lockup_test(void)
 
 	register_pm_notifier(&pre_s2r_pm_nb);
 	register_pm_notifier(&post_s2r_pm_nb);
-	register_syscore_ops(&s2r_lockup_syscore_ops);
+	register_syscore(&s2r_lockup_syscore);
 }
 
 static void exynos_debug_test_desc_init(void)

@@ -457,7 +457,7 @@ static int cpufreq_set_cur_state(struct thermal_cooling_device *cdev,
 
 	cpufreq_cdev->cpufreq_state = state;
 
-	dbg_snapshot_thermal(NULL, 1001, cpufreq_cdev->cdev->type,
+	dbg_snapshot_thermal(NULL, 1001, (char *)cpufreq_cdev->cdev->type,
 			cpufreq_cdev->freq_table[state].frequency);
 
 	ret = freq_qos_update_request(&cpufreq_cdev->qos_req,
@@ -466,7 +466,7 @@ static int cpufreq_set_cur_state(struct thermal_cooling_device *cdev,
 	if (ret == 1)
 		ret = 0;
 
-	dbg_snapshot_thermal(NULL, 1003, cpufreq_cdev->cdev->type,
+	dbg_snapshot_thermal(NULL, 1003, (char *)cpufreq_cdev->cdev->type,
 			cpufreq_cdev->policy->max);
 	return ret;
 }
@@ -701,29 +701,39 @@ static unsigned int find_next_max(struct cpufreq_frequency_table *table,
 	return max;
 }
 
+/* get_thermal_instance() of 5.10, under tz->lock */
+static struct thermal_instance *
+find_thermal_instance(struct thermal_zone_device *tz,
+		      struct thermal_cooling_device *cdev, int trip)
+{
+	struct thermal_instance *instance;
+
+	if (trip < 0 || trip >= tz->num_trips)
+		return NULL;
+
+	list_for_each_entry(instance, &tz->trips[trip].thermal_instances, trip_node)
+		if (instance->cdev == cdev)
+			return instance;
+
+	return NULL;
+}
+
 static struct thermal_zone_device* parse_ect_cooling_level(struct thermal_cooling_device *cdev,
 				   char *tz_name)
 {
 	struct thermal_instance *instance;
 	struct thermal_zone_device *tz = NULL;
-	bool foundtz = false;
 	void *thermal_block;
 	struct ect_ap_thermal_function *function;
 	int i, temperature;
 	unsigned int freq;
 
-	mutex_lock(&cdev->lock);
-	list_for_each_entry(instance, &cdev->thermal_instances, cdev_node) {
-		tz = instance->tz;
-		if (!strncasecmp(tz_name, tz->type, THERMAL_NAME_LENGTH)) {
-			foundtz = true;
-			break;
-		}
+	/* 6.12: an instance no longer points to its zone, look it up by name */
+	tz = thermal_zone_get_zone_by_name(tz_name);
+	if (IS_ERR(tz)) {
+		pr_err("%s: no thermal zone %s\n", __func__, tz_name);
+		return NULL;
 	}
-	mutex_unlock(&cdev->lock);
-
-	if (!foundtz)
-		goto skip_ect;
 
 	thermal_block = ect_get_block(BLOCK_AP_THERMAL);
 	if (!thermal_block)
@@ -741,23 +751,27 @@ static struct thermal_zone_device* parse_ect_cooling_level(struct thermal_coolin
 		temperature = function->range_list[i].lower_bound_temperature;
 		freq = function->range_list[i].max_frequency;
 
-		instance = get_thermal_instance(tz, cdev, i);
-		if (!instance) {
-			pr_err("%s: (%s, %d)instance isn't valid\n", __func__, tz_name, i);
-			goto skip_ect;
-		}
-
 		cdev->ops->get_max_state(cdev, &max_level);
 		level = get_level(cpufreq_cdev, freq);
 
 		if (level == THERMAL_CSTATE_INVALID)
 			level = max_level;
 
-		instance->upper = level;
+		mutex_lock(&tz->lock);
+		instance = find_thermal_instance(tz, cdev, i);
+		if (instance)
+			instance->upper = level;
+		mutex_unlock(&tz->lock);
+		if (!instance) {
+			pr_err("%s: (%s, %d)instance isn't valid\n", __func__, tz_name, i);
+			goto skip_ect;
+		}
 
 		pr_info("Parsed From ECT : %s: [%d] Temperature : %d, frequency : %u, level: %d\n",
 			tz_name, i, temperature, freq, level);
 	}
+	/* A zone that is hot already must not wait for its next event */
+	thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);
 skip_ect:
 	return tz;
 }
@@ -828,7 +842,7 @@ __cpufreq_cooling_register(struct device_node *np,
 		goto free_idle_time;
 	}
 
-	ret = ida_simple_get(&cpufreq_ida, 0, 0, GFP_KERNEL);
+	ret = ida_alloc(&cpufreq_ida, GFP_KERNEL);
 	if (ret < 0) {
 		cdev = ERR_PTR(ret);
 		goto free_table;
@@ -886,10 +900,10 @@ __cpufreq_cooling_register(struct device_node *np,
 	if (IS_ERR(cdev))
 		goto remove_qos_req;
 
+	cpufreq_cdev->cdev = cdev;
 	cpufreq_cdev->tz = parse_ect_cooling_level(cdev, tz_name);
 
 	cpufreq_cdev->clipped_freq = cpufreq_cdev->freq_table[0].frequency;
-	cpufreq_cdev->cdev = cdev;
 
 	mutex_lock(&cooling_list_lock);
 	list_add(&cpufreq_cdev->node, &cpufreq_cdev_list);
@@ -900,7 +914,7 @@ __cpufreq_cooling_register(struct device_node *np,
 remove_qos_req:
 	freq_qos_tracer_remove_request(&cpufreq_cdev->qos_req);
 remove_ida:
-	ida_simple_remove(&cpufreq_ida, cpufreq_cdev->id);
+	ida_free(&cpufreq_ida, cpufreq_cdev->id);
 free_table:
 	kfree(cpufreq_cdev->freq_table);
 free_idle_time:

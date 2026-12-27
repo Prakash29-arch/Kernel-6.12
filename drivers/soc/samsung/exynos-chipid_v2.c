@@ -448,7 +448,7 @@ static void exynos_chipid_get_chipid_info(void)
 }
 
 void get_additional_info(unsigned long addr) {
-	unsigned long additional_info1_val;
+	unsigned long additional_info1_val = 0;
 	u32 additional_info2_val;
 
 	exynos_smc_readsfr(addr + ADDITIONAL_INFO1_OFFSET, &additional_info1_val);

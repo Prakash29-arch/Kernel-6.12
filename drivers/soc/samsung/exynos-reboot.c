@@ -21,7 +21,7 @@
 #include <linux/reboot.h>
 #include <linux/soc/samsung/exynos-soc.h>
 #include <soc/samsung/debug-snapshot.h>
-#ifdef CONFIG_EXYNOS_ACPM
+#if 0 /* CONFIG_EXYNOS_ACPM is a module in 5.10, so this is left out there */
 #include <soc/samsung/acpm_ipc_ctrl.h>
 #endif
 #include <soc/samsung/exynos-pmu.h>
@@ -92,7 +92,7 @@ static void exynos_power_off_v1(void)
 		 * after exynos_acpm_reboot is called
 		 * power on status cannot be read */
 		if ((poweroff_try) || (!s2mpu12_read_pwron_status())) {
-#ifdef CONFIG_EXYNOS_ACPM
+#if 0 /* CONFIG_EXYNOS_ACPM is a module in 5.10, so this is left out there */
 			exynos_acpm_reboot();
 #endif
 			dbg_snapshot_scratch_clear();
@@ -136,7 +136,7 @@ int  exynos_restart_v1(struct notifier_block *this, unsigned long mode, void *cm
 	const struct exynos_reboot_variant *variant = exynos_reboot.variant;
 	u32 soc_id, revision;
 
-#ifdef CONFIG_EXYNOS_ACPM
+#if 0 /* CONFIG_EXYNOS_ACPM is a module in 5.10, so this is left out there */
 	exynos_acpm_reboot();
 #endif
 	exynos_reboot_parse(cmd);
@@ -277,7 +277,7 @@ static struct platform_driver exynos_reboot_driver = {
 
 static int reset_reason_setup(char *str)
 {
-	strncpy(exynos_reboot.reset_reason, str, strlen(str));
+	strscpy(exynos_reboot.reset_reason, str);
 
 	return 1;
 }

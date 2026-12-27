@@ -4,6 +4,7 @@
  *		http://www.samsung.com
  */
 
+#include <linux/of.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/module.h>
@@ -169,6 +170,9 @@ struct item##_log *dss_get_last_##item##_log(int cpu) {			\
 	struct item##_log *entry = (struct item##_log *)		\
 		dbg_snapshot_get_log_item(#item"_log")->entry.vaddr;	\
 	if (cpu < 0 || cpu >= dss_get_len_##item##_log())		\
+		return NULL;						\
+	/* nothing logged (item is off): there is no last entry */	\
+	if (!atomic_read(&dss_log_misc.item##_log_idx[cpu]))		\
 		return NULL;						\
 	entry = &entry[dss_get_len_##item##_log_by_cpu(cpu) * cpu];	\
 	return &entry[dss_get_last_##item##_log_idx(cpu)];		\
@@ -362,7 +366,8 @@ static void dbg_snapshot_task(int cpu, struct task_struct *task)
 
 static void dbg_snapshot_sched_switch(void *ignore, bool preempt,
 				      struct task_struct *prev,
-				      struct task_struct *next)
+				      struct task_struct *next,
+				      unsigned int prev_state)
 {
 	dbg_snapshot_task(raw_smp_processor_id(), next);
 }
@@ -494,6 +499,7 @@ __maybe_unused static void dbg_snapshot_reg(unsigned char io_type,
 
 __maybe_unused static void dbg_snapshot_reg_write(void *ignore,
 						unsigned long fn,
+						unsigned long fn0,
 						u64 val, u8 width,
 						volatile void __iomem *addr)
 {
@@ -501,14 +507,14 @@ __maybe_unused static void dbg_snapshot_reg_write(void *ignore,
 }
 
 __maybe_unused static void dbg_snapshot_reg_read(void *ignore,
-					unsigned long fn, u8 width,
+					unsigned long fn, unsigned long fn0, u8 width,
 					const volatile void __iomem *addr)
 {
 	dbg_snapshot_reg('r', width, 0, (void *)addr, fn);
 }
 
 __maybe_unused static void dbg_snapshot_reg_post_read(void *ignore,
-					unsigned long fn, u64 val, u8 width,
+					unsigned long fn, unsigned long fn0, u64 val, u8 width,
 					const volatile void __iomem *addr)
 {
 	dbg_snapshot_reg('R', width, val, (void *)addr, fn);
@@ -888,7 +894,7 @@ static void dbg_snapshot_print_irq(void)
 			continue;
 
 		for_each_possible_cpu(cpu)
-			irq_stat += *per_cpu_ptr(desc->kstat_irqs, cpu);
+			irq_stat += per_cpu_ptr(desc->kstat_irqs, cpu)->cnt;
 
 		if (!irq_stat)
 			continue;

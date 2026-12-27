@@ -25,6 +25,7 @@
 #include <linux/syscore_ops.h>
 
 #include <asm/cpuidle.h>
+#include <soc/samsung/exynos-cpupm.h>
 #include <trace/hooks/cpuidle_psci.h>
 
 #include "cpuidle-psci.h"
@@ -419,6 +420,14 @@ static int psci_cpuidle_probe(struct platform_device *pdev)
 	int cpu, ret;
 	struct cpuidle_driver *drv;
 	struct cpuidle_device *dev;
+
+	/*
+	 * A core that goes to C2 on an Exynos 850 only wakes up again after
+	 * exynos-cpupm has prepared the PMU for it. Until then there are no idle
+	 * states at all and the cores use plain WFI.
+	 */
+	if (!exynos_cpupm_ready())
+		return -EPROBE_DEFER;
 
 	for_each_possible_cpu(cpu) {
 		ret = psci_idle_init_cpu(&pdev->dev, cpu);

@@ -1,6 +1,7 @@
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
+#include <linux/vmalloc.h>
 #include <linux/io.h>
 #include <linux/debugfs.h>
 #include <linux/uaccess.h>
@@ -255,7 +256,8 @@ static void fvmap_copy_from_sram(void __iomem *map_base, void __iomem *sram_base
 
 	fvmap_header = map_base;
 	header = vmalloc(FVMAP_SIZE);
-	memcpy(header, sram_base, FVMAP_SIZE);
+	/* SRAM is device memory, memcpy() may do unaligned accesses there */
+	memcpy_fromio(header, sram_base, FVMAP_SIZE);
 	header_base = (void __iomem *)header;
 
 	size = cmucal_get_list_size(ACPM_VCLK_TYPE);

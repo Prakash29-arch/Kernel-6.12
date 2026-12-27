@@ -4,3 +4,9 @@
 #
 obj-$(CONFIG_EXYNOS_THERMAL)			+= exynos_thermal.o
 exynos_thermal-y				:= exynos_tmu.o
+
+obj-$(CONFIG_EXYNOS_THERMAL_V2)			+= exynos_thermal_v2.o
+exynos_thermal_v2-y				+= exynos_tmu_v2.o
+exynos_thermal_v2-y				+= exynos_acpm_tmu.o
+exynos_thermal_v2-$(CONFIG_EXYNOS_CPU_THERMAL)	+= cpu_cooling.o
+obj-$(CONFIG_GPU_THERMAL)		+= gpu_cooling.o

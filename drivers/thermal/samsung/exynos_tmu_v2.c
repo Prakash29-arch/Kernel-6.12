@@ -44,7 +44,9 @@
 #include <linux/debugfs.h>
 #include <uapi/linux/sched/types.h>
 #include <soc/samsung/debug-snapshot.h>
+#if IS_ENABLED(CONFIG_DEBUG_SNAPSHOT)
 #include <soc/samsung/debug-snapshot-log.h>
+#endif
 #include <soc/samsung/tmu.h>
 #include <soc/samsung/ect_parser.h>
 #include <soc/samsung/exynos-mcinfo.h>
@@ -405,6 +407,49 @@ static u32 t_bgri_trim;
 static u32 t_vref_trim;
 static u32 t_vbei_trim;
 
+/*
+ * 6.12 keeps the trips in the zone instead of behind of_thermal_*() and the
+ * get_trip_*() callbacks.
+ */
+static int tmu_get_trip_temp(struct thermal_zone_device *tz, int trip, int *temp)
+{
+	if (trip < 0 || trip >= tz->num_trips)
+		return -EDOM;
+
+	*temp = READ_ONCE(tz->trips[trip].trip.temperature);
+	return 0;
+}
+
+static int tmu_get_trip_hyst(struct thermal_zone_device *tz, int trip, int *hyst)
+{
+	if (trip < 0 || trip >= tz->num_trips)
+		return -EDOM;
+
+	*hyst = READ_ONCE(tz->trips[trip].trip.hysteresis);
+	return 0;
+}
+
+static int tmu_get_trip_type(struct thermal_zone_device *tz, int trip,
+			     enum thermal_trip_type *type)
+{
+	if (trip < 0 || trip >= tz->num_trips)
+		return -EDOM;
+
+	*type = tz->trips[trip].trip.type;
+	return 0;
+}
+
+static int tmu_set_trip_temp(struct thermal_zone_device *tz, int trip, int temp)
+{
+	if (trip < 0 || trip >= tz->num_trips)
+		return -EDOM;
+
+	mutex_lock(&tz->lock);
+	thermal_zone_set_trip_temp(tz, &tz->trips[trip].trip, temp);
+	mutex_unlock(&tz->lock);
+	return 0;
+}
+
 static void exynos_report_trigger(struct exynos_tmu_data *p)
 {
 	struct thermal_zone_device *tz = p->tzd;
@@ -449,76 +494,17 @@ static int temp_to_code_with_sensorinfo(struct exynos_tmu_data *data, u16 temp, 
 	return temp_code;
 }
 
-/*
- * Calculate a temperature value from a temperature code.
- * The unit of the temperature is degree Celsius.
- */
-static int code_to_temp(struct exynos_tmu_data *data, u16 temp_code)
-{
-	struct exynos_tmu_platform_data *pdata = data->pdata;
-	int temp;
-
-	switch (pdata->cal_type) {
-	case TYPE_TWO_POINT_TRIMMING:
-		temp = (temp_code - data->temp_error1) *
-			(pdata->second_point_trim - pdata->first_point_trim) /
-			(data->temp_error2 - data->temp_error1) +
-			pdata->first_point_trim;
-		break;
-	case TYPE_ONE_POINT_TRIMMING:
-		temp = temp_code - data->temp_error1 + pdata->first_point_trim;
-		break;
-	default:
-		temp = temp_code - pdata->default_temp_offset;
-		break;
-	}
-
-	return temp;
-}
-
-/*
- * Calculate a temperature value with the index from a temperature code.
- * The unit of the temperature is degree Celsius.
- */
-static int code_to_temp_with_sensorinfo(struct exynos_tmu_data *data, u16 temp_code, struct sensor_info *info)
-{
-	struct exynos_tmu_platform_data *pdata = data->pdata;
-	int temp;
-
-	switch (info->cal_type) {
-	case TYPE_TWO_POINT_TRIMMING:
-		temp = (temp_code - info->temp_error1) *
-			(pdata->second_point_trim - pdata->first_point_trim) /
-			(info->temp_error2 - info->temp_error1) +
-			pdata->first_point_trim;
-		break;
-	case TYPE_ONE_POINT_TRIMMING:
-		temp = temp_code - info->temp_error1 + pdata->first_point_trim;
-		break;
-	default:
-		temp = temp_code - pdata->default_temp_offset;
-		break;
-	}
-
-	/* temperature should range between minimum and maximum */
-	if (temp > EXYNOS_MAX_TEMP)
-		temp = EXYNOS_MAX_TEMP;
-	else if (temp < EXYNOS_MIN_TEMP)
-		temp = EXYNOS_MIN_TEMP;
-
-	return temp;
-}
 static int exynos_tmu_initialize(struct platform_device *pdev)
 {
 	struct exynos_tmu_data *data = platform_get_drvdata(pdev);
 	int ret;
 
-	if (of_thermal_get_ntrips(data->tzd) > data->ntrip) {
+	if (data->tzd->num_trips > data->ntrip) {
 		dev_info(&pdev->dev,
 			 "More trip points than supported by this TMU.\n");
 		dev_info(&pdev->dev,
 			 "%d trip points should be configured in polling mode.\n",
-			 (of_thermal_get_ntrips(data->tzd) - data->ntrip));
+			 (data->tzd->num_trips - data->ntrip));
 	}
 
 	mutex_lock(&data->lock);
@@ -591,8 +577,8 @@ static int exynos3830_tmu_initialize(struct platform_device *pdev)
 
 		interrupt_count = 0;
 		/* Write temperature code for rising and falling threshold */
-		for (i = (of_thermal_get_ntrips(tz) - 1); i >= 0; i--) {
-			tz->ops->get_trip_type(tz, i, &type);
+		for (i = (tz->num_trips - 1); i >= 0; i--) {
+			tmu_get_trip_type(tz, i, &type);
 
 			if (type == THERMAL_TRIP_PASSIVE)
 				continue;
@@ -602,10 +588,10 @@ static int exynos3830_tmu_initialize(struct platform_device *pdev)
 
 			reg_off += EXYNOS_TMU_REG_THD(sensor);
 
-			tz->ops->get_trip_temp(tz, i, &temp);
+			tmu_get_trip_temp(tz, i, &temp);
 			temp /= MCELSIUS;
 
-			tz->ops->get_trip_hyst(tz, i, &temp_hist);
+			tmu_get_trip_hyst(tz, i, &temp_hist);
 			temp_hist = temp - (temp_hist / MCELSIUS);
 
 			/* Set 9-bit temperature code for rising threshold levels */
@@ -663,8 +649,8 @@ static void tmu_irqs_enable(struct platform_device *pdev)
 	unsigned int interrupt_en = 0, bit_off;
 	enum thermal_trip_type type;
 
-	for (i = (of_thermal_get_ntrips(tz) - 1); i >= 0; i--) {
-		tz->ops->get_trip_type(tz, i, &type);
+	for (i = (tz->num_trips - 1); i >= 0; i--) {
+		tmu_get_trip_type(tz, i, &type);
 
 		if (type == THERMAL_TRIP_PASSIVE)
 			continue;
@@ -672,7 +658,7 @@ static void tmu_irqs_enable(struct platform_device *pdev)
 		bit_off = EXYNOS_TMU_INTEN_RISE7_SHIFT - interrupt_count;
 
 		/* rising interrupt */
-		interrupt_en |= of_thermal_is_trip_valid(tz, i) << bit_off;
+		interrupt_en |= 1 << bit_off;
 		interrupt_count++;
 	}
 
@@ -781,9 +767,8 @@ static void exynos3830_tmu_control(struct platform_device *pdev, bool on)
 }
 #define MCINFO_LOG_THRESHOLD	(4)
 
-static int exynos_get_temp(void *p, int *temp)
+static int exynos_read_temp(struct exynos_tmu_data *data, int *temp)
 {
-	struct exynos_tmu_data *data = p;
 #if IS_ENABLED(CONFIG_EXYNOS_MCINFO)
 	unsigned int mcinfo_count;
 	unsigned int mcinfo_result[4] = {0, 0, 0, 0};
@@ -850,6 +835,11 @@ static int exynos_get_temp(void *p, int *temp)
 	return 0;
 }
 
+static int exynos_get_temp(struct thermal_zone_device *tz, int *temp)
+{
+	return exynos_read_temp(thermal_zone_device_priv(tz), temp);
+}
+
 #if IS_ENABLED(CONFIG_SEC_BOOTSTAT)
 void sec_bootstat_get_thermal(int *temp)
 {
@@ -857,13 +847,13 @@ void sec_bootstat_get_thermal(int *temp)
 
 	list_for_each_entry(data, &dtm_dev_list, node) {
 		if (!strncasecmp(data->tmu_name, "LITTLE0", THERMAL_NAME_LENGTH)) {
-			exynos_get_temp(data, &temp[0]);
+			exynos_read_temp(data, &temp[0]);
 			temp[0] /= 1000;
 		} else if (!strncasecmp(data->tmu_name, "LITTLE1", THERMAL_NAME_LENGTH)) {
-			exynos_get_temp(data, &temp[1]);
+			exynos_read_temp(data, &temp[1]);
 			temp[1] /= 1000;
 		} else if (!strncasecmp(data->tmu_name, "G3D", THERMAL_NAME_LENGTH)) {
-			exynos_get_temp(data, &temp[2]);
+			exynos_read_temp(data, &temp[2]);
 			temp[2] /= 1000;
 		} else
 			continue;
@@ -872,18 +862,12 @@ void sec_bootstat_get_thermal(int *temp)
 EXPORT_SYMBOL(sec_bootstat_get_thermal);
 #endif
 
-static int exynos_get_trend(void *p, int trip, enum thermal_trend *trend)
+static int exynos_get_trend(struct thermal_zone_device *tz,
+			    const struct thermal_trip *trip,
+			    enum thermal_trend *trend)
 {
-	struct exynos_tmu_data *data = p;
-	struct thermal_zone_device *tz = data->tzd;
-	int trip_temp, ret = 0;
-
-	if (tz == NULL)
-		return ret;
-
-	ret = tz->ops->get_trip_temp(tz, trip, &trip_temp);
-	if (ret < 0)
-		return ret;
+	struct exynos_tmu_data *data = thermal_zone_device_priv(tz);
+	int trip_temp = READ_ONCE(trip->temperature);
 
 	if (data->use_pi_thermal) {
 		*trend = THERMAL_TREND_STABLE;
@@ -920,9 +904,9 @@ static void exynos3830_tmu_set_emulation(struct exynos_tmu_data *data,
 	writel(val, data->base + emul_con);
 }
 
-static int exynos_tmu_set_emulation(void *drv_data, int temp)
+static int exynos_tmu_set_emulation(struct thermal_zone_device *tz, int temp)
 {
-	struct exynos_tmu_data *data = drv_data;
+	struct exynos_tmu_data *data = thermal_zone_device_priv(tz);
 	int ret = -EINVAL;
 
 	if (temp && temp < MCELSIUS)
@@ -936,7 +920,7 @@ out:
 	return ret;
 }
 #else
-static int exynos_tmu_set_emulation(void *drv_data, int temp)
+static int exynos_tmu_set_emulation(struct thermal_zone_device *tz, int temp)
 	{ return -EINVAL; }
 #endif /* CONFIG_THERMAL_EMULATION */
 
@@ -945,7 +929,9 @@ static int exynos3830_tmu_read(struct exynos_tmu_data *data)
 	int temp = 0, stat = 0;
 
 #if IS_ENABLED(CONFIG_EXYNOS_ACPM_THERMAL)
-	exynos_acpm_tmu_set_read_temp(data->id, &temp, &stat, NULL);
+	/* no answer from the firmware: keep the last temperature, not 0 C */
+	if (exynos_acpm_tmu_set_read_temp(data->id, &temp, &stat, NULL))
+		return data->temperature;
 #endif
 
 	return temp;
@@ -969,11 +955,11 @@ static void reset_pi_trips(struct exynos_tmu_data *data)
 	last_active = INVALID_TRIP;
 	last_passive = INVALID_TRIP;
 
-	for (i = 0; i < tz->trips; i++) {
+	for (i = 0; i < tz->num_trips; i++) {
 		enum thermal_trip_type type;
 		int ret;
 
-		ret = tz->ops->get_trip_type(tz, i, &type);
+		ret = tmu_get_trip_type(tz, i, &type);
 		if (ret) {
 			dev_warn(&tz->device,
 				 "Failed to get trip point %d type: %d\n", i,
@@ -1020,9 +1006,15 @@ static void allow_maximum_power(struct exynos_tmu_data *data)
 	struct thermal_zone_device *tz = data->tzd;
 	struct exynos_pi_param *params = data->pi_param;
 
-	list_for_each_entry(instance, &tz->thermal_instances, tz_node) {
-		if ((instance->trip != params->trip_control_temp) ||
-		    (!cdev_is_power_actor(instance->cdev)))
+	if (params->trip_control_temp == INVALID_TRIP)
+		return;
+
+	guard(mutex)(&tz->lock);
+
+	list_for_each_entry(instance,
+			    &tz->trips[params->trip_control_temp].thermal_instances,
+			    trip_node) {
+		if (!cdev_is_power_actor(instance->cdev))
 			continue;
 
 		mutex_lock(&instance->cdev->lock);
@@ -1097,13 +1089,19 @@ static int exynos_pi_controller(struct exynos_tmu_data *data, int control_temp)
 	u32 max_power, power_range;
 	unsigned long state;
 
-	list_for_each_entry(instance, &tz->thermal_instances, tz_node) {
-		if ((instance->trip == params->trip_control_temp) &&
-		    cdev_is_power_actor(instance->cdev)) {
+	if (params->trip_control_temp == INVALID_TRIP)
+		return -ENODEV;
+
+	mutex_lock(&tz->lock);
+	list_for_each_entry(instance,
+			    &tz->trips[params->trip_control_temp].thermal_instances,
+			    trip_node) {
+		if (cdev_is_power_actor(instance->cdev)) {
 			found_actor = true;
 			cdev = instance->cdev;
 		}
 	}
+	mutex_unlock(&tz->lock);
 
 	if (!found_actor)
 		return -ENODEV;
@@ -1138,7 +1136,7 @@ static void exynos_pi_thermal(struct exynos_tmu_data *data)
 		return;
 
 	if (data->tzd) {
-		if (!thermal_zone_device_is_enabled(data->tzd)) {
+		if (READ_ONCE(data->tzd->mode) != THERMAL_DEVICE_ENABLED) {
 			params->switched_on = false;
 			mutex_lock(&data->lock);
 			goto polling;
@@ -1148,7 +1146,7 @@ static void exynos_pi_thermal(struct exynos_tmu_data *data)
 	thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);
 	mutex_lock(&data->lock);
 
-	ret = tz->ops->get_trip_temp(tz, params->trip_switch_on,
+	ret = tmu_get_trip_temp(tz, params->trip_switch_on,
 				     &switch_on_temp);
 
 	if (!ret && (tz->temperature < switch_on_temp)) {
@@ -1160,7 +1158,7 @@ static void exynos_pi_thermal(struct exynos_tmu_data *data)
 
 	params->switched_on = true;
 
-	ret = tz->ops->get_trip_temp(tz, params->trip_control_temp,
+	ret = tmu_get_trip_temp(tz, params->trip_control_temp,
 				     &control_temp);
 	if (ret) {
 		pr_warn("Failed to get the maximum desired temperature: %d\n",
@@ -1575,13 +1573,13 @@ static void exynos_throttle_cpu_hotplug(struct kthread_work *work)
 	mutex_unlock(&data->lock);
 }
 
-static const struct thermal_zone_of_device_ops exynos_hotplug_sensor_ops = {
+static const struct thermal_zone_device_ops exynos_hotplug_sensor_ops = {
 	.get_temp = exynos_get_temp,
 	.set_emul_temp = exynos_tmu_set_emulation,
 	.get_trend = exynos_get_trend,
 };
 
-static const struct thermal_zone_of_device_ops exynos_sensor_ops = {
+static const struct thermal_zone_device_ops exynos_sensor_ops = {
 	.get_temp = exynos_get_temp,
 	.set_emul_temp = exynos_tmu_set_emulation,
 	.get_trend = exynos_get_trend,
@@ -1702,6 +1700,7 @@ temp_show(struct device *dev, struct device_attribute *devattr,
 			data.val[4], data.val[5], data.val[6], data.val[7]);
 }
 
+#if IS_ENABLED(CONFIG_DEBUG_SNAPSHOT)
 static ssize_t thermal_log_show(struct file *file, struct kobject *kobj,
 		struct bin_attribute *attr, char *buf, loff_t offset, size_t count)
 {
@@ -1733,6 +1732,7 @@ static ssize_t thermal_log_show(struct file *file, struct kobject *kobj,
 
 	return printed;
 }
+#endif /* CONFIG_DEBUG_SNAPSHOT */
 
 static ssize_t thermal_status_show(struct kobject *kobj, struct kobj_attribute *attr,
 		char *buf)
@@ -1758,11 +1758,13 @@ static ssize_t thermal_status_show(struct kobject *kobj, struct kobj_attribute *
 	return count;
 }
 
+#if IS_ENABLED(CONFIG_DEBUG_SNAPSHOT)
 static struct bin_attribute thermal_log_bin_attr = {
 	.attr.name = "thermal_log",
 	.attr.mode = 0400,
 	.read = thermal_log_show,
 };
+#endif
 
 static struct kobj_attribute thermal_status_attr = __ATTR(thermal_status, 0440, thermal_status_show, NULL);
 
@@ -1910,14 +1912,14 @@ static int exynos_tmu_parse_ect(struct exynos_tmu_data *data)
 			return -EINVAL;
 		}
 
-		ntrips = of_thermal_get_ntrips(tz);
+		ntrips = tz->num_trips;
 		pr_info("Trip count parsed from ECT : %d, ntrips: %d, zone : %s",
 			function->num_of_range, ntrips, tz->type);
 
 		for (i = 0; i < function->num_of_range; ++i) {
 			temperature = function->range_list[i].lower_bound_temperature;
 			freq = function->range_list[i].max_frequency;
-			tz->ops->set_trip_temp(tz, i, temperature  * MCELSIUS);
+			tmu_set_trip_temp(tz, i, temperature  * MCELSIUS);
 
 			pr_info("Parsed From ECT : [%d] Temperature : %d, frequency : %u\n",
 					i, temperature, freq);
@@ -1964,13 +1966,13 @@ static int exynos_tmu_parse_ect(struct exynos_tmu_data *data)
 			return -EINVAL;
 		}
 
-		ntrips = of_thermal_get_ntrips(tz);
+		ntrips = tz->num_trips;
 		pr_info("Trip count parsed from ECT : %d, ntrips: %d, zone : %s",
 			pidtm_block->num_of_temperature, ntrips, tz->type);
 
 		for (i = 0; i < pidtm_block->num_of_temperature; ++i) {
 			temperature = pidtm_block->temperature_list[i];
-			tz->ops->set_trip_temp(tz, i, temperature  * MCELSIUS);
+			tmu_set_trip_temp(tz, i, temperature  * MCELSIUS);
 			pr_info("Parsed From ECT : [%d] Temperature : %d\n", i, temperature);
 		}
 
@@ -2039,6 +2041,26 @@ static int exynos_tmu_parse_ect(struct exynos_tmu_data *data)
 struct exynos_tmu_data *gpu_thermal_data;
 #endif
 
+static atomic_t tmu_running = ATOMIC_INIT(0);
+
+/*
+ * CPU frequency scaling starts only once every sensor in the device tree is
+ * measured, because the heat limits are registered against their zones. In
+ * 5.10 the module order (exynos_thermal before exynos-acme) gives that.
+ */
+bool exynos_tmu_ready(void)
+{
+	struct device_node *np;
+	int count = 0;
+
+	for_each_matching_node(np, exynos_tmu_match)
+		if (of_device_is_available(np))
+			count++;
+
+	return count && atomic_read(&tmu_running) >= count;
+}
+EXPORT_SYMBOL_GPL(exynos_tmu_ready);
+
 static int exynos_thermal_create_debugfs(void);
 static int exynos_tmu_probe(struct platform_device *pdev)
 {
@@ -2049,6 +2071,10 @@ static int exynos_tmu_probe(struct platform_device *pdev)
 	unsigned int ctrl;
 	unsigned int irq_flags = IRQF_SHARED;
 	struct kobject *kobj;
+
+	/* The trip temperatures come from the tables that cal-if parses */
+	if (!cal_if_ready())
+		return -EPROBE_DEFER;
 
 	data = devm_kzalloc(&pdev->dev, sizeof(struct exynos_tmu_data),
 					GFP_KERNEL);
@@ -2064,12 +2090,16 @@ static int exynos_tmu_probe(struct platform_device *pdev)
 
 #if IS_ENABLED(CONFIG_EXYNOS_ACPM_THERMAL)
 	if (list_empty(&dtm_dev_list)) {
-		exynos_acpm_tmu_init();
+		ret = exynos_acpm_tmu_init();
+		if (ret) {
+			dev_err_probe(&pdev->dev, ret, "no firmware channel\n");
+			goto err_sensor;
+		}
 		exynos_acpm_tmu_set_init(&cap);
 	}
 #endif
 
-	data->tzd = thermal_zone_of_sensor_register(&pdev->dev, 0, data,
+	data->tzd = devm_thermal_of_zone_register(&pdev->dev, 0, data,
 						    data->hotplug_enable ?
 						    &exynos_hotplug_sensor_ops :
 						    &exynos_sensor_ops);
@@ -2138,10 +2168,15 @@ static int exynos_tmu_probe(struct platform_device *pdev)
 		exynos_thermal_create_debugfs();
 
 		kobj = kobject_create_and_add("exynos-thermal", kernel_kobj);
-		sysfs_create_bin_file(kobj, &thermal_log_bin_attr);
-		sysfs_create_file(kobj, &thermal_status_attr.attr);
+#if IS_ENABLED(CONFIG_DEBUG_SNAPSHOT)
+		if (kobj && sysfs_create_bin_file(kobj, &thermal_log_bin_attr))
+			dev_err(&pdev->dev, "cannot create thermal_log");
+#endif
+		if (!kobj || sysfs_create_file(kobj, &thermal_status_attr.attr))
+			dev_err(&pdev->dev, "cannot create thermal_status");
 #if IS_ENABLED(CONFIG_SEC_PM)
-		sysfs_create_file(kobj, &time_in_state_json_attr.attr);
+		if (!kobj || sysfs_create_file(kobj, &time_in_state_json_attr.attr))
+			dev_err(&pdev->dev, "cannot create time_in_state_json");
 #endif
 	}
 
@@ -2160,9 +2195,6 @@ static int exynos_tmu_probe(struct platform_device *pdev)
 		start_pi_polling(data, 0);
 	}
 
-	if (!IS_ERR(data->tzd))
-		thermal_zone_device_enable(data->tzd);
-
 	data->nb.notifier_call = exynos_tmu_pm_notify;
 	register_pm_notifier(&data->nb);
 
@@ -2177,25 +2209,28 @@ static int exynos_tmu_probe(struct platform_device *pdev)
 #endif
 
 	exynos_tmu_control(pdev, true);
+	/* the first reading only works once the sensor is on */
+	thermal_zone_device_enable(data->tzd);
 #if IS_ENABLED(CONFIG_SEC_PM)
 	exynos_tmu_sec_pm_init();
 #endif
+	atomic_inc(&tmu_running);
 
 	return 0;
 
 err_thermal:
-	thermal_zone_of_sensor_unregister(&pdev->dev, data->tzd);
+	devm_thermal_of_zone_unregister(&pdev->dev, data->tzd);
 err_sensor:
 	return ret;
 }
 
-static int exynos_tmu_remove(struct platform_device *pdev)
+static void exynos_tmu_remove(struct platform_device *pdev)
 {
 	struct exynos_tmu_data *data = platform_get_drvdata(pdev);
 	struct thermal_zone_device *tzd = data->tzd;
 	struct exynos_tmu_data *devnode;
 
-	thermal_zone_of_sensor_unregister(&pdev->dev, tzd);
+	devm_thermal_of_zone_unregister(&pdev->dev, tzd);
 	exynos_tmu_control(pdev, false);
 
 	mutex_lock(&data->lock);
@@ -2207,8 +2242,6 @@ static int exynos_tmu_remove(struct platform_device *pdev)
 		}
 	}
 	mutex_unlock(&data->lock);
-
-	return 0;
 }
 
 #if IS_ENABLED(CONFIG_SEC_PM)
@@ -2267,7 +2300,7 @@ static int exynos_tmu_resume(struct device *dev)
 	struct cpumask mask;
 #if IS_ENABLED(CONFIG_EXYNOS_ACPM_THERMAL)
 	struct exynos_tmu_data *data = platform_get_drvdata(pdev);
-	int temp, stat;
+	int temp = data->temperature, stat = 0;
 
 	if (suspended_count == num_of_devices)
 		exynos_acpm_tmu_set_resume();
@@ -2457,7 +2490,7 @@ static ssize_t exynos_tmu_get_curr_temp_all(char *buf)
 
 	list_for_each_entry(data, &dtm_dev_list, node) {
 		if (data->id < NR_THERMAL_SENSOR_MAX) {
-			exynos_get_temp(data, &temp[data->id]);
+			exynos_read_temp(data, &temp[data->id]);
 			temp[data->id] /= 1000;
 
 			if (id_max < data->id)

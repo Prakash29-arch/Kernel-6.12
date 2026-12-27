@@ -2030,7 +2030,12 @@ static int __init devfreq_init(void)
 		return PTR_ERR(devfreq_class);
 	}
 
-	devfreq_wq = create_freezable_workqueue("devfreq_wq");
+	/*
+	 * Bus/GPU devfreq polling runs on a high-priority unbound queue so a
+	 * busy CPU can't delay a ramp-up (Sultan's change, as in Kirisakura).
+	 */
+	devfreq_wq = alloc_workqueue("devfreq_wq", WQ_HIGHPRI | WQ_UNBOUND |
+				     WQ_FREEZABLE | WQ_MEM_RECLAIM, 0);
 	if (!devfreq_wq) {
 		class_destroy(devfreq_class);
 		pr_err("%s: couldn't create workqueue\n", __FILE__);

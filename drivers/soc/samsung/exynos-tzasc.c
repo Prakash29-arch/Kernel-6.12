@@ -241,7 +241,8 @@ static int exynos_tzasc_probe(struct platform_device *pdev)
 	 * EL3_Monitor has mapped Kernel region with non-cacheable,
 	 * so Kernel allocates it by dma_alloc_coherent
 	 */
-	ret = dma_set_mask(data->dev, DMA_BIT_MASK(36));
+	/* Also for the coherent buffer: with disable_dma32=on most memory is above 4 GB */
+	ret = dma_set_mask_and_coherent(data->dev, DMA_BIT_MASK(36));
 	if (ret) {
 		dev_err(data->dev,
 			"Fail to dma_set_mask. ret[%d]\n",
@@ -334,7 +335,7 @@ out:
 	return ret;
 }
 
-static int exynos_tzasc_remove(struct platform_device *pdev)
+static void exynos_tzasc_remove(struct platform_device *pdev)
 {
 	struct tzasc_info_data *data = platform_get_drvdata(pdev);
 	int i;
@@ -360,8 +361,6 @@ static int exynos_tzasc_remove(struct platform_device *pdev)
 	data->privilege = 0;
 	data->irqcnt = 0;
 	data->info_flag = 0;
-
-	return 0;
 }
 
 static const struct of_device_id exynos_tzasc_of_match_table[] = {

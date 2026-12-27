@@ -32,6 +32,13 @@ static struct exynos_dm_device *exynos_dm;
 static int dm_idle_ip_index;
 void exynos_dm_dynamic_disable(int flag);
 
+/* Users that are built in defer their probe until this is true */
+bool exynos_dm_ready(void)
+{
+	return smp_load_acquire(&exynos_dm) != NULL;
+}
+EXPORT_SYMBOL_GPL(exynos_dm_ready);
+
 /*
  * SYSFS for Debugging
  */
@@ -465,7 +472,7 @@ static void exynos_dm_topological_sort(void)
 	int poll, i;
 	struct exynos_dm_constraint *t = NULL;
 
-	indegree = kmalloc(sizeof(int) * exynos_dm->domain_count, GFP_KERNEL);
+	indegree = kcalloc(exynos_dm->domain_count, sizeof(int), GFP_KERNEL);
 	if (!indegree) {
 		pr_err("%s: Failed to allocate memory\n", __func__);
 		return;
@@ -822,6 +829,10 @@ static int update_constraint_max(struct exynos_dm_constraint *constraint, u32 ma
 			break;
 	}
 
+	/* Below the lowest master frequency the last row still applies */
+	if (i == constraint->table_length)
+		i = constraint->table_length - 1;
+
 	constraint->const_freq = const_table[i].slave_freq;
 	dm->const_max = UINT_MAX;
 
@@ -1177,7 +1188,7 @@ static int exynos_dm_probe(struct platform_device *pdev)
 			dev_warn(dm->dev, "failed create sysfs for constraint_table %s\n", dm->dm_data[i].dm_type_name);
 	}
 
-	exynos_dm = dm;
+	smp_store_release(&exynos_dm, dm);
 
 	dm_idle_ip_index = exynos_get_idle_ip_index(EXYNOS_DM_MODULE_NAME,1);
 	exynos_update_ip_idle_status(dm_idle_ip_index, 1);
@@ -1194,15 +1205,13 @@ err_device:
 	return ret;
 }
 
-static int exynos_dm_remove(struct platform_device *pdev)
+static void exynos_dm_remove(struct platform_device *pdev)
 {
 	struct exynos_dm_device *dm = platform_get_drvdata(pdev);
 
 	sysfs_remove_group(&dm->dev->kobj, &exynos_dm_attr_group);
 	mutex_destroy(&dm->lock);
 	kfree(dm);
-
-	return 0;
 }
 
 static struct platform_device_id exynos_dm_driver_ids[] = {

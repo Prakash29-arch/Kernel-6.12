@@ -329,7 +329,7 @@ static void print_dbg_subsystem(void)
 extern void gpio_dvs_check_sleepgpio(void);
 #endif /* CONFIG_PINCTRL_SEC_GPIO_DVS */
 
-static int exynos_pm_syscore_suspend(void)
+static int exynos_pm_syscore_suspend(void *data)
 {
 	if (!exynos_check_cp_status()) {
 		pr_info("%s %s: sleep canceled by CP reset \n",
@@ -391,7 +391,7 @@ static int exynos_pm_syscore_suspend(void)
 	return 0;
 }
 
-static void exynos_pm_syscore_resume(void)
+static void exynos_pm_syscore_resume(void *data)
 {
 	pm_dbg->mifdn_cnt = acpm_get_mifdn_count();
 	pm_info->apdn_cnt = acpm_get_apsocdn_count();
@@ -436,9 +436,13 @@ static void exynos_pm_syscore_resume(void)
 						EXYNOS_PM_PREFIX, __func__);
 }
 
-static struct syscore_ops exynos_pm_syscore_ops = {
+static const struct syscore_ops exynos_pm_syscore_ops = {
 	.suspend	= exynos_pm_syscore_suspend,
 	.resume		= exynos_pm_syscore_resume,
+};
+
+static struct syscore exynos_pm_syscore = {
+	.ops = &exynos_pm_syscore_ops,
 };
 
 int register_usb_is_connect(u32 (*func)(void))
@@ -639,8 +643,6 @@ static int parsing_dt_wakeup_mask(struct device_node *np)
 	int ret;
 	struct device_node *root, *child;
 	unsigned int mode, mask_index = 0;
-	struct property *prop;
-	const __be32 *cur;
 	u32 val;
 
 	root = of_find_node_by_name(np, "wakeup-masks");
@@ -668,7 +670,7 @@ static int parsing_dt_wakeup_mask(struct device_node *np)
 		if (ret)
 			return ret;
 
-		of_property_for_each_u32(child, "usbl2_wakeup_int_en", prop, cur, val) {
+		of_property_for_each_u32(child, "usbl2_wakeup_int_en", val) {
 			pm_info->usbl2_wakeup_int_en[mask_index] |= (unsigned int)BIT(val);
 		}
 
@@ -855,7 +857,7 @@ static int exynos_pm_drvinit(void)
 		BUG();
 	}
 
-	register_syscore_ops(&exynos_pm_syscore_ops);
+	register_syscore(&exynos_pm_syscore);
 #ifdef CONFIG_DEBUG_FS
 	exynos_pm_debugfs_init();
 #endif

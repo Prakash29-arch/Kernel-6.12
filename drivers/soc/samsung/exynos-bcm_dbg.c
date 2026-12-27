@@ -7,6 +7,9 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/fs.h>
+#include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/of_platform.h>
@@ -3613,7 +3616,7 @@ int __nocfi exynos_bcm_dbg_load_bin(void)
 	bcm_addr = (void *)BCM_START;
 	BCM_INFO("%s: addr: 0x%lx\n", __func__, bcm_addr);
 
-	os_func.print = printk;
+	os_func.print = _printk;
 	os_func.snprint = snprintf;
 	os_func.ioremap = bcm_ioremap;
 	os_func.iounmap = iounmap;
@@ -3807,7 +3810,7 @@ err_data:
 	return ret;
 }
 
-static int exynos_bcm_dbg_remove(struct platform_device *pdev)
+static void exynos_bcm_dbg_remove(struct platform_device *pdev)
 {
 	struct exynos_bcm_dbg_data *data =
 					platform_get_drvdata(pdev);
@@ -3818,7 +3821,7 @@ static int exynos_bcm_dbg_remove(struct platform_device *pdev)
 	ret = exynos_bcm_dbg_pd_sync_exit(data);
 	if (ret) {
 		BCM_ERR("%s: failed to pd_sync_exit\n", __func__);
-		return ret;
+		return;
 	}
 
 	exynos_bcm_dbg_ipc_channel_release(data);
@@ -3826,8 +3829,6 @@ static int exynos_bcm_dbg_remove(struct platform_device *pdev)
 	data = NULL;
 
 	BCM_INFO("%s: exynos bcm is removed!!\n", __func__);
-
-	return 0;
 }
 
 #if defined(CONFIG_EXYNOS_BCM_DBG_GNR) || defined(CONFIG_EXYNOS_BCM_DBG_GNR_MODULE)

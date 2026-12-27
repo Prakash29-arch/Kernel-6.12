@@ -26,6 +26,7 @@ void cp_shmem_release_region(u32 cp, u32 idx);
 void cp_shmem_release_rmem(u32 cp, u32 idx, u32 headroom);
 unsigned long cp_shmem_get_base(u32 cp, u32 idx);
 u32 cp_shmem_get_size(u32 cp, u32 idx);
+bool cp_shmem_ready(void);
 
 /* Legacy functions */
 unsigned long shm_get_msi_base(void);
@@ -43,6 +44,7 @@ static inline void cp_shmem_release_region(u32 cp, u32 idx) { return; }
 static inline void cp_shmem_release_rmem(u32 cp, u32 idx, u32 headroom) { return; }
 static inline unsigned long cp_shmem_get_base(u32 cp, u32 idx) { return 0; }
 static inline u32 cp_shmem_get_size(u32 cp, u32 idx) { return 0; }
+static inline bool cp_shmem_ready(void) { return true; }
 
 /* Legacy functions */
 static inline unsigned long shm_get_msi_base(void) { return 0; }

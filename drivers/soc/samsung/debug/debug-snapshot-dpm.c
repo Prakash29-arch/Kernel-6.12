@@ -4,6 +4,7 @@
  *		http://www.samsung.com
  */
 
+#include <linux/of.h>
 #include <linux/kernel.h>
 #include <linux/version.h>
 #include <linux/io.h>

@@ -4,6 +4,8 @@
  *		http://www.samsung.com
  */
 
+#include <linux/of.h>
+#include <linux/panic_notifier.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/dma-mapping.h>
@@ -114,6 +116,9 @@ static int dbg_snapshot_sfrdump_probe(struct platform_device *pdev)
 	struct dbg_snapshot_sfrdump *sfrdump;
 	u32 phy_regs[2];
 	int ret = 0;
+
+	if (!cal_if_ready())
+		return -EPROBE_DEFER;
 
 	sfrdump_dev = &pdev->dev;
 	INIT_LIST_HEAD(&sfrdump_list);

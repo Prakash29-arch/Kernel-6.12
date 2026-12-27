@@ -119,6 +119,9 @@ extern int cal_chub_reset_release_config(void);
 
 extern int cal_init(void);
 extern int cal_if_init(void *);
+extern bool cal_if_ready(void);
+/* the clock driver has registered all clocks (drivers/clk/samsung/clk-s5e3830.c) */
+extern bool s5e3830_clock_ready(void);
 
 /* It is for debugging. */
 #define cal_vclk_dbg_info(a)	do{} while(0);

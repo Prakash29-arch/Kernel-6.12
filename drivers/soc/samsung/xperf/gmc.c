@@ -3,6 +3,8 @@
  * Jungwook Kim <jwook1.kim@samsung.com>
  */
 
+#include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/device.h>
 #include <linux/kobject.h>
 #include <linux/cpufreq.h>

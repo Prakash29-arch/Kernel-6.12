@@ -4,6 +4,7 @@
 
 menuconfig EXYNOS_BTS
 	tristate "BTS device driver support"
+	depends on SOC_S5E3830
 	default n
 	help
 	  Enables BTS(Bus Traffic Shaper) device driver support

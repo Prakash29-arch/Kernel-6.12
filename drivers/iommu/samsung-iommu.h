@@ -12,6 +12,7 @@
 #include <linux/device.h>
 #include <linux/interrupt.h>
 #include <linux/iommu.h>
+#include <linux/samsung-iommu-fault.h>
 
 #define SYSMMU_EVENT_MAX	2048
 enum sysmmu_event_type {
@@ -87,6 +88,10 @@ struct sysmmu_clientdata {
 	struct sysmmu_drvdata **sysmmus;
 	struct device_link **dev_link;
 	int sysmmu_count;
+	struct iommu_domain *domain;
+	struct list_head node;
+	samsung_iommu_fault_handler_t fault_handler;
+	void *fault_data;
 };
 
 

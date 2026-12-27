@@ -47,7 +47,7 @@ extern int exynos_pmu_update(unsigned int offset, unsigned int mask, unsigned in
 extern void exynos_cpu_reset_enable(unsigned int cpu);
 extern void exynos_cpu_reset_disable(unsigned int cpu);
 
-#ifdef CONFIG_CP_PMUCAL
+#if 0 /* CONFIG_CP_PMUCAL is a module in 5.10, so this is left out there */
 extern int exynos_check_cp_status(void);
 #else
 static inline int exynos_check_cp_status(void) {return 1;}

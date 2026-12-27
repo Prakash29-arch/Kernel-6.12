@@ -50,6 +50,19 @@ static unsigned long get_target_state(struct thermal_instance *instance,
 		return THERMAL_NO_TARGET;
 	}
 
+	/*
+	 * As in 5.10: the Exynos TMU driver asks for the whole step of a trip at
+	 * once, up when the trip is reached and down when it is left.
+	 */
+	if (trend == THERMAL_TREND_RAISE_FULL)
+		return throttle ? instance->upper : instance->target;
+
+	if (trend == THERMAL_TREND_DROP_FULL) {
+		if (cur_state != instance->lower)
+			return instance->lower;
+		return throttle ? instance->target : THERMAL_NO_TARGET;
+	}
+
 	if (throttle) {
 		if (trend == THERMAL_TREND_RAISING)
 			return clamp(cur_state + 1, instance->lower, instance->upper);

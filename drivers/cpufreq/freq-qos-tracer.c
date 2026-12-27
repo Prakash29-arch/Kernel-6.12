@@ -269,6 +269,7 @@ static struct attribute *freq_qos_tracer_attrs[] = {
 	&freq_qos_tracer_attr_max_limit.attr,
 	NULL,
 };
+ATTRIBUTE_GROUPS(freq_qos_tracer);
 
 static ssize_t show(struct kobject *kobj, struct attribute *at, char *buf)
 {
@@ -292,7 +293,7 @@ static const struct sysfs_ops freq_qos_tracer_sysfs_ops = {
 
 static struct kobj_type ktype_freq_qos_tracer = {
 	.sysfs_ops	= &freq_qos_tracer_sysfs_ops,
-	.default_attrs	= freq_qos_tracer_attrs,
+	.default_groups	= freq_qos_tracer_groups,
 };
 
 /*********************************************************************

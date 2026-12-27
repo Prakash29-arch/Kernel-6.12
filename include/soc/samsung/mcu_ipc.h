@@ -34,7 +34,9 @@ extern void cp_mbox_dump_sr(void);
 extern void cp_mbox_reset(void);
 extern int cp_mbox_get_affinity(u32 idx);
 extern int cp_mbox_set_affinity(u32 idx, int affinity);
+bool cp_mbox_ready(void);
 #else /* CONFIG_MCU_IPC */
+static inline bool cp_mbox_ready(void) { return true; }
 static inline int cp_mbox_register_handler(u32 idx, u32 int_num, irq_handler_t handler, void *data) { return 0; }
 static inline int cp_mbox_unregister_handler(u32 idx, u32 int_num, irq_handler_t handler) { return 0; }
 static inline int cp_mbox_enable_handler(u32 idx, u32 int_num) { return 0; }

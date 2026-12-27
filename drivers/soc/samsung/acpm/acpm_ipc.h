@@ -1,7 +1,18 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef __ACPM_IPC_H_
 #define __ACPM_IPC_H_
 
+#include <linux/completion.h>
+#include <linux/list.h>
+#include <linux/mutex.h>
+#include <linux/platform_device.h>
+#include <linux/sched/clock.h>
+#include <linux/spinlock.h>
+#include <linux/workqueue.h>
 #include <soc/samsung/acpm_ipc_ctrl.h>
+
+/* Every message is four words; the callers' command arrays have that size */
+#define ACPM_IPC_CMD_SIZE			(4 * sizeof(u32))
 
 struct buff_info {
 	void __iomem *rear;
@@ -15,7 +26,7 @@ struct buff_info {
 };
 
 struct callback_info {
-	void (*ipc_callback) (unsigned int *cmd, unsigned int size);
+	void (*ipc_callback)(unsigned int *cmd, unsigned int size);
 	struct device_node *client;
 	struct list_head list;
 };
@@ -36,17 +47,18 @@ struct acpm_ipc_ch {
 
 	struct completion wait;
 	bool polling;
+	bool failed;
 };
 
 struct acpm_ipc_info {
 	unsigned int num_channels;
 	struct device *dev;
 	struct acpm_ipc_ch *channel;
-	unsigned int irq;
+	int irq;
 	void __iomem *intr;
 	void __iomem *sram_base;
+	resource_size_t sram_size;
 	bool w_mode;
-	struct acpm_framework *initdata;
 	unsigned int initdata_base;
 	unsigned int intr_status;
 };
@@ -54,6 +66,7 @@ struct acpm_ipc_info {
 struct acpm_debug_info {
 	unsigned int period;
 	void __iomem *time_index;
+	void __iomem *fw_timestamps;
 	unsigned int num_timestamps;
 	unsigned long long *timestamps;
 
@@ -62,14 +75,12 @@ struct acpm_debug_info {
 	void __iomem *log_buff_base;
 	unsigned int log_buff_len;
 	unsigned int log_buff_size;
-	void __iomem *dump_base;
-	unsigned int dump_size;
-	void __iomem *dump_dram_base;
 	unsigned int debug_log_level;
 	struct delayed_work periodic_work;
 	struct work_struct update_log_work;
 
 	spinlock_t lock;
+	spinlock_t log_lock;
 };
 
 #define LOG_ID_SHIFT				(28)
@@ -112,16 +123,12 @@ do {							\
 				__func__, __LINE__);	\
 	}						\
 	(flag) = t_flag;				\
-} while(0)
-
-#define REGULATOR_INFO_ID	8
+} while (0)
 
 extern void acpm_log_print(void);
 extern void timestamp_write(void);
-extern void acpm_ramdump(void);
 extern void acpm_fw_log_level(unsigned int on);
 extern void acpm_ipc_set_waiting_mode(bool mode);
 
-extern int acpm_ipc_remove(struct platform_device *pdev);
 extern int acpm_ipc_probe(struct platform_device *pdev);
 #endif

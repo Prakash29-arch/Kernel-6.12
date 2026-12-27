@@ -26,6 +26,7 @@ struct acpm_dvfs {
 
 #if defined(CONFIG_ACPM_DVFS) || defined(CONFIG_ACPM_DVFS_MODULE)
 int exynos_acpm_dvfs_init(void);
+int exynos_acpm_dvfs_request_channel(void);
 
 extern int exynos_acpm_set_rate(unsigned int id, unsigned long rate);
 extern int exynos_acpm_set_init_freq(unsigned int dfs_id, unsigned long freq);
@@ -34,7 +35,11 @@ extern void exynos_acpm_set_device(void *dev);
 extern int exynos_acpm_set_volt_margin(unsigned int id, int volt);
 extern int exynos_acpm_set_cold_temp(unsigned int id, bool is_cold_temp);
 #else
-static int exynos_acpm_dvfs_init(void)
+static inline int exynos_acpm_dvfs_init(void)
+{
+	return 0;
+}
+static inline int exynos_acpm_dvfs_request_channel(void)
 {
 	return 0;
 }

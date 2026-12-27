@@ -17,6 +17,7 @@
 #include <linux/gfp.h>
 #include <linux/huge_mm.h>
 #include <linux/iommu.h>
+#include <linux/dma-iommu.h>
 #include <linux/iommu-dma.h>
 #include <linux/iova.h>
 #include <linux/irq.h>
@@ -460,6 +461,24 @@ void iommu_put_dma_cookie(struct iommu_domain *domain)
 	kfree(cookie);
 	domain->iova_cookie = NULL;
 }
+
+/*
+ * Should be called prior to using dma-apis.
+ */
+int iommu_dma_enable_best_fit_algo(struct device *dev)
+{
+	struct iommu_domain *domain;
+	struct iova_domain *iovad;
+
+	domain = iommu_get_domain_for_dev(dev);
+	if (!domain || !domain->iova_cookie)
+		return -EINVAL;
+
+	iovad = &((struct iommu_dma_cookie *)domain->iova_cookie)->iovad;
+	iovad->best_fit = true;
+	return 0;
+}
+EXPORT_SYMBOL(iommu_dma_enable_best_fit_algo);
 
 /**
  * iommu_dma_get_resv_regions - Reserved region driver helper
@@ -925,8 +944,16 @@ static struct page **__iommu_dma_alloc_pages(struct device *dev,
 			gfp_t alloc_flags = gfp;
 
 			order_size = 1U << order;
-			if (order_mask > order_size)
+			/*
+			 * A smaller order is still available, so don't stall on
+			 * direct reclaim or compaction and don't wake kswapd
+			 * just to get a large chunk for a graphics or camera
+			 * buffer.
+			 */
+			if (order_mask > order_size) {
+				alloc_flags &= ~__GFP_RECLAIM;
 				alloc_flags |= __GFP_NORETRY;
+			}
 			trace_android_vh_adjust_alloc_flags(order, &alloc_flags);
 			page = alloc_pages_node(nid, alloc_flags, order);
 			if (!page)

@@ -131,6 +131,7 @@ struct exynos_dm_device {
 
 /* External Function call */
 #if defined(CONFIG_EXYNOS_DVFS_MANAGER) || defined(CONFIG_EXYNOS_DVFS_MANAGER_MODULE)
+extern bool exynos_dm_ready(void);
 extern int exynos_dm_data_init(int dm_type, void *data,
 			u32 min_freq, u32 max_freq, u32 cur_freq);
 extern int register_exynos_dm_constraint_table(int dm_type,
@@ -145,6 +146,10 @@ extern int DM_CALL(int dm_type, unsigned long *target_freq);
 extern void exynos_dm_dynamic_disable(int flag);
 extern int exynos_dm_change_freq_table(struct exynos_dm_constraint *constraint, int idx);
 #else
+static inline bool exynos_dm_ready(void)
+{
+	return true;
+}
 static inline
 int exynos_dm_data_init(int dm_type, void *data,
 			u32 min_freq, u32 max_freq, u32 cur_freq)

@@ -30,6 +30,7 @@
 #include <soc/samsung/freq-qos-tracer.h>
 #include <soc/samsung/exynos-cpupm.h>
 #include <soc/samsung/exynos-dm.h>
+#include <soc/samsung/tmu.h>
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/acme.h>
@@ -59,12 +60,12 @@ static struct exynos_cpufreq_domain *find_domain(unsigned int cpu)
 static unsigned int resolve_freq(struct cpufreq_policy *policy,
 				unsigned int target_freq, int relation)
 {
-	unsigned int index = -1;
+	int index = -1;
 
 	if (relation == CPUFREQ_RELATION_L)
-		index = cpufreq_table_find_index_al(policy, target_freq);
+		index = cpufreq_table_find_index_al(policy, target_freq, false);
 	else if (relation == CPUFREQ_RELATION_H)
-		index = cpufreq_table_find_index_ah(policy, target_freq);
+		index = cpufreq_table_find_index_ah(policy, target_freq, false);
 
 	if (index < 0) {
 		pr_err("target frequency(%d) out of range\n", target_freq);
@@ -82,17 +83,18 @@ static unsigned int resolve_freq(struct cpufreq_policy *policy,
 static void debug_pre_scale(struct exynos_cpufreq_domain *domain,
 				unsigned int target_freq)
 {
+	/*
+	 * The structured dbg_snapshot_freq() record is kept for crash dumps;
+	 * the extra formatted dbg_snapshot_printk() line on every frequency
+	 * change is dropped.
+	 */
 	dbg_snapshot_freq(domain->dss_type, domain->old, target_freq,
 							DSS_FLAG_IN);
-	dbg_snapshot_printk("ID %d: %d -> %d (%d)\n",
-		domain->id, domain->old, target_freq, DSS_FLAG_IN);
 }
 
 static void debug_post_scale(struct exynos_cpufreq_domain *domain,
 				unsigned int target_freq, int scale_result)
 {
-	dbg_snapshot_printk("ID %d: %d -> %d (%d)\n",
-		domain->id, domain->old, target_freq, DSS_FLAG_OUT);
 	dbg_snapshot_freq(domain->dss_type, domain->old, target_freq,
 			scale_result < 0 ? scale_result : DSS_FLAG_OUT);
 }
@@ -252,7 +254,6 @@ static int exynos_cpufreq_verify(struct cpufreq_policy_data *new_policy)
 {
 	int policy_cpu = new_policy->cpu;
 	struct exynos_cpufreq_domain *domain;
-	unsigned long max_capacity, capacity;
 	struct cpufreq_policy *policy;
 	unsigned int min = new_policy->min, max = new_policy->max;
 
@@ -282,14 +283,12 @@ static int exynos_cpufreq_verify(struct cpufreq_policy_data *new_policy)
 
 	cpufreq_cpu_put(policy);
 
-	/* update DM and thermal pressure with new min/max */
+	/*
+	 * Update DM with the new min/max. The thermal pressure is set by
+	 * cpufreq_set_policy() itself in 6.12.
+	 */
 	policy_update_call_to_DM(domain->dm_type,
 			new_policy->min, new_policy->max);
-
-	max_capacity = arch_scale_cpu_capacity(policy_cpu);
-	capacity = new_policy->max * max_capacity
-			/ new_policy->cpuinfo.max_freq;
-	arch_set_thermal_pressure(&domain->cpus, max_capacity - capacity);
 
 	return 0;
 }
@@ -934,7 +933,7 @@ void sec_bootstat_get_cpuinfo(int *freq, int *online)
 	int cluster;
 	struct exynos_cpufreq_domain *domain;
 
-	get_online_cpus();
+	cpus_read_lock();
 	*online = cpumask_bits(cpu_online_mask)[0];
 	for_each_online_cpu(cpu) {
 		domain = find_domain(cpu);
@@ -947,7 +946,7 @@ void sec_bootstat_get_cpuinfo(int *freq, int *online)
 
 		freq[cluster] = get_freq(domain);
 	}
-	put_online_cpus();
+	cpus_read_unlock();
 }
 EXPORT_SYMBOL(sec_bootstat_get_cpuinfo);
 #endif
@@ -1243,9 +1242,17 @@ static int init_freq_qos(struct exynos_cpufreq_domain *domain,
 	unsigned int boot_qos, val;
 	struct device_node *dn = domain->dn;
 	int ret;
-	unsigned long boost_duration;
+	long boost_duration;
 
 	/* replace freq qos notifier with ACME's one */
+	/*
+	 * CPUFREQ_CREATE_POLICY comes with policy->rwsem held in 6.12, while
+	 * the notifiers below take it for a later change of the limits. Both
+	 * sides only read lock the notifier list, so they cannot block.
+	 */
+	lockdep_set_novalidate_class(&policy->constraints.min_freq_notifiers.rwsem);
+	lockdep_set_novalidate_class(&policy->constraints.max_freq_notifiers.rwsem);
+
 	policy->nb_min.notifier_call = exynos_cpufreq_notifier_min;
 	policy->nb_max.notifier_call = exynos_cpufreq_notifier_max;
 
@@ -1288,7 +1295,7 @@ static int init_freq_qos(struct exynos_cpufreq_domain *domain,
 
 	freq_qos_update_request(&domain->min_qos_req, boot_qos);
 	freq_qos_update_request(&domain->max_qos_req, boot_qos);
-	pr_info("domain%d operates at %dKHz for %lumsecs\n",
+	pr_info("domain%d operates at %dKHz for %ldmsecs\n",
 				domain->id, boot_qos, boost_duration);
 
 	INIT_DELAYED_WORK(&domain->work, freq_qos_release);
@@ -1527,6 +1534,14 @@ static int exynos_cpufreq_probe(struct platform_device *pdev)
 	struct exynos_cpufreq_domain *domain;
 	unsigned int domain_id = 0;
 	int ret = 0;
+
+	/*
+	 * Built in: wait for the clock tables, the DVFS manager and the heat
+	 * protection.
+	 */
+	if (!cal_if_ready() || !exynos_dm_ready() || !exynos_tmu_ready() ||
+	    !exynos_cpupm_ready())
+		return -EPROBE_DEFER;
 
 	/*
 	 * Pre-initialization.

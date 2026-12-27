@@ -13,9 +13,9 @@
 #include <linux/kernel.h>
 #include <linux/errno.h>
 #include <linux/module.h>
-#include <linux/amba/pl330.h>
 #include <linux/scatterlist.h>
 #include <linux/export.h>
+#include <linux/amba/pl330.h>
 #include <linux/dma/dma-pl330.h>
 
 static unsigned long samsung_dmadev_request(enum dma_ch dma_ch,
@@ -30,7 +30,9 @@ static unsigned long samsung_dmadev_request(enum dma_ch dma_ch,
 
 	if (dev->of_node)
 	{
-		channel = (unsigned long)dma_request_slave_channel(dev, ch_name);
+		struct dma_chan *chan = dma_request_chan(dev, ch_name);
+
+		channel = IS_ERR(chan) ? 0 : (unsigned long)chan;
 		return channel;
 	} else {
 		pr_err("No channel: %s\n", __func__);
@@ -101,7 +103,8 @@ static int samsung_dmadev_prepare(unsigned long ch,
 	case DMA_CYCLIC:
 		desc = __pl330_prep_dma_cyclic(chan,
 				param->buf, param->len, param->period,
-				param->direction, true, &param->infiniteloop);
+				param->direction, DMA_PREP_INTERRUPT,
+				&param->infiniteloop);
 		break;
 	default:
 		dev_err(&chan->dev->device, "unsupported format\n");

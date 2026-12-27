@@ -8,6 +8,7 @@
  * Exynos CPU Power Management driver implementation
  */
 
+#include <linux/of.h>
 #include <linux/cpumask.h>
 #include <linux/slab.h>
 #include <linux/tick.h>
@@ -29,6 +30,7 @@
 #include <soc/samsung/cal-if.h>
 #include <soc/samsung/exynos-pmu.h>
 #include <soc/samsung/exynos-pm.h>
+#include <soc/samsung/cpu_subsys.h>
 #include <soc/samsung/exynos-smc.h>
 
 #if IS_ENABLED(CONFIG_SEC_PM) && IS_ENABLED(CONFIG_MUIC_NOTIFIER)
@@ -204,11 +206,18 @@ struct cpupm_debug_info {
 static struct cpupm_debug_info *cpupm_debug_info;
 static int cpupm_debug_info_index;
 
+/*
+ * CPUs enter and leave idle thousands of times a second. The crash-debug
+ * records of that (this ring and debug-snapshot's cpuidle log, two clock
+ * reads each way) are compiled out unless this is 1.
+ */
+#define CPUPM_IDLE_DEBUG 0
+
 static void cpupm_debug(int cpu, int state, int mode_type, int action)
 {
 	int i, event = -1;
 
-	if (unlikely(!cpupm_debug_info))
+	if (!CPUPM_IDLE_DEBUG || unlikely(!cpupm_debug_info))
 		return;
 
 	cpupm_debug_info_index++;
@@ -651,7 +660,7 @@ static DEVICE_ATTR_RW(profile);
  * the power mode, it is necessary to set the critical section to check the
  * state of cpus in the power domain, cpupm_lock is used for it.
  */
-static spinlock_t cpupm_lock;
+static DEFINE_SPINLOCK(cpupm_lock);
 
 static void awake_cpus(const struct cpumask *cpus)
 {
@@ -958,7 +967,8 @@ static void enter_power_mode(int cpu, struct power_mode *mode, ktime_t now)
 	}
 
 	cpupm_debug(cpu, -1, mode->type, 1);
-	dbg_snapshot_cpuidle(mode->name, 0, 0, DSS_FLAG_IN);
+	if (CPUPM_IDLE_DEBUG)
+		dbg_snapshot_cpuidle(mode->name, 0, 0, DSS_FLAG_IN);
 	set_state_idle(mode);
 
 	cpupm_profile_begin(&mode->stat, now);
@@ -973,7 +983,8 @@ static void exit_power_mode(int cpu, struct power_mode *mode, int cancel, ktime_
 	 * first cpu exiting from power mode.
 	 */
 	set_state_busy(mode);
-	dbg_snapshot_cpuidle(mode->name, 0, 0, DSS_FLAG_OUT);
+	if (CPUPM_IDLE_DEBUG)
+		dbg_snapshot_cpuidle(mode->name, 0, 0, DSS_FLAG_OUT);
 	cpupm_debug(cpu, -1, mode->type, 0);
 
 	switch (mode->type) {
@@ -1386,9 +1397,11 @@ static void android_vh_cpu_idle_enter(void *data, int *state,
 	pm->entered_state = *state;
 	cpupm_profile_begin(&pm->stat[pm->entered_state], now);
 
-	target_state = &drv->states[pm->entered_state];
-	dbg_snapshot_cpuidle(target_state->desc, 0, 0, DSS_FLAG_IN);
-	pm->entered_time = ns_to_ktime(local_clock());
+	if (CPUPM_IDLE_DEBUG) {
+		target_state = &drv->states[pm->entered_state];
+		dbg_snapshot_cpuidle(target_state->desc, 0, 0, DSS_FLAG_IN);
+		pm->entered_time = ns_to_ktime(local_clock());
+	}
 
 	/* Only handle requests except C1 */
 	if (pm->entered_state > 0) {
@@ -1420,10 +1433,13 @@ static void android_vh_cpu_idle_exit(void *data, int state,
 	if (pm->entered_state > 0)
 		exynos_cpupm_exit(cpu, cancel, now);
 
-	target_state = &drv->states[pm->entered_state];
-	time_end = ns_to_ktime(local_clock());
-	residency = (int)ktime_to_us(ktime_sub(time_end, time_start));
-	dbg_snapshot_cpuidle(target_state->desc, 0, residency, cancel ? state : DSS_FLAG_OUT);
+	if (CPUPM_IDLE_DEBUG) {
+		target_state = &drv->states[pm->entered_state];
+		time_end = ns_to_ktime(local_clock());
+		residency = (int)ktime_to_us(ktime_sub(time_end, time_start));
+		dbg_snapshot_cpuidle(target_state->desc, 0, residency,
+				     cancel ? state : DSS_FLAG_OUT);
+	}
 }
 
 static void ipi_raise(void *data, const struct cpumask *target,
@@ -1729,17 +1745,21 @@ static int extern_idle_ip_init(struct device_node *dn)
 		struct idle_ip *ip;
 		const char *name;
 
-		ip = kzalloc(sizeof(struct idle_ip), GFP_KERNEL);
+		/* idle_ip_lock is held */
+		ip = kzalloc(sizeof(struct idle_ip), GFP_ATOMIC);
 		if (!ip) {
-			pr_err("Failed to allocate idle_ip [ip=%s].", name);
+			pr_err("Failed to allocate idle_ip [%d].", i);
 			spin_unlock_irqrestore(&idle_ip_lock, flags);
 			return -ENOMEM;
 		}
 
 		of_property_read_string_index(child, "extern-idle-ip", i, &name);
 
-		new_index = list_last_entry(&ip_list,
-				struct idle_ip, list)->index + 1;
+		if (list_empty(&ip_list))
+			new_index = 0;
+		else
+			new_index = list_last_entry(&ip_list,
+					struct idle_ip, list)->index + 1;
 
 		ip->name = name;
 		ip->index = new_index;
@@ -1766,9 +1786,21 @@ static void notify_cpupm_init_to_el3(struct platform_device *pdev)
 	exynos_smc(SMC_CMD_CPUPM_ENABLE, 1, 0, 0);
 }
 
+static bool cpupm_ready;
+
+/* disable_power_mode() and enable_power_mode() only work after the probe */
+bool exynos_cpupm_ready(void)
+{
+	return smp_load_acquire(&cpupm_ready);
+}
+EXPORT_SYMBOL_GPL(exynos_cpupm_ready);
+
 static int exynos_cpupm_probe(struct platform_device *pdev)
 {
 	int ret, cpu;
+
+	if (!cal_if_ready())
+		return -EPROBE_DEFER;
 
 	ret = extern_idle_ip_init(pdev->dev.of_node);
 	if (ret)
@@ -1779,8 +1811,7 @@ static int exynos_cpupm_probe(struct platform_device *pdev)
 		pr_warn("Failed to create sysfs for CPUPM\n");
 
 	/* Link CPUPM sysfs to /sys/devices/system/cpu/cpupm */
-	if (sysfs_create_link(&cpu_subsys.dev_root->kobj,
-				&pdev->dev.kobj, "cpupm"))
+	if (cpu_subsys_create_link(&pdev->dev.kobj, "cpupm"))
 		pr_err("Failed to link CPUPM sysfs to cpu\n");
 
 	ret = exynos_cpuidle_state_init();
@@ -1809,8 +1840,6 @@ static int exynos_cpupm_probe(struct platform_device *pdev)
 			"AP_EXYNOS_CPU_POWER_DOWN_CONTROL",
 			NULL, cpuhp_cpupm_offline);
 
-	spin_lock_init(&cpupm_lock);
-
 	cpupm_debug_info = kzalloc(sizeof(struct cpupm_debug_info)
 				* DEBUG_INFO_BUF_SIZE, GFP_KERNEL);
 
@@ -1825,6 +1854,8 @@ static int exynos_cpupm_probe(struct platform_device *pdev)
 	exynos_cpupm_muic_notifier_init();
 
 	deferred_init();
+
+	smp_store_release(&cpupm_ready, true);
 
 	return 0;
 }

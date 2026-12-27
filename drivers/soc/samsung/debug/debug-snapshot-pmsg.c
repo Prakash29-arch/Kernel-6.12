@@ -169,7 +169,7 @@ static struct class *dss_pmsg_class;
 static int dss_pmsg_major;
 #define PMSG_NAME "pmsg"
 
-static char *dbg_snapshot_pmsg_devnode(struct device *dev, umode_t *mode)
+static char *dbg_snapshot_pmsg_devnode(const struct device *dev, umode_t *mode)
 {
 	if (mode)
 		*mode = 0220;
@@ -190,7 +190,7 @@ void dbg_snapshot_init_pmsg(void)
 		goto err;
 	}
 
-	dss_pmsg_class = class_create(THIS_MODULE, PMSG_NAME);
+	dss_pmsg_class = class_create(PMSG_NAME);
 	if (IS_ERR(dss_pmsg_class)) {
 		pr_err("device class file already in use\n");
 		goto err_class;

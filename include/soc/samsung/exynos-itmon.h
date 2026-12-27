@@ -42,6 +42,7 @@ struct itmon_notifier {
 
 #if IS_ENABLED(CONFIG_EXYNOS_ITMON)
 extern void itmon_notifier_chain_register(struct notifier_block *n);
+extern void itmon_notifier_chain_unregister(struct notifier_block *n);
 extern void itmon_enable(bool enabled);
 extern int itmon_enable_by_name(const char *name, bool enabled);
 extern int itmon_set_nodepolicy_by_name(const char *name, u64 enabled, bool now);
@@ -49,6 +50,7 @@ extern void itmon_pd_sync(const char *pd_name, bool enabled);
 #else
 static inline void itmon_enable(bool enabled) {}
 #define itmon_notifier_chain_register(x)		do { } while (0)
+#define itmon_notifier_chain_unregister(x)		do { } while (0)
 #define itmon_enable(x)					do { } while (0)
 #define itmon_pd_sync(x, y)				do { } while (0)
 static inline int itmon_enable_by_name(const char *name, bool enabled)

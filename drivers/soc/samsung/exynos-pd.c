@@ -35,6 +35,9 @@ struct exynos_pm_domain *exynos_pd_lookup_name(const char *domain_name)
 			if (!pdev)
 				continue;
 			pd = platform_get_drvdata(pdev);
+			/* Not probed yet */
+			if (!pd)
+				continue;
 			if (!strcmp(pd->name, domain_name)) {
 				exypd = pd;
 				break;
@@ -258,7 +261,7 @@ static bool exynos_pd_power_down_ok_vts(void)
 
 static bool exynos_pd_power_down_ok_usb(void)
 {
-#ifdef CONFIG_USB_DWC3_EXYNOS
+#if IS_ENABLED(CONFIG_USB_DWC3_EXYNOS3830)
 	return !otg_is_connect();
 #else
 	return true;
@@ -293,47 +296,22 @@ static void of_get_power_down_ok(struct exynos_pm_domain *pd)
 
 static int exynos_pd_genpd_init(struct exynos_pm_domain *pd, int state)
 {
+	int ret;
+
 	pd->genpd.name = pd->name;
 	pd->genpd.power_off = exynos_pd_power_off;
 	pd->genpd.power_on = exynos_pd_power_on;
 
 	/* pd power on/off latency is less than 1ms */
-	pm_genpd_init(&pd->genpd, NULL, state ? false : true);
+	ret = pm_genpd_init(&pd->genpd, NULL, state ? false : true);
+	if (ret)
+		return ret;
 
-	pd->genpd.states = kzalloc(sizeof(struct genpd_power_state), GFP_KERNEL);
-
-	if (!pd->genpd.states)
-		return -ENOMEM;
-
+	/* The core has allocated the one default state already */
 	pd->genpd.states[0].power_on_latency_ns = 1000000;
 	pd->genpd.states[0].power_off_latency_ns = 1000000;
 
 	return 0;
-}
-
-/* exynos_pd_show_power_domain - show current power domain status.
- *
- * read the status of power domain and show it.
- */
-static void exynos_pd_show_power_domain(void)
-{
-	struct device_node *np;
-	for_each_compatible_node(np, NULL, "samsung,exynos-pd") {
-		struct platform_device *pdev;
-		struct exynos_pm_domain *pd;
-
-		if (of_device_is_available(np)) {
-			pdev = of_find_device_by_node(np);
-			if (!pdev)
-				continue;
-			pd = platform_get_drvdata(pdev);
-			pr_info("   %-9s - %-3s\n", pd->genpd.name,
-					cal_pd_status(pd->cal_pdid) ? "on" : "off");
-		} else
-			pr_info("   %-9s - %s\n", np->name, "on,  always");
-	}
-
-	return;
 }
 
 static int exynos_pd_probe(struct platform_device *pdev)
@@ -354,6 +332,9 @@ static int exynos_pd_probe(struct platform_device *pdev)
 		dev_err(dev, EXYNOS_PD_PREFIX "PM Domain works along with Device Tree\n");
 		return -EPERM;
 	}
+
+	if (!cal_if_ready() || !s5e3830_clock_ready())
+		return -EPROBE_DEFER;
 
 	/* skip unmanaged power domain */
 	if (!of_device_is_available(np))
@@ -448,29 +429,6 @@ static int exynos_pd_probe(struct platform_device *pdev)
 }
 #endif /* CONFIG_OF */
 
-#if 0
-static int __init exynos_pd_init(void)
-{
-	int ret;
-#ifdef CONFIG_OF
-	if (of_have_populated_dt()) {
-		ret = exynos_pd_dt_parse();
-		if (ret) {
-			pr_err(EXYNOS_PD_PREFIX "dt parse failed.\n");
-			return ret;
-		}
-
-		pr_info("%s PM Domain Initialize\n", EXYNOS_PD_PREFIX);
-		/* show information of power domain registration */
-		exynos_pd_show_power_domain();
-		return 0;
-	}
-#endif
-	pr_err(EXYNOS_PD_PREFIX "PM Domain works along with Device Tree\n");
-	return -EPERM;
-}
-#endif
-
 static int exynos_pd_suspend_late(struct device *dev)
 {
 	struct platform_device *pdev = container_of(dev,
@@ -526,7 +484,7 @@ static const struct platform_device_id exynos_pd_ids[] = {
 
 static struct platform_driver exynos_pd_driver = {
         .driver = {
-                .name = "exynos-pd",
+                .name = "exynos-pd-vendor",
                 .of_match_table = of_exynos_pd_match,
                 .pm = &exynos_pd_pm_ops
         },

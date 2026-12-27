@@ -734,6 +734,13 @@ config XILINX_ZYNQMP_DPDMA
 	  display driver.
 
 # driver files
+config SAMSUNG_DMADEV
+	tristate "Samsung wrapper around the DMA engine"
+	depends on PL330_DMA && SOC_S5E3830
+	help
+	  Use DMA device engine for PL330 DMA controller. The A13's SPI
+	  driver goes through this.
+
 source "drivers/dma/amd/Kconfig"
 
 source "drivers/dma/bestcomm/Kconfig"

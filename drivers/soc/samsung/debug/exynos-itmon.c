@@ -10,6 +10,9 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
+#include <linux/panic_notifier.h>
+#include <linux/vmalloc.h>
 #include <linux/kernel.h>
 #include <linux/device.h>
 #include <linux/module.h>
@@ -1459,6 +1462,12 @@ void itmon_notifier_chain_register(struct notifier_block *block)
 }
 EXPORT_SYMBOL(itmon_notifier_chain_register);
 
+void itmon_notifier_chain_unregister(struct notifier_block *block)
+{
+	atomic_notifier_chain_unregister(&itmon_notifier_list, block);
+}
+EXPORT_SYMBOL(itmon_notifier_chain_unregister);
+
 static int itmon_logging_panic_handler(struct notifier_block *nb,
 				     unsigned long l, void *buf)
 {
@@ -1761,7 +1770,7 @@ static int itmon_load_keepdata(struct itmon_dev *itmon)
 	pgprot_t prot = __pgprot(PROT_NORMAL);
 	int page_size, i;
 	struct page *page, **pages;
-	unsigned long flags = VM_NO_GUARD | VM_MAP;
+	unsigned long flags = VM_MAP;
 	void *vaddr;
 
 	rmem_np = of_parse_phandle(dev->of_node, "memory-region", 0);
@@ -2263,10 +2272,9 @@ static int itmon_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int itmon_remove(struct platform_device *pdev)
+static void itmon_remove(struct platform_device *pdev)
 {
 	platform_set_drvdata(pdev, NULL);
-	return 0;
 }
 
 #ifdef CONFIG_PM_SLEEP

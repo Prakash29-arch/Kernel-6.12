@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/panic_notifier.h>
 #include <linux/cpu.h>
 #include <linux/cpu_pm.h>
 #include <linux/module.h>
@@ -455,47 +456,45 @@ static const struct of_device_id of_exynos_cs_matches[] __initconst= {
 
 static int exynos_cs_parsing_dt(struct device_node *np)
 {
-	struct property *prop;
-	const __be32 *cur;
 	u32 val, i = 0;
 	int ret;
 
 	if (dbg_snapshot_get_sjtag_status())
 		return -EACCES;
 
-	of_property_for_each_u32(np, "dbg_base", prop, cur, val) {
+	of_property_for_each_u32(np, "dbg_base", val) {
 		if (!val)
 			return -EINVAL;
 		ecs_info->dbg_base[i] = ioremap(val, SZ_4K);
 		if (!ecs_info->dbg_base[i]) {
 			dev_err(ecs_info->dev, "fail property %s(%d) ioremap\n",
-					prop->name, i);
+					"dbg_base", i);
 			return -ENOMEM;
 		}
 		i++;
 	}
 
 	i = 0;
-	of_property_for_each_u32(np, "cti_base", prop, cur, val) {
+	of_property_for_each_u32(np, "cti_base", val) {
 		if (!val)
 			return -EINVAL;
 		ecs_info->cti_base[i] = ioremap(val, SZ_4K);
 		if (!ecs_info->dbg_base[i]) {
 			dev_err(ecs_info->dev, "fail property %s(%d) ioremap\n",
-					prop->name, i);
+					"cti_base", i);
 			return -ENOMEM;
 		}
 		i++;
 	}
 
 	i = 0;
-	of_property_for_each_u32(np, "pmu_base", prop, cur, val) {
+	of_property_for_each_u32(np, "pmu_base", val) {
 		if (!val)
 			return -EINVAL;
 		ecs_info->pmu_base[i] = ioremap(val, SZ_4K);
 		if (!ecs_info->dbg_base[i]) {
 			dev_err(ecs_info->dev, "fail property %s(%d) ioremap\n",
-					prop->name, i);
+					"pmu_base", i);
 			return -ENOMEM;
 		}
 		i++;

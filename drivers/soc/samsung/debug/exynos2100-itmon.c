@@ -10,6 +10,8 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/of.h>
+#include <linux/panic_notifier.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
@@ -2027,10 +2029,9 @@ static int itmon_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int itmon_remove(struct platform_device *pdev)
+static void itmon_remove(struct platform_device *pdev)
 {
 	platform_set_drvdata(pdev, NULL);
-	return 0;
 }
 
 #ifdef CONFIG_PM_SLEEP

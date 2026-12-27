@@ -4,6 +4,7 @@
  *		http://www.samsung.com
  */
 
+#include <linux/vmalloc.h>
 #include <linux/kernel.h>
 #include <linux/version.h>
 #include <linux/io.h>
@@ -18,7 +19,6 @@
 #include <linux/uaccess.h>
 #include <linux/proc_fs.h>
 #include <linux/console.h>
-#include <linux/android_debug_symbols.h>
 #include <linux/mutex.h>
 
 #include <soc/samsung/exynos-smc.h>
@@ -182,12 +182,11 @@ EXPORT_SYMBOL_GPL(dbg_snapshot_set_val64_offset);
 static void dbg_snapshot_set_linux_banner(void)
 {
 	void __iomem *header = dbg_snapshot_get_header_vaddr();
-	void *banner_addr = android_debug_symbol(ADS_LINUX_BANNER);
 
-	if (!header || IS_ERR(banner_addr))
+	if (!header)
 		return;
 
-	strscpy(header + DSS_OFFSET_LINUX_BANNER, banner_addr, SZ_512);
+	strscpy(header + DSS_OFFSET_LINUX_BANNER, linux_banner, SZ_512);
 }
 
 void dbg_snapshot_set_str_offset(unsigned int offset,
@@ -709,7 +708,7 @@ static void *_dbg_snapshot_rmem_set_vmap(struct reserved_mem *rmem)
 	for (i = 0; i < page_size; i++)
 		pages[i] = page++;
 
-	vaddr = vmap(pages, page_size, VM_NO_GUARD | VM_MAP, prot);
+	vaddr = vmap(pages, page_size, VM_MAP, prot);
 	kfree(pages);
 
 	return vaddr;
@@ -780,6 +779,11 @@ static int dbg_snapshot_rmem_setup(struct device *dev)
 			dss_base->paddr = rmem->base;
 			ess_base = dss_base;
 		}
+	}
+
+	if (!dss_base) {
+		dev_err(dev, "no header, nothing can be logged\n");
+		return -ENODEV;
 	}
 
 	dbg_snapshot_set_total_rmem_size(dss_base);
@@ -904,15 +908,18 @@ static int dbg_snapshot_dss_kmsg_release(struct inode *inode, struct file *file)
 
 static const struct proc_ops proc_last_kmsg_op = {
 	.proc_read = dbg_snapshot_last_kmsg_read,
+	.proc_lseek = default_llseek,
 };
 
 static const struct proc_ops proc_first_kmsg_op = {
 	.proc_read = dbg_snapshot_first_kmsg_read,
+	.proc_lseek = default_llseek,
 };
 
 static const struct proc_ops proc_dss_kmsg_op = {
 	.proc_open = dbg_snapshot_dss_kmsg_open,
 	.proc_read = dbg_snapshot_dss_kmsg_read,
+	.proc_lseek = default_llseek,
 	.proc_release = dbg_snapshot_dss_kmsg_release,
 };
 
@@ -1084,6 +1091,7 @@ static ssize_t sec_log_read_all(struct file *file, char __user *buf,
 
 static const struct proc_ops sec_log_proc_ops = {
 	.proc_read = sec_log_read_all,
+	.proc_lseek = default_llseek,
 };
 
 static void sec_log_init(void)

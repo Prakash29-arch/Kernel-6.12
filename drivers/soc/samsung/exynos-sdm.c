@@ -11,6 +11,7 @@
 
 #include <soc/samsung/exynos-smc.h>
 #include <soc/samsung/debug-snapshot.h>
+#include <linux/panic_notifier.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/platform_device.h>

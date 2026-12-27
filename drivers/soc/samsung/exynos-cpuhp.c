@@ -12,6 +12,7 @@
 
 #define pr_fmt(fmt)	KBUILD_MODNAME ": " fmt
 
+#include <linux/of.h>
 #include <linux/cpu.h>
 #include <linux/fb.h>
 #include <linux/kthread.h>
@@ -22,6 +23,7 @@
 #include <linux/platform_device.h>
 
 #include <soc/samsung/debug-snapshot.h>
+#include <soc/samsung/cpu_subsys.h>
 #include <soc/samsung/exynos-cpuhp.h>
 
 static struct {
@@ -109,7 +111,8 @@ int exynos_cpuhp_add_request(struct cpuhp_request *req)
 	mutex_lock(&cpuhp.lock);
 
 	if (req->active) {
-		pr_info("cpuhp request(%s) is already added\n");
+		pr_info("cpuhp request(%s) is already added\n", req->name);
+		mutex_unlock(&cpuhp.lock);
 		return -EBUSY;
 	}
 
@@ -522,8 +525,7 @@ static int exynos_cpuhp_probe(struct platform_device *pdev)
 		pr_err("Failed to create sysfs for CPUHP\n");
 
 	/* Link CPUHP sysfs to /sys/devices/system/cpu/cpuhp */
-	if (sysfs_create_link(&cpu_subsys.dev_root->kobj,
-				&pdev->dev.kobj, "cpuhp"))
+	if (cpu_subsys_create_link(&pdev->dev.kobj, "cpuhp"))
 		pr_err("Failed to link CPUHP sysfs to cpuctrl\n");
 
 	cpuhp_init();

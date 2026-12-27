@@ -1,30 +1,35 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
+ * Mailbox between the application processor and the APM power firmware.
+ *
  * Copyright (c) 2015 Samsung Electronics Co., Ltd.
  *		http://www.samsung.com
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
+ * From the Galaxy A13's 5.10 kernel. Differences for 6.12:
+ *  - The header structures in SRAM are copied out with memcpy_fromio(). SRAM
+ *    is mapped as device memory, where the unaligned loads that the compiler
+ *    and the newer string routines use would fault.
+ *  - A firmware that stops answering makes the calls on that channel fail
+ *    with -ETIMEDOUT instead of crashing the kernel. The channel stays shut
+ *    afterwards: a late answer could be taken for that of a later command,
+ *    because sequence numbers repeat after 63 messages.
+ *  - The kernel does not copy the SRAM at a panic: 5.10 does not either when
+ *    debug-snapshot is a module, as on the A13. The bootloader gets its address.
  */
 
+#include <linux/delay.h>
+#include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
-#include <linux/notifier.h>
-#include <linux/init.h>
-#include <linux/of.h>
-#include <linux/of_address.h>
-#include <linux/platform_device.h>
-#include <linux/interrupt.h>
-#include <linux/of_irq.h>
-#include <linux/delay.h>
-#include <linux/list.h>
-#include <linux/wait.h>
-#include <linux/slab.h>
-#include <soc/samsung/debug-snapshot.h>
-#include <linux/sched/clock.h>
 #include <linux/module.h>
+#include <linux/of.h>
+#include <linux/panic_notifier.h>
+#include <linux/platform_device.h>
+#include <linux/sched.h>
+#include <linux/sched/clock.h>
+#include <linux/slab.h>
 #include <linux/workqueue.h>
-#include <linux/kdebug.h>
+#include <soc/samsung/debug-snapshot.h>
 
 #include "acpm.h"
 #include "acpm_ipc.h"
@@ -33,41 +38,40 @@
 static struct acpm_ipc_info *acpm_ipc;
 static struct workqueue_struct *update_log_wq;
 static struct acpm_debug_info *acpm_debug;
-static bool is_acpm_stop_log = false;
-static bool acpm_stop_log_req = false;
+static bool is_acpm_stop_log;
+static bool acpm_stop_log_req;
 struct acpm_framework *acpm_initdata;
 void __iomem *acpm_srambase;
 static u32 acpm_period = APM_PERITIMER_NS_PERIOD;
 
-#ifdef CONFIG_EXYNOS_RGT
-extern void exynos_rgt_dbg_snapshot_regulator(u32 val, unsigned long long time);
-#else
-static inline void exynos_rgt_dbg_snapshot_regulator(u32 val, unsigned long long time)
-{
-	return ;
-}
-#endif
 static bool is_rt_dl_task_policy(void)
 {
-	return current->policy == SCHED_FIFO || current->policy == SCHED_RR || current->policy == SCHED_DEADLINE;
+	return current->policy == SCHED_FIFO || current->policy == SCHED_RR ||
+		current->policy == SCHED_DEADLINE;
 }
 
 void acpm_ipc_set_waiting_mode(bool mode)
 {
-	acpm_ipc->w_mode = mode;
+	if (acpm_ipc)
+		acpm_ipc->w_mode = mode;
 }
 
 void acpm_fw_log_level(unsigned int on)
 {
-	acpm_debug->debug_log_level = on;
+	if (acpm_debug)
+		acpm_debug->debug_log_level = on;
 }
 
-void acpm_ramdump(void)
+static bool sram_range_ok(struct acpm_ipc_info *ipc, u32 offset, u32 size)
 {
-#ifdef CONFIG_DEBUG_SNAPSHOT
-	if (acpm_debug->dump_size)
-		memcpy(acpm_debug->dump_dram_base, acpm_debug->dump_base, acpm_debug->dump_size);
-#endif
+	return !(offset % 4) && size <= ipc->sram_size &&
+		offset <= ipc->sram_size - size;
+}
+
+bool acpm_sram_range_ok(u32 offset, u32 size)
+{
+	return acpm_ipc && offset <= acpm_ipc->sram_size &&
+		size <= acpm_ipc->sram_size - offset;
 }
 
 void timestamp_write(void)
@@ -77,9 +81,14 @@ void timestamp_write(void)
 	unsigned long flags;
 	unsigned int tmp_index;
 
+	if (!acpm_debug->num_timestamps || !exynos_acpm_timer_ready())
+		return;
+
 	spin_lock_irqsave(&acpm_debug->lock, flags);
 
 	tmp_index = __raw_readl(acpm_debug->time_index);
+	if (tmp_index >= acpm_debug->num_timestamps)
+		tmp_index = 0;
 
 	sys_tick = exynos_get_peri_timer_icvra();
 	sys_tick = acpm_debug->timestamps[tmp_index] + sys_tick * acpm_period;
@@ -91,7 +100,7 @@ void timestamp_write(void)
 		tmp_index = 0;
 
 	acpm_debug->timestamps[tmp_index] = cur_clk;
-	acpm_initdata->timestamps[tmp_index] = cur_clk;
+	__raw_writeq(cur_clk, acpm_debug->fw_timestamps + tmp_index * sizeof(u64));
 
 	__raw_writel(tmp_index, acpm_debug->time_index);
 	exynos_acpm_timer_clear();
@@ -111,25 +120,39 @@ void acpm_log_print(void)
 	unsigned int id;
 	unsigned int index;
 	unsigned int count;
-	unsigned char str[9] = {0,};
+	unsigned char str[9] __aligned(4) = {0,};
 	unsigned int val;
 	unsigned int log_header;
 	unsigned long long time;
 	unsigned int log_level;
+	unsigned long flags;
+	void __iomem *entry;
 
-	if (is_acpm_stop_log)
-		return ;
+	if (is_acpm_stop_log || !acpm_debug->log_buff_len)
+		return;
+
+	/* Whoever holds the lock is emptying the buffer already */
+	if (!spin_trylock_irqsave(&acpm_debug->log_lock, flags))
+		return;
+
 	/* ACPM Log data dequeue & print */
 	front = __raw_readl(acpm_debug->log_buff_front);
 	rear = __raw_readl(acpm_debug->log_buff_rear);
 
 	while (rear != front) {
-		log_header = __raw_readl(acpm_debug->log_buff_base + acpm_debug->log_buff_size * rear);
+		if (rear >= acpm_debug->log_buff_len ||
+				front >= acpm_debug->log_buff_len) {
+			pr_err_once("[ACPM] bad log pointers: rear %u front %u\n",
+					rear, front);
+			break;
+		}
+		entry = acpm_debug->log_buff_base + acpm_debug->log_buff_size * rear;
+		log_header = __raw_readl(entry);
 
 		/* log header information
 		 * id: [31:28]
-		 * log level : [27]
-		 * index: [26:22]
+		 * log level : [19]
+		 * index: [24:20]
 		 * apm systick count: [15:0]
 		 */
 		id = (log_header & (0xF << LOG_ID_SHIFT)) >> LOG_ID_SHIFT;
@@ -138,20 +161,15 @@ void acpm_log_print(void)
 		count = log_header & 0xffff;
 
 		/* string length: log_buff_size - header(4) - integer_data(4) */
-		memcpy_align_4(str, acpm_debug->log_buff_base + (acpm_debug->log_buff_size * rear) + 4,
-				acpm_debug->log_buff_size - 8);
+		__ioread32_copy(str, entry + 4, (acpm_debug->log_buff_size - 8) / 4);
 
-		val = __raw_readl(acpm_debug->log_buff_base + acpm_debug->log_buff_size * rear +
-				acpm_debug->log_buff_size - 4);
+		val = __raw_readl(entry + acpm_debug->log_buff_size - 4);
 
-		time = acpm_debug->timestamps[index];
+		time = index < acpm_debug->num_timestamps ?
+			acpm_debug->timestamps[index] : 0;
 
 		/* peritimer period: (1 * 256) / 24.576MHz*/
 		time += count * acpm_period;
-
-		/* speedy channel: [31:28] addr : [23:12], data : [11:4]*/
-		if (id == REGULATOR_INFO_ID)
-			exynos_rgt_dbg_snapshot_regulator(val, time);
 
 		dbg_snapshot_acpm(time, str, val);
 
@@ -167,14 +185,17 @@ void acpm_log_print(void)
 		front = __raw_readl(acpm_debug->log_buff_front);
 	}
 
-	if (acpm_stop_log_req) {
+	if (acpm_stop_log_req)
 		is_acpm_stop_log = true;
-		acpm_ramdump();
-	}
+
+	spin_unlock_irqrestore(&acpm_debug->log_lock, flags);
 }
 
 void acpm_stop_log(void)
 {
+	if (!acpm_debug)
+		return;
+
 	acpm_stop_log_req = true;
 	acpm_log_print();
 }
@@ -194,105 +215,124 @@ static void acpm_debug_logging(struct work_struct *work)
 			msecs_to_jiffies(acpm_debug->period));
 }
 
-int acpm_ipc_set_ch_mode(struct device_node *np, bool polling)
+static struct acpm_ipc_ch *acpm_ipc_find_channel(struct device_node *np)
 {
-	int reg;
-	int i, len, req_ch_id;
-	const __be32 *prop;
+	u32 req_ch_id;
+	int i;
 
 	if (!np)
-		return -ENODEV;
+		return ERR_PTR(-ENODEV);
 
-	prop = of_get_property(np, "acpm-ipc-channel", &len);
-	if (!prop)
-		return -ENOENT;
-	req_ch_id = be32_to_cpup(prop);
+	if (of_property_read_u32(np, "acpm-ipc-channel", &req_ch_id))
+		return ERR_PTR(-ENOENT);
 
-	for(i = 0; i < acpm_ipc->num_channels; i++) {
-		if (acpm_ipc->channel[i].id == req_ch_id) {
+	/* Set last in acpm_ipc_probe(), so a user cannot see half of it */
+	if (!smp_load_acquire(&acpm_ipc))
+		return ERR_PTR(-EPROBE_DEFER);
 
-			reg = __raw_readl(acpm_ipc->intr + INTMR1);
-			reg &= ~(1 << acpm_ipc->channel[i].id);
-			reg |= polling << acpm_ipc->channel[i].id;
-			__raw_writel(reg, acpm_ipc->intr + INTMR1);
+	for (i = 0; i < acpm_ipc->num_channels; i++)
+		if (acpm_ipc->channel[i].id == req_ch_id)
+			return &acpm_ipc->channel[i];
 
-			acpm_ipc->channel[i].polling = polling;
+	return ERR_PTR(-ENODEV);
+}
 
-			return 0;
-		}
-	}
+int acpm_ipc_set_ch_mode(struct device_node *np, bool polling)
+{
+	struct acpm_ipc_ch *channel = acpm_ipc_find_channel(np);
+	u32 reg;
 
-	return -ENODEV;
+	if (IS_ERR(channel))
+		return PTR_ERR(channel);
+
+	reg = __raw_readl(acpm_ipc->intr + INTMR1);
+	reg &= ~(1U << channel->id);
+	reg |= (u32)polling << channel->id;
+	__raw_writel(reg, acpm_ipc->intr + INTMR1);
+
+	channel->polling = polling;
+
+	return 0;
 }
 EXPORT_SYMBOL_GPL(acpm_ipc_set_ch_mode);
 
-unsigned int acpm_ipc_request_channel(struct device_node *np, ipc_callback handler,
+int acpm_ipc_request_channel(struct device_node *np, ipc_callback handler,
 		unsigned int *id, unsigned int *size)
 {
+	struct acpm_ipc_ch *channel = acpm_ipc_find_channel(np);
 	struct callback_info *cb;
-	int i, len, req_ch_id;
-	const __be32 *prop;
 
-	if (!np)
-		return -ENODEV;
+	if (IS_ERR(channel))
+		return PTR_ERR(channel);
 
-	prop = of_get_property(np, "acpm-ipc-channel", &len);
-	if (!prop)
-		return -ENOENT;
-	req_ch_id = be32_to_cpup(prop);
+	*id = channel->id;
+	*size = channel->tx_ch.size;
 
-	for(i = 0; i < acpm_ipc->num_channels; i++) {
-		if (acpm_ipc->channel[i].id == req_ch_id) {
-			*id = acpm_ipc->channel[i].id;
-			*size = acpm_ipc->channel[i].tx_ch.size;
+	if (handler) {
+		cb = devm_kzalloc(acpm_ipc->dev, sizeof(struct callback_info),
+				GFP_KERNEL);
+		if (cb == NULL)
+			return -ENOMEM;
+		cb->ipc_callback = handler;
+		cb->client = np;
 
-			if (handler) {
-				cb = devm_kzalloc(acpm_ipc->dev, sizeof(struct callback_info),
-						GFP_KERNEL);
-				if (cb == NULL)
-					return -ENOMEM;
-				cb->ipc_callback = handler;
-				cb->client = np;
-
-				spin_lock(&acpm_ipc->channel[i].ch_lock);
-				list_add(&cb->list, &acpm_ipc->channel[i].list);
-				spin_unlock(&acpm_ipc->channel[i].ch_lock);
-			}
-
-			return 0;
-		}
+		spin_lock(&channel->ch_lock);
+		list_add(&cb->list, &channel->list);
+		spin_unlock(&channel->ch_lock);
 	}
 
-	return -ENODEV;
+	return 0;
 }
 EXPORT_SYMBOL_GPL(acpm_ipc_request_channel);
 
-unsigned int acpm_ipc_release_channel(struct device_node *np, unsigned int channel_id)
+int acpm_ipc_release_channel(struct device_node *np, unsigned int channel_id)
 {
-	struct acpm_ipc_ch *channel = &acpm_ipc->channel[channel_id];
-	struct list_head *cb_list = &channel->list;
-	struct callback_info *cb;
+	struct callback_info *cb, *found = NULL;
+	struct acpm_ipc_ch *channel;
 
-	list_for_each_entry(cb, cb_list, list) {
+	if (!acpm_ipc || channel_id >= acpm_ipc->num_channels)
+		return -ENODEV;
+
+	channel = &acpm_ipc->channel[channel_id];
+
+	/* Callbacks run under rx_lock; do not free one that is in use */
+	spin_lock(&channel->rx_lock);
+	spin_lock(&channel->ch_lock);
+	list_for_each_entry(cb, &channel->list, list) {
 		if (cb->client == np) {
-			spin_lock(&channel->ch_lock);
 			list_del(&cb->list);
-			spin_unlock(&channel->ch_lock);
-			devm_kfree(acpm_ipc->dev, cb);
+			found = cb;
 			break;
 		}
 	}
+	spin_unlock(&channel->ch_lock);
+	spin_unlock(&channel->rx_lock);
+
+	if (found)
+		devm_kfree(acpm_ipc->dev, found);
 
 	return 0;
 }
 EXPORT_SYMBOL_GPL(acpm_ipc_release_channel);
 
+static void acpm_run_callbacks(struct acpm_ipc_ch *channel)
+{
+	struct callback_info *cb;
+
+	list_for_each_entry(cb, &channel->list, list)
+		if (cb->ipc_callback)
+			cb->ipc_callback(channel->cmd, channel->rx_ch.size);
+}
+
+/* Returns false once the answer to @cfg has been found and copied out */
 static bool check_response(struct acpm_ipc_ch *channel, struct ipc_config *cfg)
 {
+	void __iomem *base = channel->rx_ch.base;
+	unsigned int words = channel->rx_ch.size / 4;
+	unsigned int size = channel->rx_ch.size;
+	u32 head[ACPM_IPC_CMD_SIZE / 4];
 	unsigned int front;
 	unsigned int rear;
-	struct list_head *cb_list = &channel->list;
-	struct callback_info *cb;
 	unsigned int data;
 	bool ret = true;
 	unsigned int i;
@@ -302,31 +342,34 @@ static bool check_response(struct acpm_ipc_ch *channel, struct ipc_config *cfg)
 	front = __raw_readl(channel->rx_ch.front);
 	rear = __raw_readl(channel->rx_ch.rear);
 
+	if (front >= channel->rx_ch.len || rear >= channel->rx_ch.len)
+		goto out;
+
+	/* The message is in SRAM before the firmware moves the pointer */
+	rmb();
+
 	i = rear;
 
 	while (i != front) {
-		data = __raw_readl(channel->rx_ch.base + channel->rx_ch.size * i);
+		data = __raw_readl(base + size * i);
 		data = (data >> ACPM_IPC_PROTOCOL_SEQ_NUM) & 0x3f;
 
 		if (data == ((cfg->cmd[0] >> ACPM_IPC_PROTOCOL_SEQ_NUM) & 0x3f)) {
-			memcpy_align_4(cfg->cmd, channel->rx_ch.base + channel->rx_ch.size * i,
-					channel->rx_ch.size);
-			memcpy_align_4(channel->cmd, channel->rx_ch.base + channel->rx_ch.size * i,
-					channel->rx_ch.size);
+			__ioread32_copy(channel->cmd, base + size * i, words);
+			memcpy(cfg->cmd, channel->cmd, size);
 
 			/* i: target command, rear: another command
 			 * 1. i index command dequeue
 			 * 2. rear index command copy to i index position
 			 * 3. incresed rear index
 			 */
-			if (i != rear)
-				memcpy_align_4(channel->rx_ch.base + channel->rx_ch.size * i,
-						channel->rx_ch.base + channel->rx_ch.size * rear,
-						channel->rx_ch.size);
+			if (i != rear) {
+				__ioread32_copy(head, base + size * rear, words);
+				__iowrite32_copy(base + size * i, head, words);
+				wmb();
+			}
 
-			list_for_each_entry(cb, cb_list, list)
-				if (cb && cb->ipc_callback)
-					cb->ipc_callback(channel->cmd, channel->rx_ch.size);
+			acpm_run_callbacks(channel);
 
 			rear++;
 			rear = rear % channel->rx_ch.len;
@@ -335,10 +378,9 @@ static bool check_response(struct acpm_ipc_ch *channel, struct ipc_config *cfg)
 			front = __raw_readl(channel->rx_ch.front);
 
 			if (rear == front) {
-				__raw_writel((1 << channel->id), acpm_ipc->intr + INTCR1);
-				if (rear != __raw_readl(channel->rx_ch.front)) {
-					__raw_writel((1 << channel->id), acpm_ipc->intr + INTGR1);
-				}
+				__raw_writel((1U << channel->id), acpm_ipc->intr + INTCR1);
+				if (rear != __raw_readl(channel->rx_ch.front))
+					__raw_writel((1U << channel->id), acpm_ipc->intr + INTGR1);
 			}
 			ret = false;
 			break;
@@ -346,7 +388,7 @@ static bool check_response(struct acpm_ipc_ch *channel, struct ipc_config *cfg)
 		i++;
 		i = i % channel->rx_ch.len;
 	}
-
+out:
 	spin_unlock(&channel->rx_lock);
 
 	return ret;
@@ -354,20 +396,20 @@ static bool check_response(struct acpm_ipc_ch *channel, struct ipc_config *cfg)
 
 static void dequeue_policy(struct acpm_ipc_ch *channel)
 {
+	unsigned int words = channel->rx_ch.size / 4;
 	unsigned int front;
 	unsigned int rear;
-	struct list_head *cb_list = &channel->list;
-	struct callback_info *cb;
+
+	/* No usable queue: see channel_init() */
+	if (!channel->cmd)
+		return;
 
 	spin_lock(&channel->rx_lock);
 
 	if (channel->type == TYPE_BUFFER) {
-		memcpy_align_4(channel->cmd, channel->rx_ch.base, channel->rx_ch.size);
+		__ioread32_copy(channel->cmd, channel->rx_ch.base, words);
+		acpm_run_callbacks(channel);
 		spin_unlock(&channel->rx_lock);
-		list_for_each_entry(cb, cb_list, list)
-			if (cb && cb->ipc_callback)
-				cb->ipc_callback(channel->cmd, channel->rx_ch.size);
-
 		return;
 	}
 
@@ -376,12 +418,13 @@ static void dequeue_policy(struct acpm_ipc_ch *channel)
 	rear = __raw_readl(channel->rx_ch.rear);
 
 	while (rear != front) {
-		memcpy_align_4(channel->cmd, channel->rx_ch.base + channel->rx_ch.size * rear,
-				channel->rx_ch.size);
+		if (front >= channel->rx_ch.len || rear >= channel->rx_ch.len)
+			break;
+		rmb();
+		__ioread32_copy(channel->cmd,
+				channel->rx_ch.base + channel->rx_ch.size * rear, words);
 
-		list_for_each_entry(cb, cb_list, list)
-			if (cb && cb->ipc_callback)
-				cb->ipc_callback(channel->cmd, channel->rx_ch.size);
+		acpm_run_callbacks(channel);
 
 		if (channel->rx_ch.len == (rear + 1))
 			rear = 0;
@@ -406,12 +449,12 @@ static irqreturn_t acpm_ipc_irq_handler(int irq, void *data)
 	int i;
 
 	/* ACPM IPC INTERRUPT STATUS REGISTER */
-	status = __raw_readl(acpm_ipc->intr + INTSR1);
+	status = __raw_readl(ipc->intr + INTSR1);
 
-	for (i = 0; i < acpm_ipc->num_channels; i++) {
-		if (!ipc->channel[i].polling && (status & (0x1 << ipc->channel[i].id))) {
+	for (i = 0; i < ipc->num_channels; i++) {
+		if (!ipc->channel[i].polling && (status & (1U << ipc->channel[i].id))) {
 			/* ACPM IPC INTERRUPT PENDING CLEAR */
-			__raw_writel(1 << ipc->channel[i].id, ipc->intr + INTCR1);
+			__raw_writel(1U << ipc->channel[i].id, ipc->intr + INTCR1);
 		}
 	}
 
@@ -425,8 +468,9 @@ static irqreturn_t acpm_ipc_irq_handler_thread(int irq, void *data)
 	struct acpm_ipc_info *ipc = data;
 	int i;
 
-	for (i = 0; i < acpm_ipc->num_channels; i++)
-		if (!ipc->channel[i].polling && (ipc->intr_status & (1 << i)))
+	for (i = 0; i < ipc->num_channels; i++)
+		if (!ipc->channel[i].polling &&
+				(ipc->intr_status & (1U << ipc->channel[i].id)))
 			dequeue_policy(&ipc->channel[i]);
 
 	return IRQ_HANDLED;
@@ -435,7 +479,7 @@ static irqreturn_t acpm_ipc_irq_handler_thread(int irq, void *data)
 static void apm_interrupt_gen(unsigned int id)
 {
 	/* APM NVIC INTERRUPT GENERATE */
-	writel((1 << id) << 16, acpm_ipc->intr + INTGR0);
+	writel((1U << id) << 16, acpm_ipc->intr + INTGR0);
 }
 
 static int enqueue_indirection_cmd(struct acpm_ipc_ch *channel,
@@ -447,6 +491,10 @@ static int enqueue_indirection_cmd(struct acpm_ipc_ch *channel,
 	bool timeout_flag = 0;
 
 	if (cfg->indirection) {
+		if (!cfg->indirection_base || cfg->indirection_size % 4 ||
+				cfg->indirection_size > channel->tx_ch.d_buff_size)
+			return -EINVAL;
+
 		front = __raw_readl(channel->tx_ch.front);
 		rear = __raw_readl(channel->tx_ch.rear);
 
@@ -462,10 +510,8 @@ static int enqueue_indirection_cmd(struct acpm_ipc_ch *channel,
 				if (timeout_flag) {
 					acpm_log_print();
 					return -ETIMEDOUT;
-				} else {
-					rear = __raw_readl(channel->tx_ch.rear);
 				}
-
+				rear = __raw_readl(channel->tx_ch.rear);
 			} else {
 				if (channel->tx_ch.len == (rear + 1))
 					rear = 0;
@@ -474,62 +520,101 @@ static int enqueue_indirection_cmd(struct acpm_ipc_ch *channel,
 			}
 		}
 
-		if (cfg->indirection_base)
-			memcpy_align_4(channel->tx_ch.direction, cfg->indirection_base,
-					cfg->indirection_size);
-		else
-			return -EINVAL;
+		__iowrite32_copy(channel->tx_ch.direction, cfg->indirection_base,
+				cfg->indirection_size / 4);
 	}
 
 	return 0;
 }
 
-int acpm_ipc_send_data_sync(unsigned int channel_id, struct ipc_config *cfg)
+static int acpm_wait_response(struct acpm_ipc_ch *channel, struct ipc_config *cfg,
+		bool w_mode)
 {
-	int ret;
-	struct acpm_ipc_ch *channel;
+	u64 timeout, now;
+	u32 retry_cnt = 0;
 
-	ret = acpm_ipc_send_data(channel_id, cfg);
+retry:
+	timeout = sched_clock() + IPC_TIMEOUT;
 
-	if (!ret) {
-		channel = &acpm_ipc->channel[channel_id];
-
-		if (!channel->polling && cfg->response) {
-			ret = wait_for_completion_interruptible_timeout(&channel->wait,
-					msecs_to_jiffies(50));
-			if (!ret) {
-				pr_err("[%s] ipc_timeout!!!\n", __func__);
-				ret = -ETIMEDOUT;
+	while (!(__raw_readl(acpm_ipc->intr + INTSR1) & (1U << channel->id)) ||
+			check_response(channel, cfg)) {
+		now = sched_clock();
+		if (timeout < now) {
+			if (retry_cnt > 5) {
+				goto timed_out;
+			} else if (retry_cnt > 0) {
+				pr_err("acpm_ipc timeout retry %d now = %llu, timeout = %llu\n",
+					retry_cnt, now, timeout);
+				++retry_cnt;
+				goto retry;
 			} else {
-				ret = 0;
+				++retry_cnt;
+				continue;
 			}
+		} else {
+			if (w_mode)
+				usleep_range(50, 100);
+			else
+				udelay(10);
 		}
 	}
 
-	return ret;
-}
-EXPORT_SYMBOL_GPL(acpm_ipc_send_data_sync);
+	return 0;
 
-int __acpm_ipc_send_data(unsigned int channel_id, struct ipc_config *cfg, bool w_mode)
+timed_out:
+	if (!check_response(channel, cfg))
+		return 0;
+
+	channel->failed = true;
+
+	pr_err("%s Timeout error! now = %llu, timeout = %llu\n",
+			__func__, now, timeout);
+	pr_err("[ACPM] int_status:0x%x, ch_id: 0x%x\n",
+			__raw_readl(acpm_ipc->intr + INTSR1),
+			1U << channel->id);
+	pr_err("[ACPM] queue, rx_rear:%u, rx_front:%u\n",
+			__raw_readl(channel->rx_ch.rear),
+			__raw_readl(channel->rx_ch.front));
+	pr_err("[ACPM] queue, tx_rear:%u, tx_front:%u\n",
+			__raw_readl(channel->tx_ch.rear),
+			__raw_readl(channel->tx_ch.front));
+	pr_err("[ACPM] channel %u is closed until the next boot\n", channel->id);
+
+	acpm_debug->debug_log_level = 1;
+	acpm_log_print();
+	acpm_debug->debug_log_level = 0;
+
+	return -ETIMEDOUT;
+}
+
+static int __acpm_ipc_send_data(unsigned int channel_id, struct ipc_config *cfg, bool w_mode)
 {
 	unsigned int front;
-	unsigned int rear;
 	unsigned int tmp_index;
 	struct acpm_ipc_ch *channel;
 	bool timeout_flag = 0;
 	int ret;
-	u64 timeout, now;
-	u32 retry_cnt = 0;
 
-	if (channel_id >= acpm_ipc->num_channels && !cfg)
+	if (!acpm_ipc || channel_id >= acpm_ipc->num_channels || !cfg || !cfg->cmd)
 		return -EIO;
 
 	channel = &acpm_ipc->channel[channel_id];
 
+	if (channel->failed)
+		return -EIO;
+
+	/* The callers' command arrays have four words */
+	if (channel->tx_ch.size > ACPM_IPC_CMD_SIZE)
+		return -EOPNOTSUPP;
+
 	spin_lock(&channel->tx_lock);
 
 	front = __raw_readl(channel->tx_ch.front);
-	rear = __raw_readl(channel->tx_ch.rear);
+	if (front >= channel->tx_ch.len) {
+		spin_unlock(&channel->tx_lock);
+		pr_err("[%s] bad tx pointer %u\n", __func__, front);
+		return -EIO;
+	}
 
 	tmp_index = front + 1;
 
@@ -546,18 +631,14 @@ int __acpm_ipc_send_data(unsigned int channel_id, struct ipc_config *cfg, bool w
 		return -ETIMEDOUT;
 	}
 
-	if (!cfg->cmd) {
-		spin_unlock(&channel->tx_lock);
-		return -EIO;
-	}
-
 	if (++channel->seq_num == 64)
 		channel->seq_num = 1;
 
+	cfg->cmd[0] &= ~(0x3fU << ACPM_IPC_PROTOCOL_SEQ_NUM);
 	cfg->cmd[0] |= (channel->seq_num & 0x3f) << ACPM_IPC_PROTOCOL_SEQ_NUM;
 
-	memcpy_align_4(channel->tx_ch.base + channel->tx_ch.size * front, cfg->cmd,
-			channel->tx_ch.size);
+	__iowrite32_copy(channel->tx_ch.base + channel->tx_ch.size * front, cfg->cmd,
+			channel->tx_ch.size / 4);
 
 	cfg->cmd[1] = 0;
 	cfg->cmd[2] = 0;
@@ -574,199 +655,210 @@ int __acpm_ipc_send_data(unsigned int channel_id, struct ipc_config *cfg, bool w
 
 	apm_interrupt_gen(channel->id);
 	spin_unlock(&channel->tx_lock);
+
 	if (channel->polling && cfg->response) {
-retry:
-		timeout = sched_clock() + IPC_TIMEOUT;
-		timeout_flag = false;
-
-		while (!(__raw_readl(acpm_ipc->intr + INTSR1) & (1 << channel->id)) ||
-				check_response(channel, cfg)) {
-			now = sched_clock();
-			if (timeout < now) {
-				if (retry_cnt > 5) {
-					timeout_flag = true;
-					break;
-				} else if (retry_cnt > 0) {
-					pr_err("acpm_ipc timeout retry %d "
-						"now = %llu,"
-						"timeout = %llu\n",
-						retry_cnt, now, timeout);
-					++retry_cnt;
-					goto retry;
-				} else {
-					++retry_cnt;
-					continue;
-				}
-			} else {
-				if (w_mode)
-					usleep_range(50, 100);
-				else
-					udelay(10);
-			}
-		}
-
-		if (timeout_flag) {
-			if (!check_response(channel, cfg))
-				return 0;
-			pr_err("%s Timeout error! now = %llu, timeout = %llu\n",
-					__func__, now, timeout);
-			pr_err("[ACPM] int_status:0x%x, ch_id: 0x%x\n",
-					__raw_readl(acpm_ipc->intr + INTSR1),
-					1 << channel->id);
-			pr_err("[ACPM] queue, rx_rear:%u, rx_front:%u\n",
-					__raw_readl(channel->rx_ch.rear),
-					__raw_readl(channel->rx_ch.front));
-			pr_err("[ACPM] queue, tx_rear:%u, tx_front:%u\n",
-					__raw_readl(channel->tx_ch.rear),
-					__raw_readl(channel->tx_ch.front));
-
-			acpm_debug->debug_log_level = 1;
-			acpm_log_print();
-			acpm_debug->debug_log_level = 0;
-			acpm_ramdump();
-
-			BUG_ON(timeout_flag);
-		}
+		ret = acpm_wait_response(channel, cfg, w_mode);
 
 		if (!is_acpm_stop_log)
 			queue_work(update_log_wq, &acpm_debug->update_log_work);
 	}
 
-	return 0;
+	return ret;
 }
 
 int acpm_ipc_send_data(unsigned int channel_id, struct ipc_config *cfg)
 {
-	int ret;
-
-	ret = __acpm_ipc_send_data(channel_id, cfg, false);
-
-	return ret;
+	return __acpm_ipc_send_data(channel_id, cfg, false);
 }
 EXPORT_SYMBOL_GPL(acpm_ipc_send_data);
 
-int acpm_ipc_send_data_lazy(unsigned int channel_id, struct ipc_config *cfg)
+int acpm_ipc_send_data_sync(unsigned int channel_id, struct ipc_config *cfg)
 {
+	struct acpm_ipc_ch *channel;
 	int ret;
 
-	if (is_rt_dl_task_policy())
-		ret = __acpm_ipc_send_data(channel_id, cfg, true);
-	else
-		ret = __acpm_ipc_send_data(channel_id, cfg, false);
+	if (!acpm_ipc || channel_id >= acpm_ipc->num_channels || !cfg)
+		return -EIO;
+
+	channel = &acpm_ipc->channel[channel_id];
+
+	if (channel->polling || !cfg->response)
+		return acpm_ipc_send_data(channel_id, cfg);
+
+	/* One at a time: the completion does not say whose answer came in */
+	mutex_lock(&channel->wait_lock);
+	reinit_completion(&channel->wait);
+
+	ret = acpm_ipc_send_data(channel_id, cfg);
+	if (!ret && !wait_for_completion_timeout(&channel->wait, msecs_to_jiffies(50))) {
+		pr_err("[%s] ipc_timeout!!!\n", __func__);
+		ret = -ETIMEDOUT;
+	}
+	mutex_unlock(&channel->wait_lock);
 
 	return ret;
 }
+EXPORT_SYMBOL_GPL(acpm_ipc_send_data_sync);
+
+int acpm_ipc_send_data_lazy(unsigned int channel_id, struct ipc_config *cfg)
+{
+	return __acpm_ipc_send_data(channel_id, cfg, is_rt_dl_task_policy());
+}
 EXPORT_SYMBOL_GPL(acpm_ipc_send_data_lazy);
 
-static void log_buffer_init(struct device *dev, struct device_node *node)
+static int log_buffer_init(struct acpm_ipc_info *ipc, struct device_node *node)
 {
-	const __be32 *prop;
-	unsigned int num_timestamps = 0;
-	unsigned int len = 0;
-	unsigned int dump_base = 0;
-	unsigned int dram_dump_base = 0;
-	unsigned int dump_size = 0;
-
-	prop = of_get_property(node, "num-timestamps", &len);
-	if (prop)
-		num_timestamps = be32_to_cpup(prop);
+	struct acpm_framework *fw = acpm_initdata;
+	struct device *dev = ipc->dev;
+	u32 num = 0, dump_base, dump_size;
 
 	acpm_debug = devm_kzalloc(dev, sizeof(struct acpm_debug_info), GFP_KERNEL);
-	if (IS_ERR(acpm_debug))
-		return ;
-
-	acpm_debug->time_index = acpm_ipc->sram_base + acpm_ipc->initdata->ktime_index;
-	acpm_debug->num_timestamps = num_timestamps;
-	acpm_debug->timestamps = devm_kzalloc(dev,
-			sizeof(unsigned long long) * num_timestamps, GFP_KERNEL);
-	acpm_debug->log_buff_rear = acpm_ipc->sram_base + acpm_ipc->initdata->log_buf_rear;
-	acpm_debug->log_buff_front = acpm_ipc->sram_base + acpm_ipc->initdata->log_buf_front;
-	acpm_debug->log_buff_base = acpm_ipc->sram_base + acpm_ipc->initdata->log_data;
-	acpm_debug->log_buff_len = acpm_ipc->initdata->log_entry_len;
-	acpm_debug->log_buff_size = acpm_ipc->initdata->log_entry_size;
-
-	prop = of_get_property(node, "debug-log-level", &len);
-	if (prop)
-		acpm_debug->debug_log_level = be32_to_cpup(prop);
-
-	prop = of_get_property(node, "dump-base", &len);
-	if (prop)
-		dump_base = be32_to_cpup(prop);
-
-	prop = of_get_property(node, "dump-size", &len);
-	if (prop)
-		dump_size = be32_to_cpup(prop);
-
-	if (dump_base && dump_size) {
-		acpm_debug->dump_base = ioremap(dump_base, dump_size);
-		acpm_debug->dump_size = dump_size;
-	}
-
-	prop = of_get_property(node, "logging-period", &len);
-	if (prop)
-		acpm_debug->period = be32_to_cpup(prop);
-
-	acpm_debug->dump_dram_base = kzalloc(acpm_debug->dump_size, GFP_KERNEL);
-	dbg_snapshot_printk("[ACPM] acpm framework SRAM dump to dram base: 0x%x\n",
-			virt_to_phys(acpm_debug->dump_dram_base));
-
-	dbg_snapshot_add_bl_item_info("acpm_dram", virt_to_phys(acpm_debug->dump_dram_base),
-						acpm_debug->dump_size);
-	prop = of_get_property(node, "dram-dump-base", &len);
-	if (prop) {
-		dram_dump_base = be32_to_cpup(prop);
-		dbg_snapshot_add_bl_item_info("acpm_sram", dram_dump_base, acpm_debug->dump_size);
-	}
-	pr_info("[ACPM] acpm framework SRAM dump to dram base: 0x%llx\n",
-			virt_to_phys(acpm_debug->dump_dram_base));
+	if (!acpm_debug)
+		return -ENOMEM;
 
 	spin_lock_init(&acpm_debug->lock);
-}
+	spin_lock_init(&acpm_debug->log_lock);
 
-static int channel_init(void)
-{
-	int i;
-	unsigned int mask = 0;
-	struct ipc_channel *ipc_ch;
-
-	acpm_ipc->num_channels = acpm_ipc->initdata->ipc_ap_max;
-
-	acpm_ipc->channel = devm_kzalloc(acpm_ipc->dev,
-			sizeof(struct acpm_ipc_ch) * acpm_ipc->num_channels, GFP_KERNEL);
-
-	for (i = 0; i < acpm_ipc->num_channels; i++) {
-		ipc_ch = (struct ipc_channel *)(acpm_ipc->sram_base + acpm_ipc->initdata->ipc_channels);
-		acpm_ipc->channel[i].polling = ipc_ch[i].ap_poll;
-		acpm_ipc->channel[i].id = ipc_ch[i].id;
-		acpm_ipc->channel[i].type = ipc_ch[i].type;
-		mask |= acpm_ipc->channel[i].polling << acpm_ipc->channel[i].id;
-
-		/* Channel's RX buffer info */
-		acpm_ipc->channel[i].rx_ch.size = ipc_ch[i].ch.q_elem_size;
-		acpm_ipc->channel[i].rx_ch.len = ipc_ch[i].ch.q_len;
-		acpm_ipc->channel[i].rx_ch.rear = acpm_ipc->sram_base + ipc_ch[i].ch.tx_rear;
-		acpm_ipc->channel[i].rx_ch.front = acpm_ipc->sram_base + ipc_ch[i].ch.tx_front;
-		acpm_ipc->channel[i].rx_ch.base = acpm_ipc->sram_base + ipc_ch[i].ch.tx_base;
-		/* Channel's TX buffer info */
-		acpm_ipc->channel[i].tx_ch.size = ipc_ch[i].ch.q_elem_size;
-		acpm_ipc->channel[i].tx_ch.len = ipc_ch[i].ch.q_len;
-		acpm_ipc->channel[i].tx_ch.rear = acpm_ipc->sram_base + ipc_ch[i].ch.rx_rear;
-		acpm_ipc->channel[i].tx_ch.front = acpm_ipc->sram_base + ipc_ch[i].ch.rx_front;
-		acpm_ipc->channel[i].tx_ch.base = acpm_ipc->sram_base + ipc_ch[i].ch.rx_base;
-		acpm_ipc->channel[i].tx_ch.d_buff_size = ipc_ch[i].ch.rx_indr_buf_size;
-		acpm_ipc->channel[i].tx_ch.direction = acpm_ipc->sram_base + ipc_ch[i].ch.rx_indr_buf;
-
-		acpm_ipc->channel[i].cmd = devm_kzalloc(acpm_ipc->dev,
-				acpm_ipc->channel[i].tx_ch.size, GFP_KERNEL);
-
-		init_completion(&acpm_ipc->channel[i].wait);
-		spin_lock_init(&acpm_ipc->channel[i].rx_lock);
-		spin_lock_init(&acpm_ipc->channel[i].tx_lock);
-		spin_lock_init(&acpm_ipc->channel[i].ch_lock);
-		INIT_LIST_HEAD(&acpm_ipc->channel[i].list);
+	of_property_read_u32(node, "num-timestamps", &num);
+	num = min_t(u32, num, ARRAY_SIZE(fw->timestamps));
+	if (num && sram_range_ok(ipc, fw->ktime_index, 4)) {
+		acpm_debug->timestamps = devm_kcalloc(dev, num,
+				sizeof(unsigned long long), GFP_KERNEL);
+		if (!acpm_debug->timestamps)
+			return -ENOMEM;
+		acpm_debug->num_timestamps = num;
+		acpm_debug->time_index = ipc->sram_base + fw->ktime_index;
+		acpm_debug->fw_timestamps = ipc->sram_base + ipc->initdata_base +
+				offsetof(struct acpm_framework, timestamps);
 	}
 
-	__raw_writel(mask, acpm_ipc->intr + INTMR1);
+	/* An entry is a header, one or two words of text and a value */
+	if (fw->log_entry_size >= 12 && fw->log_entry_size <= 16 &&
+			!(fw->log_entry_size % 4) && fw->log_entry_len &&
+			fw->log_entry_len <= ipc->sram_size / fw->log_entry_size &&
+			sram_range_ok(ipc, fw->log_buf_rear, 4) &&
+			sram_range_ok(ipc, fw->log_buf_front, 4) &&
+			sram_range_ok(ipc, fw->log_data,
+				fw->log_entry_size * fw->log_entry_len)) {
+		acpm_debug->log_buff_rear = ipc->sram_base + fw->log_buf_rear;
+		acpm_debug->log_buff_front = ipc->sram_base + fw->log_buf_front;
+		acpm_debug->log_buff_base = ipc->sram_base + fw->log_data;
+		acpm_debug->log_buff_len = fw->log_entry_len;
+		acpm_debug->log_buff_size = fw->log_entry_size;
+	} else {
+		dev_warn(dev, "firmware log not usable: %u entries of %u at 0x%x\n",
+				fw->log_entry_len, fw->log_entry_size, fw->log_data);
+	}
+
+	of_property_read_u32(node, "debug-log-level", &acpm_debug->debug_log_level);
+	of_property_read_u32(node, "logging-period", &acpm_debug->period);
+
+	if (!of_property_read_u32(node, "dram-dump-base", &dump_base) &&
+	    !of_property_read_u32(node, "dump-size", &dump_size))
+		dbg_snapshot_add_bl_item_info("acpm_sram", dump_base, dump_size);
+
+	return 0;
+}
+
+static int queue_init(struct acpm_ipc_info *ipc, struct buff_info *q, u32 rear,
+		u32 front, u32 base, const struct channel_info *ch)
+{
+	if (!ch->q_len || !ch->q_elem_size || ch->q_elem_size % 4 ||
+			ch->q_elem_size > ipc->sram_size ||
+			ch->q_len > ipc->sram_size / ch->q_elem_size ||
+			!sram_range_ok(ipc, rear, 4) || !sram_range_ok(ipc, front, 4) ||
+			!sram_range_ok(ipc, base, ch->q_len * ch->q_elem_size))
+		return -EINVAL;
+
+	q->size = ch->q_elem_size;
+	q->len = ch->q_len;
+	q->rear = ipc->sram_base + rear;
+	q->front = ipc->sram_base + front;
+	q->base = ipc->sram_base + base;
+
+	return 0;
+}
+
+static int channel_init(struct acpm_ipc_info *ipc)
+{
+	struct acpm_ipc_ch *channel;
+	struct ipc_channel ipc_ch;
+	unsigned int mask = 0;
+	int i;
+
+	ipc->num_channels = acpm_initdata->ipc_ap_max;
+	if (!ipc->num_channels || ipc->num_channels > 32 ||
+			!sram_range_ok(ipc, acpm_initdata->ipc_channels,
+				ipc->num_channels * sizeof(ipc_ch))) {
+		dev_err(ipc->dev, "bad firmware header: %u channels at 0x%x\n",
+				ipc->num_channels, acpm_initdata->ipc_channels);
+		return -EINVAL;
+	}
+
+	ipc->channel = devm_kcalloc(ipc->dev, ipc->num_channels,
+			sizeof(struct acpm_ipc_ch), GFP_KERNEL);
+	if (!ipc->channel)
+		return -ENOMEM;
+
+	for (i = 0; i < ipc->num_channels; i++) {
+		channel = &ipc->channel[i];
+
+		memcpy_fromio(&ipc_ch, ipc->sram_base + acpm_initdata->ipc_channels +
+				i * sizeof(ipc_ch), sizeof(ipc_ch));
+
+		init_completion(&channel->wait);
+		spin_lock_init(&channel->rx_lock);
+		spin_lock_init(&channel->tx_lock);
+		spin_lock_init(&channel->ch_lock);
+		mutex_init(&channel->wait_lock);
+		INIT_LIST_HEAD(&channel->list);
+
+		/* Users pass the channel's number, which is also its index here */
+		if (ipc_ch.id != i) {
+			dev_warn(ipc->dev, "channel %d has the number %u, not usable\n",
+					i, ipc_ch.id);
+			channel->id = U32_MAX;
+			channel->polling = true;	/* keeps the irq handler off it */
+			channel->failed = true;
+			continue;
+		}
+
+		channel->polling = ipc_ch.ap_poll;
+		channel->id = ipc_ch.id;
+		channel->type = ipc_ch.type;
+		mask |= (u32)channel->polling << channel->id;
+
+		/*
+		 * What the firmware sends (tx) is what we receive (rx). A queue
+		 * that makes no sense closes that channel only.
+		 */
+		if (queue_init(ipc, &channel->rx_ch, ipc_ch.ch.tx_rear,
+				ipc_ch.ch.tx_front, ipc_ch.ch.tx_base, &ipc_ch.ch) ||
+		    queue_init(ipc, &channel->tx_ch, ipc_ch.ch.rx_rear,
+				ipc_ch.ch.rx_front, ipc_ch.ch.rx_base, &ipc_ch.ch)) {
+			dev_warn(ipc->dev, "channel %d: %u entries of %u bytes, not usable\n",
+					i, ipc_ch.ch.q_len, ipc_ch.ch.q_elem_size);
+			memset(&channel->rx_ch, 0, sizeof(channel->rx_ch));
+			memset(&channel->tx_ch, 0, sizeof(channel->tx_ch));
+			channel->failed = true;
+			continue;
+		}
+
+		if (sram_range_ok(ipc, ipc_ch.ch.rx_indr_buf, ipc_ch.ch.rx_indr_buf_size)) {
+			channel->tx_ch.d_buff_size = ipc_ch.ch.rx_indr_buf_size;
+			channel->tx_ch.direction = ipc->sram_base + ipc_ch.ch.rx_indr_buf;
+		}
+
+		channel->cmd = devm_kzalloc(ipc->dev, channel->tx_ch.size, GFP_KERNEL);
+		if (!channel->cmd)
+			return -ENOMEM;
+
+		dev_info(ipc->dev, "channel %d: type %u, %u x %u bytes, %s\n", i,
+				channel->type, channel->tx_ch.len, channel->tx_ch.size,
+				channel->polling ? "polled" : "interrupt");
+	}
+
+	__raw_writel(mask, ipc->intr + INTMR1);
 
 	return 0;
 }
@@ -779,10 +871,6 @@ static int acpm_ipc_die_handler(struct notifier_block *nb,
 	return NOTIFY_DONE;
 }
 
-static struct notifier_block nb_die_block = {
-	.notifier_call = acpm_ipc_die_handler,
-};
-
 static struct notifier_block nb_panic_block = {
 	.notifier_call = acpm_ipc_die_handler,
 	.priority = INT_MAX,
@@ -791,84 +879,84 @@ static struct notifier_block nb_panic_block = {
 int acpm_ipc_probe(struct platform_device *pdev)
 {
 	struct device_node *node = pdev->dev.of_node;
+	struct acpm_ipc_info *ipc;
 	struct resource *res;
-//	struct workqueue_attrs attr;
-	int ret = 0, len;
-	const __be32 *prop;
+	int ret;
 
 	if (!node) {
-		dev_err(&pdev->dev, "driver doesnt support"
-				"non-dt devices\n");
+		dev_err(&pdev->dev, "driver doesnt support non-dt devices\n");
 		return -ENODEV;
 	}
 
-	dev_info(&pdev->dev, "acpm_ipc probe\n");
+	ipc = devm_kzalloc(&pdev->dev, sizeof(struct acpm_ipc_info), GFP_KERNEL);
+	if (!ipc)
+		return -ENOMEM;
 
-	acpm_ipc = devm_kzalloc(&pdev->dev,
-			sizeof(struct acpm_ipc_info), GFP_KERNEL);
+	ipc->dev = &pdev->dev;
 
-	if (IS_ERR(acpm_ipc))
-		return PTR_ERR(acpm_ipc);
+	ipc->irq = platform_get_irq(pdev, 0);
+	if (ipc->irq < 0)
+		return ipc->irq;
 
-	acpm_ipc->irq = irq_of_parse_and_map(node, 0);
+	ipc->intr = devm_platform_ioremap_resource(pdev, 0);
+	if (IS_ERR(ipc->intr))
+		return PTR_ERR(ipc->intr);
 
+	ipc->sram_base = devm_platform_get_and_ioremap_resource(pdev, 1, &res);
+	if (IS_ERR(ipc->sram_base))
+		return PTR_ERR(ipc->sram_base);
+	ipc->sram_size = resource_size(res);
 
+	ret = of_property_read_u32(node, "initdata-base", &ipc->initdata_base);
+	if (ret) {
+		dev_err(&pdev->dev, "Parsing initdata_base failed.\n");
+		return ret;
+	}
+	if (ipc->initdata_base % 8 || !sram_range_ok(ipc, ipc->initdata_base,
+				sizeof(struct acpm_framework)))
+		return -EINVAL;
+
+	acpm_initdata = devm_kzalloc(&pdev->dev, sizeof(struct acpm_framework), GFP_KERNEL);
+	if (!acpm_initdata)
+		return -ENOMEM;
+	memcpy_fromio(acpm_initdata, ipc->sram_base + ipc->initdata_base,
+			sizeof(struct acpm_framework));
+	acpm_srambase = ipc->sram_base;
+
+	ret = log_buffer_init(ipc, node);
+	if (ret)
+		return ret;
+
+	ret = channel_init(ipc);
+	if (ret)
+		return ret;
+
+	update_log_wq = alloc_workqueue("%s", __WQ_LEGACY | WQ_MEM_RECLAIM | WQ_UNBOUND | __WQ_ORDERED,
+			1, "acpm_update_log");
+	if (!update_log_wq)
+		return -ENOMEM;
+	INIT_WORK(&acpm_debug->update_log_work, acpm_update_log);
+	INIT_DELAYED_WORK(&acpm_debug->periodic_work, acpm_debug_logging);
+
+	ret = devm_request_threaded_irq(&pdev->dev, ipc->irq, acpm_ipc_irq_handler,
+			acpm_ipc_irq_handler_thread,
+			IRQF_ONESHOT,
+			dev_name(&pdev->dev), ipc);
 	if (ret) {
 		dev_err(&pdev->dev, "failed to register acpm_ipc interrupt:%d\n", ret);
+		destroy_workqueue(update_log_wq);
 		return ret;
 	}
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	acpm_ipc->intr = devm_ioremap_resource(&pdev->dev, res);
-	if (IS_ERR(acpm_ipc->intr))
-		return PTR_ERR(acpm_ipc->intr);
+	/* From here on other drivers can use the channels */
+	smp_store_release(&acpm_ipc, ipc);
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
-	acpm_ipc->sram_base = devm_ioremap_resource(&pdev->dev, res);
-	if (IS_ERR(acpm_ipc->sram_base))
-		return PTR_ERR(acpm_ipc->sram_base);
-
-	prop = of_get_property(node, "initdata-base", &len);
-	if (prop) {
-		acpm_ipc->initdata_base = be32_to_cpup(prop);
-	} else {
-		dev_err(&pdev->dev, "Parsing initdata_base failed.\n");
-		return -EINVAL;
-	}
-	acpm_ipc->initdata = (struct acpm_framework *)(acpm_ipc->sram_base + acpm_ipc->initdata_base);
-	acpm_initdata = acpm_ipc->initdata;
-	acpm_srambase = acpm_ipc->sram_base;
-
-	acpm_ipc->dev = &pdev->dev;
-
-	log_buffer_init(&pdev->dev, node);
-
-	channel_init();
-
-	update_log_wq = alloc_workqueue("%s", __WQ_LEGACY | WQ_MEM_RECLAIM | WQ_UNBOUND,
-			1, "acpm_update_log");
-	INIT_WORK(&acpm_debug->update_log_work, acpm_update_log);
-
-	if (acpm_debug->period) {
-		INIT_DELAYED_WORK(&acpm_debug->periodic_work, acpm_debug_logging);
-
+	if (acpm_debug->period)
 		queue_delayed_work_on(0, update_log_wq, &acpm_debug->periodic_work,
 				msecs_to_jiffies(acpm_debug->period));
-	}
 
-//	register_die_notifier(&nb_die_block);
 	atomic_notifier_chain_register(&panic_notifier_list, &nb_panic_block);
 
-	ret = devm_request_threaded_irq(&pdev->dev, acpm_ipc->irq, acpm_ipc_irq_handler,
-			acpm_ipc_irq_handler_thread,
-			IRQF_ONESHOT,
-			dev_name(&pdev->dev), acpm_ipc);
-
 	dev_info(&pdev->dev, "acpm_ipc probe done.\n");
-	return ret;
-}
-
-int acpm_ipc_remove(struct platform_device *pdev)
-{
 	return 0;
 }

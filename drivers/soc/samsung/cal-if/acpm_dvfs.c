@@ -20,7 +20,6 @@ int exynos_acpm_set_rate(unsigned int id, unsigned long rate)
 {
 	struct ipc_config config;
 	unsigned int cmd[4];
-	unsigned long long before, after, latency;
 	int ret;
 
 	config.cmd = cmd;
@@ -31,13 +30,10 @@ int exynos_acpm_set_rate(unsigned int id, unsigned long rate)
 	config.cmd[2] = FREQ_REQ;
 	config.cmd[3] = 0;
 
-	before = sched_clock();
 	ret = acpm_ipc_send_data_lazy(acpm_dvfs.ch_num, &config);
-	after = sched_clock();
-	latency = after - before;
 	if (ret)
-		pr_err("%s:[%d] latency = %llu ret = %d",
-			__func__, id, latency, ret);
+		pr_err("%s:[%d] ret = %d",
+			__func__, id, ret);
 
 	return ret;
 }
@@ -47,7 +43,6 @@ int exynos_acpm_set_init_freq(unsigned int dfs_id, unsigned long freq)
 {
 	struct ipc_config config;
 	unsigned int cmd[4];
-	unsigned long long before, after, latency;
 	int ret, id;
 
 	id = GET_IDX(dfs_id);
@@ -60,13 +55,10 @@ int exynos_acpm_set_init_freq(unsigned int dfs_id, unsigned long freq)
 	config.cmd[2] = DATA_INIT;
 	config.cmd[3] = SET_INIT_FREQ;
 
-	before = sched_clock();
 	ret = acpm_ipc_send_data_lazy(acpm_dvfs.ch_num, &config);
-	after = sched_clock();
-	latency = after - before;
 	if (ret)
-		pr_err("%s:[%d] latency = %llu ret = %d",
-			__func__, id, latency, ret);
+		pr_err("%s:[%d] ret = %d",
+			__func__, id, ret);
 
 	return ret;
 }
@@ -76,7 +68,6 @@ unsigned long exynos_acpm_get_rate(unsigned int id)
 {
 	struct ipc_config config;
 	unsigned int cmd[4];
-	unsigned long long before, after, latency;
 	int ret;
 
 	config.cmd = cmd;
@@ -87,13 +78,10 @@ unsigned long exynos_acpm_get_rate(unsigned int id)
 	config.cmd[2] = FREQ_GET;
 	config.cmd[3] = 0;
 
-	before = sched_clock();
 	ret = acpm_ipc_send_data_lazy(acpm_dvfs.ch_num, &config);
-	after = sched_clock();
-	latency = after - before;
 	if (ret)
-		pr_err("%s:[%d] latency = %llu ret = %d", __func__,
-			id, latency, ret);
+		pr_err("%s:[%d] ret = %d", __func__,
+			id, ret);
 
 	return config.cmd[1];
 }
@@ -102,7 +90,6 @@ int exynos_acpm_set_volt_margin(unsigned int id, int volt)
 {
 	struct ipc_config config;
 	unsigned int cmd[4];
-	unsigned long long before, after, latency;
 	int ret;
 	struct vclk *vclk;
 
@@ -114,13 +101,10 @@ int exynos_acpm_set_volt_margin(unsigned int id, int volt)
 	config.cmd[2] = MARGIN_REQ;
 	config.cmd[3] = 0;
 
-	before = sched_clock();
 	ret = acpm_ipc_send_data_lazy(acpm_dvfs.ch_num, &config);
-	after = sched_clock();
-	latency = after - before;
 	if (ret)
-		pr_err("%s:[%d] latency = %llu ret = %d",
-			__func__, id, latency, ret);
+		pr_err("%s:[%d] ret = %d",
+			__func__, id, ret);
 
 	vclk = cmucal_get_node(id);
 	if (vclk) {
@@ -169,9 +153,8 @@ void exynos_acpm_set_device(void *dev)
 }
 EXPORT_SYMBOL_GPL(exynos_acpm_set_device);
 
-static int acpm_dvfs_remove(struct platform_device *pdev)
+static void acpm_dvfs_remove(struct platform_device *pdev)
 {
-	return 0;
 }
 
 static const struct of_device_id acpm_dvfs_match[] = {
@@ -190,7 +173,8 @@ static struct platform_driver samsung_acpm_dvfs_driver = {
 	},
 };
 
-int exynos_acpm_dvfs_init(void)
+/* -EPROBE_DEFER until the firmware channels are up */
+int exynos_acpm_dvfs_request_channel(void)
 {
 	int ret;
 
@@ -199,9 +183,14 @@ int exynos_acpm_dvfs_init(void)
 				 &acpm_dvfs.ch_num,
 				 &acpm_dvfs.size);
 
-	if (ret < 0)
+	if (ret < 0 && ret != -EPROBE_DEFER)
 		pr_err("acpm_dvfs_init fail ret = %d\n", ret);
 
+	return ret;
+}
+
+int exynos_acpm_dvfs_init(void)
+{
 	return platform_driver_register(&samsung_acpm_dvfs_driver);
 }
 MODULE_LICENSE("GPL");

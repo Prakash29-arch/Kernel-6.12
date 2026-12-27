@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# ACPM driver configuration
+#
+
+config EXYNOS_ACPM
+	bool "ACPM power firmware driver support"
+	depends on ARCH_EXYNOS && OF
+	help
+	  Mailbox to the firmware that runs on the APM core of Exynos SoCs. The
+	  power chip, CPU voltages and thermal sensors are reached through it.

@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/panic_notifier.h>
 #include <linux/init.h>
 #include <linux/smp.h>
 #include <linux/errno.h>
@@ -284,10 +285,10 @@ int exynos_ehld_start(void)
 {
 	int cpu;
 
-	get_online_cpus();
+	cpus_read_lock();
 	for_each_online_cpu(cpu)
 		exynos_ehld_start_cpu(cpu);
-	put_online_cpus();
+	cpus_read_unlock();
 
 	return 0;
 }
@@ -296,10 +297,10 @@ void exynos_ehld_stop(void)
 {
 	int cpu;
 
-	get_online_cpus();
+	cpus_read_lock();
 	for_each_online_cpu(cpu)
 		exynos_ehld_stop_cpu(cpu);
-	put_online_cpus();
+	cpus_read_unlock();
 }
 
 #ifdef EHLD_TASK_SUPPORT
@@ -597,9 +598,8 @@ static int ehld_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int ehld_remove(struct platform_device *pdev)
+static void ehld_remove(struct platform_device *pdev)
 {
-	return 0;
 }
 
 static struct platform_driver exynos_ehld_driver = {

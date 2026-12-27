@@ -270,3 +270,16 @@ config ARM_PXA2xx_CPUFREQ
 	  This add the CPUFreq driver support for Intel PXA2xx SOCs.
 
 	  If in doubt, say N.
+
+config ARM_EXYNOS_ACME
+	bool "Samsung Exynos ACME CPU frequency driver"
+	depends on SOC_S5E3830 && CAL_IF && EXYNOS_DVFS_MANAGER
+	help
+	  CPU frequency driver of the Exynos vendor kernels. It sets the
+	  frequency through the power firmware, which also sets the voltage.
+
+config ARM_FREQ_QOS_TRACER
+	bool "Samsung CPUFreq QoS Tracer"
+	depends on SOC_S5E3830
+	help
+	  Lets one find out who requested which CPU frequency limit.

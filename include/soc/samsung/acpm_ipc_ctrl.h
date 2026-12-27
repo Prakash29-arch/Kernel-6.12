@@ -1,5 +1,10 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef __ACPM_IPC_CTRL_H__
 #define __ACPM_IPC_CTRL_H__
+
+#include <linux/types.h>
+
+struct device_node;
 
 typedef void (*ipc_callback)(unsigned int *cmd, unsigned int size);
 
@@ -26,9 +31,9 @@ struct ipc_config {
 #define ACPM_IPC_PS_HOLD_DOWN			(0xDD)
 
 #if defined(CONFIG_EXYNOS_ACPM) || defined(CONFIG_EXYNOS_ACPM_MODULE)
-unsigned int acpm_ipc_request_channel(struct device_node *np, ipc_callback handler,
+int acpm_ipc_request_channel(struct device_node *np, ipc_callback handler,
 		unsigned int *id, unsigned int *size);
-unsigned int acpm_ipc_release_channel(struct device_node *np, unsigned int channel_id);
+int acpm_ipc_release_channel(struct device_node *np, unsigned int channel_id);
 int acpm_ipc_send_data(unsigned int channel_id, struct ipc_config *cfg);
 int acpm_ipc_send_data_sync(unsigned int channel_id, struct ipc_config *cfg);
 int acpm_ipc_send_data_lazy(unsigned int channel_id, struct ipc_config *cfg);
@@ -38,13 +43,13 @@ void exynos_acpm_ps_hold_down(void);
 void acpm_stop_log(void);
 #else
 
-static inline unsigned int acpm_ipc_request_channel(struct device_node *np, ipc_callback handler,
+static inline int acpm_ipc_request_channel(struct device_node *np, ipc_callback handler,
 		unsigned int *id, unsigned int *size)
 {
 	return 0;
 }
 
-static inline unsigned int acpm_ipc_release_channel(struct device_node *np, unsigned int channel_id)
+static inline int acpm_ipc_release_channel(struct device_node *np, unsigned int channel_id)
 {
 	return 0;
 }
@@ -55,6 +60,11 @@ static inline int acpm_ipc_send_data(unsigned int channel_id, struct ipc_config 
 }
 
 static inline int acpm_ipc_send_data_sync(unsigned int channel_id, struct ipc_config *cfg)
+{
+	return 0;
+}
+
+static inline int acpm_ipc_send_data_lazy(unsigned int channel_id, struct ipc_config *cfg)
 {
 	return 0;
 }

@@ -1,6 +1,8 @@
 #ifndef __FVMAP_H__
 #define __FVMAP_H__
 
+#include <linux/stddef.h>
+
 enum margin_id {
 	MARGIN_MIF,
 	MARGIN_INT,
@@ -33,14 +35,14 @@ struct fvmap_header {
 };
 
 struct clocks {
-	unsigned short addr[0];
+	DECLARE_FLEX_ARRAY(unsigned short, addr);
 };
 
 struct pll_header {
 	unsigned int addr;
 	unsigned short o_lock;
 	unsigned short level;
-	unsigned int pms[0];
+	unsigned int pms[];
 };
 
 struct rate_volt {
@@ -49,11 +51,11 @@ struct rate_volt {
 };
 
 struct rate_volt_header {
-	struct rate_volt table[0];
+	DECLARE_FLEX_ARRAY(struct rate_volt, table);
 };
 
 struct dvfs_table {
-	unsigned char val[0];
+	DECLARE_FLEX_ARRAY(unsigned char, val);
 };
 
 struct freq_volt {

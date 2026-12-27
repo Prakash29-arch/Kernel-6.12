@@ -45,14 +45,7 @@ static inline u32 acpm_get_early_wakeup_count(void)
 }
 #endif
 
-#if defined(CONFIG_USB_DWC3_EXYNOS) || defined(CONFIG_USB_DWC3_EXYNOS_MODULE)
-extern u32 otg_is_connect(void);
-#else
-static inline u32 otg_is_connect(void)
-{
-	return 0;
-}
-#endif
+#include <soc/samsung/exynos-otg.h>
 
 #if defined(CONFIG_SEC_FACTORY)
 enum ids_info {

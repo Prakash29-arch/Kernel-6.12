@@ -67,7 +67,7 @@ void exynos_acpm_tmu_log(bool mode)
 		} \
 	} while (0)
 
-static void exynos_acpm_tmu_ipc_send_data(union tmu_ipc_message *message)
+static int exynos_acpm_tmu_ipc_send_data(union tmu_ipc_message *message)
 {
 
 	struct ipc_config config;
@@ -85,6 +85,8 @@ static void exynos_acpm_tmu_ipc_send_data(union tmu_ipc_message *message)
 
 	acpm_ipc_err_check();
 	acpm_ipc_latency_check();
+
+	return ret;
 }
 
 /*
@@ -117,6 +119,7 @@ int exynos_acpm_tmu_set_init(struct acpm_tmu_cap *cap)
 int exynos_acpm_tmu_set_read_temp(int tz, int *temp, int *stat, int *data)
 {
 	union tmu_ipc_message message;
+	int ret;
 
 	if (acpm_tmu_test_mode)
 		return -1;
@@ -126,7 +129,11 @@ int exynos_acpm_tmu_set_read_temp(int tz, int *temp, int *stat, int *data)
 	message.req.type = TMU_IPC_READ_TEMP;
 	message.req.tzid = tz;
 
-	exynos_acpm_tmu_ipc_send_data(&message);
+	/* without an answer the message holds no temperature, do not report 0 C */
+	ret = exynos_acpm_tmu_ipc_send_data(&message);
+	if (ret)
+		return ret;
+
 	if (acpm_tmu_log) {
 		pr_info("[acpm_tmu] data 0:0x%08x 1:0x%08x 2:0x%08x 3:0x%08x\n",
 				message.data[0],
