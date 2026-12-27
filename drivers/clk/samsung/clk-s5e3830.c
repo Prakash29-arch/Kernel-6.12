@@ -13,6 +13,7 @@
 #include <linux/clk-provider.h>
 #include <linux/module.h>
 #include <linux/of_platform.h>
+#include <linux/platform_device.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <soc/samsung/cal-if.h>
@@ -351,10 +352,21 @@ void s5e3830_vclk_init(void)
 }
 
 /* register s5e3830 clocks */
+static bool clocks_ready;
+
+/* registering the clocks reads every CMU, exynos-pd must not switch one off before that */
+bool s5e3830_clock_ready(void)
+{
+	return smp_load_acquire(&clocks_ready);
+}
+
 static int s5e3830_clock_probe(struct platform_device *pdev)
 {
 	struct device_node *np = pdev->dev.of_node;
 	void __iomem *reg_base;
+
+	if (!cal_if_ready())
+		return -EPROBE_DEFER;
 
 	if (np) {
 		reg_base = of_iomap(np, 0);
@@ -368,7 +380,7 @@ static int s5e3830_clock_probe(struct platform_device *pdev)
 	if (ret)
 		panic("%s: unable to initialize cal-if\n", __func__);
 #endif
-	s5e3830_clk_provider = samsung_clk_init(np, reg_base, CLK_NR_CLKS);
+	s5e3830_clk_provider = samsung_comp_clk_init(np, reg_base, CLK_NR_CLKS);
 	if (!s5e3830_clk_provider)
 		panic("%s: unable to allocate context.\n", __func__);
 
@@ -403,10 +415,11 @@ static int s5e3830_clock_probe(struct platform_device *pdev)
 	samsung_register_vclk(s5e3830_clk_provider, s5e3830_clkout_vclks, ARRAY_SIZE(s5e3830_clkout_vclks));
 	clk_register_fixed_factor(NULL, "pwm-clock", "fin_pll", CLK_SET_RATE_PARENT, 1, 1);
 
-	samsung_clk_of_add_provider(np, s5e3830_clk_provider);
+	samsung_comp_clk_of_add_provider(np, s5e3830_clk_provider);
 
 	s5e3830_vclk_init();
 
+	smp_store_release(&clocks_ready, true);
 	pr_info("s5e3830: Clock setup completed\n");
 	return 0;
 }

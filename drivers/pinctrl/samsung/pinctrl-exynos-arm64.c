@@ -618,6 +618,111 @@ const struct samsung_pinctrl_of_match_data exynos850_of_data __initconst = {
 	.num_ctrl	= ARRAY_SIZE(exynos850_pin_ctrl),
 };
 
+/*
+ * The A13's own tables. The banks are those of exynos850, plus the place of
+ * each bank's interrupt filter, which its 5.10 driver sets up.
+ */
+/* pin banks of s5e3830 pin-controller 0 (ALIVE) */
+static const struct samsung_pin_bank_data s5e3830_pin_banks0[] __initconst = {
+	/* Must start with EINTG banks, ordered by EINT group number. */
+	GS101_PIN_BANK_EINTW(8, 0x000, "gpa0", 0x00, 0x00),
+	GS101_PIN_BANK_EINTW(8, 0x020, "gpa1", 0x04, 0x08),
+	GS101_PIN_BANK_EINTW(8, 0x040, "gpa2", 0x08, 0x10),
+	GS101_PIN_BANK_EINTW(8, 0x060, "gpa3", 0x0c, 0x18),
+	GS101_PIN_BANK_EINTW(4, 0x080, "gpa4", 0x10, 0x20),
+	EXYNOS850_PIN_BANK_EINTN(3, 0x0A0, "gpq0"),
+};
+
+/* pin banks of s5e3830 pin-controller 1 (CMGP) */
+static const struct samsung_pin_bank_data s5e3830_pin_banks1[] __initconst = {
+	/* Must start with EINTG banks, ordered by EINT group number. */
+	GS101_PIN_BANK_EINTW(1, 0x000, "gpm0", 0x00, 0x00),
+	GS101_PIN_BANK_EINTW(1, 0x020, "gpm1", 0x04, 0x04),
+	GS101_PIN_BANK_EINTW(1, 0x040, "gpm2", 0x08, 0x08),
+	GS101_PIN_BANK_EINTW(1, 0x060, "gpm3", 0x0C, 0x0C),
+	GS101_PIN_BANK_EINTW(1, 0x080, "gpm4", 0x10, 0x10),
+	GS101_PIN_BANK_EINTW(1, 0x0A0, "gpm5", 0x14, 0x14),
+	GS101_PIN_BANK_EINTW(1, 0x0C0, "gpm6", 0x18, 0x18),
+	GS101_PIN_BANK_EINTW(1, 0x0E0, "gpm7", 0x1C, 0x1C),
+};
+
+/* pin banks of s5e3830 pin-controller 2 (AUD) */
+static const struct samsung_pin_bank_data s5e3830_pin_banks2[] __initconst = {
+	/* Must start with EINTG banks, ordered by EINT group number. */
+	GS101_PIN_BANK_EINTG(5, 0x000, "gpb0", 0x00, 0x00),
+	GS101_PIN_BANK_EINTG(5, 0x020, "gpb1", 0x04, 0x08),
+};
+
+/* pin banks of s5e3830 pin-controller 3 (HSI) */
+static const struct samsung_pin_bank_data s5e3830_pin_banks3[] __initconst = {
+	/* Must start with EINTG banks, ordered by EINT group number. */
+	GS101_PIN_BANK_EINTG(6, 0x000, "gpf2", 0x00, 0x00),
+};
+
+/* pin banks of s5e3830 pin-controller 4 (CORE) */
+static const struct samsung_pin_bank_data s5e3830_pin_banks4[] __initconst = {
+	/* Must start with EINTG banks, ordered by EINT group number. */
+	GS101_PIN_BANK_EINTG(4, 0x000, "gpf0", 0x00, 0x00),
+	GS101_PIN_BANK_EINTG(8, 0x020, "gpf1", 0x04, 0x08),
+};
+
+/* pin banks of s5e3830 pin-controller 5 (PERI) */
+static const struct samsung_pin_bank_data s5e3830_pin_banks5[] __initconst = {
+	/* Must start with EINTG banks, ordered by EINT group number. */
+	GS101_PIN_BANK_EINTG(2, 0x000, "gpg0", 0x00, 0x00),
+	GS101_PIN_BANK_EINTG(6, 0x020, "gpp0", 0x04, 0x04),
+	GS101_PIN_BANK_EINTG(4, 0x040, "gpp1", 0x08, 0x0C),
+	GS101_PIN_BANK_EINTG(4, 0x060, "gpp2", 0x0C, 0x10),
+	GS101_PIN_BANK_EINTG(8, 0x080, "gpg1", 0x10, 0x14),
+	GS101_PIN_BANK_EINTG(8, 0x0A0, "gpg2", 0x14, 0x1C),
+	GS101_PIN_BANK_EINTG(1, 0x0C0, "gpg3", 0x18, 0x24),
+	GS101_PIN_BANK_EINTG(3, 0x0E0, "gpc0", 0x1C, 0x28),
+	GS101_PIN_BANK_EINTG(6, 0x100, "gpc1", 0x20, 0x2C),
+};
+
+static const struct samsung_pin_ctrl s5e3830_pin_ctrl[] __initconst = {
+	{
+		/* pin-controller instance 0 ALIVE data */
+		.pin_banks	= s5e3830_pin_banks0,
+		.nr_banks	= ARRAY_SIZE(s5e3830_pin_banks0),
+		.eint_wkup_init = exynos_eint_wkup_init,
+		.suspend	= s5e3830_pinctrl_suspend,
+		.resume		= s5e3830_pinctrl_resume,
+	}, {
+		/* pin-controller instance 1 CMGP data */
+		.pin_banks	= s5e3830_pin_banks1,
+		.nr_banks	= ARRAY_SIZE(s5e3830_pin_banks1),
+		.eint_wkup_init = exynos_eint_wkup_init,
+	}, {
+		/* pin-controller instance 2 AUD data */
+		.pin_banks	= s5e3830_pin_banks2,
+		.nr_banks	= ARRAY_SIZE(s5e3830_pin_banks2),
+	}, {
+		/* pin-controller instance 3 HSI data */
+		.pin_banks	= s5e3830_pin_banks3,
+		.nr_banks	= ARRAY_SIZE(s5e3830_pin_banks3),
+		.eint_gpio_init = exynos_eint_gpio_init,
+	}, {
+		/* pin-controller instance 4 CORE data */
+		.pin_banks	= s5e3830_pin_banks4,
+		.nr_banks	= ARRAY_SIZE(s5e3830_pin_banks4),
+		.eint_gpio_init = exynos_eint_gpio_init,
+		.suspend	= s5e3830_pinctrl_suspend,
+		.resume		= s5e3830_pinctrl_resume,
+	}, {
+		/* pin-controller instance 5 PERIC data */
+		.pin_banks	= s5e3830_pin_banks5,
+		.nr_banks	= ARRAY_SIZE(s5e3830_pin_banks5),
+		.eint_gpio_init = exynos_eint_gpio_init,
+		.suspend	= s5e3830_pinctrl_suspend,
+		.resume		= s5e3830_pinctrl_resume,
+	},
+};
+const struct samsung_pinctrl_of_match_data s5e3830_of_data __initconst = {
+	.ctrl		= s5e3830_pin_ctrl,
+	.num_ctrl	= ARRAY_SIZE(s5e3830_pin_ctrl),
+};
+
 /* pin banks of exynosautov9 pin-controller 0 (ALIVE) */
 static const struct samsung_pin_bank_data exynosautov9_pin_banks0[] __initconst = {
 	EXYNOS850_PIN_BANK_EINTW(8, 0x000, "gpa0", 0x00),

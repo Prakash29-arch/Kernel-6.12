@@ -1,14 +1,12 @@
-/* linux/arch/arm/mach-exynos4/mct.c
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * EXYNOS4 MCT(Multi-Core Timer) support, from the 5.10 kernel of the
+ * Galaxy A13 (SM-A135F). It is a platform driver there, and starts after the
+ * clock driver of the A13. Until then the ticks come from the ARM timer.
  *
  * Copyright (c) 2011 Samsung Electronics Co., Ltd.
  *		http://www.samsung.com
- *
- * EXYNOS4 MCT(Multi-Core Timer) support
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
-*/
+ */
 
 #include <linux/sched.h>
 #include <linux/interrupt.h>
@@ -17,7 +15,6 @@
 #include <linux/clk.h>
 #include <linux/clockchips.h>
 #include <linux/cpu.h>
-#include <linux/platform_device.h>
 #include <linux/delay.h>
 #include <linux/percpu.h>
 #include <linux/of.h>
@@ -26,8 +23,8 @@
 #include <linux/clocksource.h>
 #include <linux/sched_clock.h>
 #include <linux/notifier.h>
-#include <linux/module.h>
 #include <linux/platform_device.h>
+#include <linux/module.h>
 #include <linux/sched/clock.h>
 
 #define EXYNOS4_MCTREG(x)		(x)
@@ -199,72 +196,10 @@ static u64 exynos4_read_count_64(void)
 	return ((u64)hi << 32) | lo;
 }
 
-/**
- * exynos4_read_count_32 - Read the lower 32-bits of the global counter
- *
- * This will read just the lower 32-bits of the global counter.  This is marked
- * as notrace so it can be used by the scheduler clock.
- *
- * Returns the number of cycles in the global counter (lower 32 bits).
- */
-
-#if !IS_ENABLED(CONFIG_ARM_ARCH_TIMER)
-static u32 notrace exynos4_read_count_32(void)
-{
-	return readl_relaxed(reg_base + EXYNOS4_MCT_G_CNT_L);
-}
-
-static u64 exynos4_frc_read(struct clocksource *cs)
-{
-	return exynos4_read_count_32();
-}
-
-static void exynos4_frc_resume(struct clocksource *cs)
-{
-	exynos4_mct_frc_start();
-}
-
-static struct clocksource mct_frc = {
-	.name		= "mct-frc",
-	.rating		= 450,	/* use value higher than ARM arch timer */
-	.read		= exynos4_frc_read,
-	.mask		= CLOCKSOURCE_MASK(32),
-	.flags		= CLOCK_SOURCE_IS_CONTINUOUS,
-	.resume		= exynos4_frc_resume,
-};
-
-static u64 notrace exynos4_read_sched_clock(void)
-{
-	return exynos4_read_count_32();
-}
-#endif
-
-#if defined(CONFIG_ARM)
-static struct delay_timer exynos4_delay_timer;
-
-static cycles_t exynos4_read_current_timer(void)
-{
-	BUILD_BUG_ON_MSG(sizeof(cycles_t) != sizeof(u32),
-			 "cycles_t needs to move to 32-bit for ARM64 usage");
-	return exynos4_read_count_32();
-}
-#endif
-
 static int exynos4_clocksource_init(void)
 {
 	exynos4_mct_frc_start();
 
-#if defined(CONFIG_ARM)
-	exynos4_delay_timer.read_current_timer = &exynos4_read_current_timer;
-	exynos4_delay_timer.freq = clk_rate;
-	register_current_timer_delay(&exynos4_delay_timer);
-#endif
-#if !IS_ENABLED(CONFIG_ARM_ARCH_TIMER)
-	if (clocksource_register_hz(&mct_frc, clk_rate))
-		panic("%s: can't register clocksource\n", mct_frc.name);
-
-	sched_clock_register(exynos4_read_sched_clock, 32, clk_rate);
-#endif
 	return 0;
 }
 
@@ -418,7 +353,7 @@ static int set_state_shutdown(struct clock_event_device *evt)
 
 	mevt = container_of(evt, struct mct_clock_event_device, evt);
 	exynos4_mct_tick_stop(mevt, 1);
-	pr_info("%s: mct_tick_stop (cpu%d)\n", __func__, cpu);
+	pr_debug("%s: mct_tick_stop (cpu%d)\n", __func__, cpu);
 	return 0;
 }
 
@@ -442,7 +377,7 @@ static int set_state_resume(struct clock_event_device *evt)
 
 	mevt = container_of(evt, struct mct_clock_event_device, evt);
 	exynos4_mct_tick_stop(mevt, 1);
-	pr_info("%s: mct_tick_stop(cpu%d)\n", __func__, cpu);
+	pr_debug("%s: mct_tick_stop(cpu%d)\n", __func__, cpu);
 
 	exynos4_mct_write(TICK_BASE_CNT, mevt->base + MCT_L_TCNTB_OFFSET);
 	return 0;
@@ -464,7 +399,7 @@ static void exynos4_mct_tick_dump(unsigned int cpu)
 	unsigned int icntb, icnto, tcon, intenb, intcstat;
 	int i;
 
-	if (cpu > CONFIG_NR_CPUS)
+	if (cpu >= nr_cpu_ids)
 		return;
 
 	/* 5 times to verify */
@@ -515,11 +450,7 @@ static int exynos4_mct_starting_cpu(unsigned int cpu)
 
 		if (evt->irq == -1)
 			return -EIO;
-#ifdef MODULE
-		irq_set_affinity_hint(evt->irq, cpumask_of(cpu));
-#else
 		irq_force_affinity(evt->irq, cpumask_of(cpu));
-#endif
 		enable_irq(evt->irq);
 	} else {
 		enable_percpu_irq(mct_irqs[MCT_L0_IRQ], 0);
@@ -551,25 +482,11 @@ static struct notifier_block nb_hardlockup_block = {
 	.notifier_call = exynos4_mct_hardlockup_handler,
 };
 
-static int exynos4_timer_resources(struct device_node *np, void __iomem *base)
+static int exynos4_timer_resources(void __iomem *base)
 {
 	int err, cpu;
-	struct clk *mct_clk, *tick_clk;
-
-	tick_clk = np ? of_clk_get_by_name(np, "fin_pll") :
-				clk_get(NULL, "fin_pll");
-	if (IS_ERR(tick_clk))
-		panic("%s: unable to determine tick clock rate\n", __func__);
-	clk_rate = clk_get_rate(tick_clk);
-
-	mct_clk = np ? of_clk_get_by_name(np, "mct") : clk_get(NULL, "mct");
-	if (IS_ERR(mct_clk))
-		panic("%s: unable to retrieve mct clock instance\n", __func__);
-	clk_prepare_enable(mct_clk);
 
 	reg_base = base;
-	if (!reg_base)
-		panic("%s: unable to ioremap mct address space\n", __func__);
 
 	if (mct_int_type == MCT_INT_PPI) {
 
@@ -631,11 +548,32 @@ static int mct_init_dt(struct device_node *np, unsigned int int_type)
 {
 	u32 nr_irqs = 0, i;
 	struct of_phandle_args irq;
+	struct clk *mct_clk, *tick_clk;
+	void __iomem *base;
 	int ret;
 
-	mct_int_type = int_type;
+	/* The clocks come later than this driver when it is built in */
+	tick_clk = of_clk_get_by_name(np, "fin_pll");
+	if (IS_ERR(tick_clk))
+		return PTR_ERR(tick_clk);
+	clk_rate = clk_get_rate(tick_clk);
 
-	atomic_notifier_chain_register(&hardlockup_notifier_list, &nb_hardlockup_block);
+	mct_clk = of_clk_get_by_name(np, "mct");
+	if (IS_ERR(mct_clk)) {
+		clk_put(tick_clk);
+		return PTR_ERR(mct_clk);
+	}
+
+	base = of_iomap(np, 0);
+	if (!clk_rate || !base) {
+		pr_err("%s: rate %lu, no registers or no clock\n", __func__, clk_rate);
+		clk_put(mct_clk);
+		clk_put(tick_clk);
+		return -EINVAL;
+	}
+	clk_prepare_enable(mct_clk);
+
+	mct_int_type = int_type;
 
 	/* This driver uses only one global timer interrupt */
 	mct_irqs[MCT_G0_IRQ] = irq_of_parse_and_map(np, MCT_G0_IRQ);
@@ -645,15 +583,20 @@ static int mct_init_dt(struct device_node *np, unsigned int int_type)
 	 * timer irqs are specified after the four global timer
 	 * irqs are specified.
 	 */
-	while (of_irq_parse_one(np, nr_irqs, &irq) == 0)
-	nr_irqs++;
+	while (of_irq_parse_one(np, nr_irqs, &irq) == 0) {
+		of_node_put(irq.np);
+		nr_irqs++;
+	}
 
-	for (i = MCT_L0_IRQ; i < nr_irqs; i++)
+	for (i = MCT_L0_IRQ; i < min_t(u32, nr_irqs, MCT_NR_IRQS); i++)
 		mct_irqs[i] = irq_of_parse_and_map(np, i);
 
-	ret = exynos4_timer_resources(np, of_iomap(np, 0));
+	ret = exynos4_timer_resources(base);
 	if (ret)
 		return ret;
+
+	/* after reg_base is set, the handler reads the registers */
+	atomic_notifier_chain_register(&hardlockup_notifier_list, &nb_hardlockup_block);
 
 	ret = exynos4_clocksource_init();
 	if (ret)
@@ -688,12 +631,11 @@ static int mct_init_ppi(struct device_node *np)
 	return mct_init_dt(np, MCT_INT_PPI);
 }
 
-#ifdef MODULE
 static int exynos4_mct_probe(struct platform_device *pdev)
 {
 	struct device_node *np = pdev->dev.of_node;
 
-	if (of_machine_is_compatible("samsung,exynos4412-mct"))
+	if (of_device_is_compatible(np, "samsung,exynos4412-mct"))
 		return mct_init_ppi(np);
 
 	return mct_init_spi(np);
@@ -711,13 +653,16 @@ static struct platform_driver exynos4_mct_driver = {
 	.driver         = {
 		.name   = "exynos-mct",
 		.of_match_table = exynos4_mct_match_table,
+		.suppress_bind_attrs = true,
 	},
 };
-module_platform_driver(exynos4_mct_driver);
 
-#else
-TIMER_OF_DECLARE(exynos4210, "samsung,exynos4210-mct", mct_init_spi);
-TIMER_OF_DECLARE(exynos4412, "samsung,exynos4412-mct", mct_init_ppi);
-#endif
+static int __init exynos4_mct_init(void)
+{
+	return platform_driver_register(&exynos4_mct_driver);
+}
+/* right after the clocks, sec_bootstat asks for the start time of the counter */
+subsys_initcall(exynos4_mct_init);
 
+MODULE_DESCRIPTION("Samsung Exynos MCT timer of the Galaxy A13");
 MODULE_LICENSE("GPL v2");

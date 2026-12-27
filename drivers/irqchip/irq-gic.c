@@ -27,6 +27,7 @@
 #include <linux/cpu.h>
 #include <linux/cpu_pm.h>
 #include <linux/cpumask.h>
+#include <linux/topology.h>
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -797,23 +798,41 @@ static int gic_set_affinity(struct irq_data *d, const struct cpumask *mask_val,
 	void __iomem *reg = gic_dist_base(d) + GIC_DIST_TARGET + irqd_to_hwirq(d);
 	struct gic_chip_data *gic = irq_data_get_irq_chip_data(d);
 	unsigned int cpu;
+	struct cpumask mask;
+	u8 cpumap = 0;
 
 	if (unlikely(gic != &gic_data[0]))
 		return -EINVAL;
 
-	if (!force)
-		cpu = cpumask_any_and(mask_val, cpu_online_mask);
-	else
-		cpu = cpumask_first(mask_val);
+	if (unlikely(irqd_is_gic_multi_target(d))) {
+		if (!cpumask_and(&mask, mask_val, cpu_online_mask) ||
+		    !cpumask_and(&mask, &mask, cpu_coregroup_mask(0)))
+			return -EINVAL;
 
-	if (cpu >= NR_GIC_CPU_IF || cpu >= nr_cpu_ids)
-		return -EINVAL;
+		for_each_cpu(cpu, &mask) {
+			if (cpu >= min_t(int, NR_GIC_CPU_IF, nr_cpu_ids))
+				return -EINVAL;
+
+			cpumap |= gic_cpu_map[cpu];
+		}
+	} else {
+		if (!force)
+			cpu = cpumask_any_and(mask_val, cpu_online_mask);
+		else
+			cpu = cpumask_first(mask_val);
+
+		if (cpu >= NR_GIC_CPU_IF || cpu >= nr_cpu_ids)
+			return -EINVAL;
+
+		cpumap = gic_cpu_map[cpu];
+		cpumask_copy(&mask, cpumask_of(cpu));
+	}
 
 	if (static_branch_unlikely(&needs_rmw_access))
-		rmw_writeb(gic_cpu_map[cpu], reg);
+		rmw_writeb(cpumap, reg);
 	else
-		writeb_relaxed(gic_cpu_map[cpu], reg);
-	irq_data_update_effective_affinity(d, cpumask_of(cpu));
+		writeb_relaxed(cpumap, reg);
+	irq_data_update_effective_affinity(d, &mask);
 
 	trace_android_vh_gic_set_affinity(d, mask_val, force, gic_cpu_map, reg);
 

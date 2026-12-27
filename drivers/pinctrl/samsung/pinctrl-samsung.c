@@ -27,6 +27,7 @@
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
+#include <linux/syscore_ops.h>
 
 #include "../core.h"
 #include "pinctrl-samsung.h"
@@ -45,6 +46,16 @@ static struct pin_config {
 	{ "samsung,pin-pud-pdn", PINCFG_TYPE_PUD_PDN },
 	{ "samsung,pin-val", PINCFG_TYPE_DAT },
 };
+
+/*
+ * On the A13, controllers without a suspend callback are in blocks that can be
+ * powered off. Reading a register there would hang the bus.
+ */
+static bool samsung_pinctrl_may_be_off(struct samsung_pinctrl_drv_data *drvdata)
+{
+	return !drvdata->suspend &&
+	       of_device_is_compatible(drvdata->dev->of_node, "samsung,s5e3830-pinctrl");
+}
 
 static int samsung_get_group_count(struct pinctrl_dev *pctldev)
 {
@@ -290,6 +301,9 @@ static void samsung_pin_dbg_show(struct pinctrl_dev *pctldev,
 	enum pincfg_type cfg_type;
 	unsigned long config;
 	int ret;
+
+	if (samsung_pinctrl_may_be_off(pinctrl_dev_get_drvdata(pctldev)))
+		return;
 
 	for (cfg_type = 0; cfg_type < PINCFG_TYPE_NUM; cfg_type++) {
 		config = PINCFG_PACK(cfg_type, 0);
@@ -540,12 +554,101 @@ static int samsung_pinconf_group_get(struct pinctrl_dev *pctldev,
 	return 0;
 }
 
+#ifdef CONFIG_DEBUG_FS
+/* GPIO register names */
+static const char * const gpio_regs[] = {"CON", "DAT", "PUD", "DRV", "CON_PDN", "PUD_PDN"};
+
+/* common debug show function */
+static void samsung_pin_dbg_show_by_type(struct samsung_pin_bank *bank,
+				void __iomem *reg_base, u32 pin_offset,
+				struct seq_file *s, unsigned pin,
+				enum pincfg_type cfg_type)
+{
+	const struct samsung_pin_bank_type *type;
+	u32 data, width, mask, shift, cfg_reg;
+
+	type = bank->type;
+
+	if (!type->fld_width[cfg_type])
+		return;
+
+	width = type->fld_width[cfg_type];
+	cfg_reg = type->reg_offset[cfg_type];
+	mask = (1 << width) - 1;
+	shift = pin_offset * width;
+
+	data = readl(reg_base + cfg_reg);
+
+	data >>= shift;
+	data &= mask;
+
+	seq_printf(s, " %s(0x%x)", gpio_regs[cfg_type], data);
+}
+
+
+/* show whole PUD, DRV, CON_PDN and PUD_PDN register status */
+static void samsung_pinconf_dbg_show(struct pinctrl_dev *pctldev,
+				struct seq_file *s, unsigned pin)
+{
+	struct samsung_pinctrl_drv_data *drvdata;
+	struct samsung_pin_bank *bank;
+	void __iomem *reg_base;
+	u32 pin_offset;
+	unsigned long flags;
+	enum pincfg_type cfg_type;
+
+	drvdata = pinctrl_dev_get_drvdata(pctldev);
+
+	if (samsung_pinctrl_may_be_off(drvdata))
+		return;
+
+	pin_to_reg_bank(drvdata, pin, &reg_base,
+					&pin_offset, &bank);
+
+	if (clk_enable(drvdata->pclk))
+		return;
+
+	raw_spin_lock_irqsave(&bank->slock, flags);
+
+	for (cfg_type = PINCFG_TYPE_PUD; cfg_type <= PINCFG_TYPE_PUD_PDN
+					; cfg_type++) {
+		samsung_pin_dbg_show_by_type(bank, reg_base,
+					pin_offset, s, pin, cfg_type);
+	}
+
+	raw_spin_unlock_irqrestore(&bank->slock, flags);
+
+	clk_disable(drvdata->pclk);
+}
+
+/* show group's PUD, DRV, CON_PDN and PUD_PDN register status */
+static void samsung_pinconf_group_dbg_show(struct pinctrl_dev *pctldev,
+				struct seq_file *s, unsigned group)
+{
+	struct samsung_pinctrl_drv_data *drvdata;
+	const unsigned int *pins;
+	int i;
+
+	drvdata = pinctrl_dev_get_drvdata(pctldev);
+	pins = drvdata->pin_groups[group].pins;
+
+	for (i = 0; i < drvdata->pin_groups[group].num_pins; i++) {
+		seq_printf(s, "\n\t%s:", pin_get_name(pctldev, pins[i]));
+		samsung_pinconf_dbg_show(pctldev, s, pins[i]);
+	}
+}
+#endif
+
 /* list of pinconfig callbacks for pinconfig vertical in the pinctrl code */
 static const struct pinconf_ops samsung_pinconf_ops = {
 	.pin_config_get		= samsung_pinconf_get,
 	.pin_config_set		= samsung_pinconf_set,
 	.pin_config_group_get	= samsung_pinconf_group_get,
 	.pin_config_group_set	= samsung_pinconf_group_set,
+#ifdef CONFIG_DEBUG_FS
+	.pin_config_dbg_show	= samsung_pinconf_dbg_show,
+	.pin_config_group_dbg_show = samsung_pinconf_group_dbg_show,
+#endif
 };
 
 /*
@@ -1253,6 +1356,12 @@ samsung_pinctrl_get_soc_data(struct samsung_pinctrl_drv_data *d,
 	return ctrl;
 }
 
+/* All controllers, for suspend and resume */
+static LIST_HEAD(drvdata_list);
+
+/* The controller with the wakeup pins, for exynos_eint_to_pin_num() */
+static struct samsung_pinctrl_drv_data *alive_drvdata;
+
 static int samsung_pinctrl_probe(struct platform_device *pdev)
 {
 	struct samsung_pinctrl_drv_data *drvdata;
@@ -1316,6 +1425,15 @@ static int samsung_pinctrl_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, drvdata);
 
+	/*
+	 * No locking: the controllers probe one after the other in the initcall
+	 * below, and suspend walks the list with one CPU running.
+	 */
+	list_add_tail(&drvdata->node, &drvdata_list);
+
+	if (str_has_prefix(drvdata->pin_banks[0].name, "gpa"))
+		smp_store_release(&alive_drvdata, drvdata);
+
 	return 0;
 
 err_unregister:
@@ -1326,15 +1444,17 @@ err_put_banks:
 }
 
 /*
- * samsung_pinctrl_suspend - save pinctrl state for suspend
+ * samsung_pinctrl_suspend_dev - save pinctrl state for suspend for a device
  *
  * Save data for all banks handled by this device.
  */
-static int __maybe_unused samsung_pinctrl_suspend(struct device *dev)
+static int samsung_pinctrl_suspend_dev(struct samsung_pinctrl_drv_data *drvdata)
 {
-	struct samsung_pinctrl_drv_data *drvdata = dev_get_drvdata(dev);
 	struct samsung_pin_bank *bank;
 	int i;
+
+	if (samsung_pinctrl_may_be_off(drvdata))
+		return 0;
 
 	i = clk_enable(drvdata->pclk);
 	if (i) {
@@ -1387,19 +1507,22 @@ static int __maybe_unused samsung_pinctrl_suspend(struct device *dev)
 }
 
 /*
- * samsung_pinctrl_resume - restore pinctrl state from suspend
+ * samsung_pinctrl_resume_dev - restore pinctrl state from suspend for a device
  *
  * Restore one of the banks that was saved during suspend.
  *
  * We don't bother doing anything complicated to avoid glitching lines since
  * we're called before pad retention is turned off.
  */
-static int __maybe_unused samsung_pinctrl_resume(struct device *dev)
+static void samsung_pinctrl_resume_dev(struct samsung_pinctrl_drv_data *drvdata)
 {
-	struct samsung_pinctrl_drv_data *drvdata = dev_get_drvdata(dev);
 	struct samsung_pin_bank *bank;
+	unsigned int lost = 0;
 	int ret;
 	int i;
+
+	if (samsung_pinctrl_may_be_off(drvdata))
+		return;
 
 	/*
 	 * enable clock before the callback, as we don't want to have to deal
@@ -1409,7 +1532,7 @@ static int __maybe_unused samsung_pinctrl_resume(struct device *dev)
 	if (ret) {
 		dev_err(drvdata->dev,
 			"failed to enable clock for restoring state\n");
-		return ret;
+		return;
 	}
 
 	for (i = 0; i < drvdata->nr_banks; i++) {
@@ -1428,6 +1551,10 @@ static int __maybe_unused samsung_pinctrl_resume(struct device *dev)
 		/* Registers without a powerdown config aren't lost */
 		if (!widths[PINCFG_TYPE_CON_PDN])
 			continue;
+
+		if (readl(reg + offs[PINCFG_TYPE_FUNC]) !=
+		    bank->pm_save[PINCFG_TYPE_FUNC])
+			lost++;
 
 		if (widths[PINCFG_TYPE_FUNC] * bank->nr_pins > 32) {
 			/* Some banks have two config registers */
@@ -1451,11 +1578,63 @@ static int __maybe_unused samsung_pinctrl_resume(struct device *dev)
 
 	clk_disable(drvdata->pclk);
 
+	dev_info(drvdata->dev, "restored, %u of %u banks were lost in sleep\n",
+		 lost, drvdata->nr_banks);
+
 	if (drvdata->retention_ctrl && drvdata->retention_ctrl->disable)
 		drvdata->retention_ctrl->disable(drvdata);
+}
+
+static int samsung_pinctrl_suspend(void *data)
+{
+	struct samsung_pinctrl_drv_data *drvdata;
+	int ret;
+
+	list_for_each_entry(drvdata, &drvdata_list, node) {
+		ret = samsung_pinctrl_suspend_dev(drvdata);
+		if (ret)
+			return ret;
+	}
 
 	return 0;
 }
+
+static void samsung_pinctrl_resume(void *data)
+{
+	struct samsung_pinctrl_drv_data *drvdata;
+
+	list_for_each_entry_reverse(drvdata, &drvdata_list, node)
+		samsung_pinctrl_resume_dev(drvdata);
+}
+
+static const struct syscore_ops samsung_pinctrl_syscore_ops = {
+	.suspend	= samsung_pinctrl_suspend,
+	.resume		= samsung_pinctrl_resume,
+};
+
+static struct syscore samsung_pinctrl_syscore = {
+	.ops = &samsung_pinctrl_syscore_ops,
+};
+
+/* GPIO number of a wakeup interrupt, counted as in the PMU wakeup mask */
+u32 exynos_eint_to_pin_num(int eint)
+{
+	struct samsung_pinctrl_drv_data *drvdata = smp_load_acquire(&alive_drvdata);
+	struct samsung_pin_bank *bank;
+	int i;
+
+	for (i = 0; drvdata && i < drvdata->nr_banks; i++) {
+		bank = &drvdata->pin_banks[i];
+		if (!str_has_prefix(bank->name, "gpa"))
+			continue;
+		if (eint < bank->nr_pins)
+			return bank->gpio_chip.base + eint;
+		eint -= bank->nr_pins;
+	}
+
+	return -EINVAL;
+}
+EXPORT_SYMBOL(exynos_eint_to_pin_num);
 
 static const struct of_device_id samsung_pinctrl_dt_match[] = {
 #ifdef CONFIG_PINCTRL_EXYNOS_ARM
@@ -1485,6 +1664,8 @@ static const struct of_device_id samsung_pinctrl_dt_match[] = {
 		.data = &exynos7_of_data },
 	{ .compatible = "samsung,exynos7885-pinctrl",
 		.data = &exynos7885_of_data },
+	{ .compatible = "samsung,s5e3830-pinctrl",
+		.data = &s5e3830_of_data },
 	{ .compatible = "samsung,exynos850-pinctrl",
 		.data = &exynos850_of_data },
 	{ .compatible = "samsung,exynosautov9-pinctrl",
@@ -1501,23 +1682,26 @@ static const struct of_device_id samsung_pinctrl_dt_match[] = {
 	{},
 };
 
-static const struct dev_pm_ops samsung_pinctrl_pm_ops = {
-	SET_LATE_SYSTEM_SLEEP_PM_OPS(samsung_pinctrl_suspend,
-				     samsung_pinctrl_resume)
-};
-
 static struct platform_driver samsung_pinctrl_driver = {
 	.probe		= samsung_pinctrl_probe,
 	.driver = {
 		.name	= "samsung-pinctrl",
 		.of_match_table = samsung_pinctrl_dt_match,
 		.suppress_bind_attrs = true,
-		.pm = &samsung_pinctrl_pm_ops,
 	},
 };
 
 static int __init samsung_pinctrl_drv_register(void)
 {
+	/*
+	 * As in the A13's 5.10, and not from the PM callbacks of the devices:
+	 * the pins are lost in sleep, and exynos_pm_syscore_resume() lets go of
+	 * the pads. They have to be back before that. One of them, gpg1-5, is
+	 * the warm reset line of the PMIC. Registering here, before exynos-pm,
+	 * makes this the first one to resume.
+	 */
+	register_syscore(&samsung_pinctrl_syscore);
+
 	return platform_driver_register(&samsung_pinctrl_driver);
 }
 postcore_initcall(samsung_pinctrl_drv_register);

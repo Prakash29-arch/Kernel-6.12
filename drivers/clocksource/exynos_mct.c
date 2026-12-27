@@ -20,6 +20,8 @@
 #include <linux/of_address.h>
 #include <linux/clocksource.h>
 #include <linux/sched_clock.h>
+#include <linux/sched/clock.h>
+#include <linux/notifier.h>
 
 #define EXYNOS4_MCTREG(x)		(x)
 #define EXYNOS4_MCT_G_CNT_L		EXYNOS4_MCTREG(0x100)
@@ -38,6 +40,7 @@
 
 #define MCT_L_TCNTB_OFFSET		(0x00)
 #define MCT_L_ICNTB_OFFSET		(0x08)
+#define MCT_L_ICNTO_OFFSET		(0x0C)
 #define MCT_L_TCON_OFFSET		(0x20)
 #define MCT_L_INT_CSTAT_OFFSET		(0x30)
 #define MCT_L_INT_ENB_OFFSET		(0x34)
@@ -78,6 +81,17 @@ static void __iomem *reg_base;
 static unsigned long clk_rate;
 static unsigned int mct_int_type;
 static int mct_irqs[MCT_NR_IRQS];
+
+#if IS_ENABLED(CONFIG_SEC_BOOTSTAT)
+/* Time in ms from the counter's start in the bootloader to the kernel's zero */
+static u64 exynos_mct_start;
+
+u64 exynos_get_mct_start(void)
+{
+	return exynos_mct_start;
+}
+EXPORT_SYMBOL_GPL(exynos_get_mct_start);
+#endif
 
 struct mct_clock_event_device {
 	struct clock_event_device evt;
@@ -639,6 +653,56 @@ out_irq:
 	return err;
 }
 
+#if IS_ENABLED(CONFIG_HARDLOCKUP_DETECTOR) || IS_ENABLED(CONFIG_EXYNOS_CORESIGHT)
+/* From the A13's 5.10 driver: is the tick of a stuck CPU still running? */
+extern struct atomic_notifier_head hardlockup_notifier_list;
+
+static void exynos4_mct_tick_dump(unsigned int cpu)
+{
+	unsigned int icntb, icnto, tcon, intenb, intcstat;
+	unsigned long base;
+	int i;
+
+	if (cpu >= nr_cpu_ids)
+		return;
+
+	base = per_cpu(percpu_mct_tick, cpu).base;
+
+	/* 5 times to verify */
+	for (i = 0; i < 5; i++) {
+		icntb = readl_relaxed(reg_base + base + MCT_L_ICNTB_OFFSET);
+		icnto = readl_relaxed(reg_base + base + MCT_L_ICNTO_OFFSET);
+		intenb = readl_relaxed(reg_base + base + MCT_L_INT_ENB_OFFSET);
+		intcstat = readl_relaxed(reg_base + base + MCT_L_INT_CSTAT_OFFSET);
+		tcon = readl_relaxed(reg_base + base + MCT_L_TCON_OFFSET);
+		pr_info("%s(%d): ICNTB:0x%X, ICNTO: 0x%X, INTENB:0x%X, INTCSTAT:0x%X, TCON:0x%X\n",
+				__func__, cpu, icntb, icnto, intenb, intcstat, tcon);
+	}
+}
+
+static int exynos4_mct_hardlockup_handler(struct notifier_block *nb,
+					   unsigned long l, void *p)
+{
+	unsigned int *cpu = p;
+
+	exynos4_mct_tick_dump(*cpu);
+	return 0;
+}
+
+static struct notifier_block nb_hardlockup_block = {
+	.notifier_call = exynos4_mct_hardlockup_handler,
+};
+
+static int __init exynos4_mct_hardlockup_init(void)
+{
+	if (reg_base)
+		atomic_notifier_chain_register(&hardlockup_notifier_list,
+					       &nb_hardlockup_block);
+	return 0;
+}
+core_initcall(exynos4_mct_hardlockup_init);
+#endif
+
 static int __init mct_init_dt(struct device_node *np, unsigned int int_type)
 {
 	bool frc_shared = of_property_read_bool(np, "samsung,frc-shared");
@@ -676,6 +740,13 @@ static int __init mct_init_dt(struct device_node *np, unsigned int int_type)
 	ret = exynos4_clocksource_init(frc_shared);
 	if (ret)
 		return ret;
+
+#if IS_ENABLED(CONFIG_SEC_BOOTSTAT)
+	if (clk_rate >= 1000) {
+		exynos_mct_start = div_u64(exynos4_read_count_64(), clk_rate / 1000);
+		exynos_mct_start -= div_u64(local_clock(), NSEC_PER_MSEC);
+	}
+#endif
 
 	/*
 	 * When the FRC is shared with a main processor, this secondary

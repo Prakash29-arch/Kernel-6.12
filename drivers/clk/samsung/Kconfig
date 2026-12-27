@@ -102,3 +102,10 @@ config TESLA_FSD_COMMON_CLK
 	help
 	  Support for the clock controller present on the Tesla FSD SoC.
 	  Choose Y here only if you build for this SoC.
+
+config S5E3830_VENDOR_CLK
+	bool "Samsung S5E3830 vendor clock tree"
+	depends on COMMON_CLK_SAMSUNG && CAL_IF
+	help
+	  Clock provider of the Galaxy A13 vendor device tree
+	  ("samsung,s5e3830-clock"), on top of the CMUCAL tables.

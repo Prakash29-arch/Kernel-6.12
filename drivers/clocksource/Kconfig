@@ -450,6 +450,15 @@ config CLKSRC_EXYNOS_MCT
 	help
 	  Support for Multi Core Timer controller on Exynos SoCs.
 
+config CLKSRC_EXYNOS3830_MCT
+	bool "Exynos3830 multi core timer (from the vendor 5.10 kernel)"
+	depends on ARM64 && ARCH_EXYNOS && ARM_ARCH_TIMER
+	depends on S5E3830_VENDOR_CLK && EXYNOS_HARDLOCKUP_WATCHDOG
+	help
+	  The timer driver of the Galaxy A13. It takes its clocks from the vendor
+	  clock driver and replaces the generic one, which starts too early
+	  for that.
+
 config CLKSRC_SAMSUNG_PWM
 	bool "PWM timer driver for Samsung S3C, S5P" if COMPILE_TEST
 	depends on HAS_IOMEM

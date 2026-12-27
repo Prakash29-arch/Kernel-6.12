@@ -33,6 +33,13 @@
 #define EXYNOS_SVC_OFFSET		0xB08
 #define EXYNOSAUTO_SVC_OFFSET		0xF008
 
+/* interrupt filter, one byte for each pin */
+#define EXYNOS_EINT_FLTCON_EN		(1 << 7)
+#define EXYNOS_EINT_FLTCON_SEL		(1 << 6)
+#define EXYNOS_EINT_FLTCON_WIDTH(x)	((x) & 0x3f)
+#define EXYNOS_EINT_FLTCON_MASK		0xFF
+#define EXYNOS_EINT_FLTCON_LEN		8
+
 /* helpers to access interrupt service register */
 #define EXYNOS_SVC_GROUP_SHIFT		3
 #define EXYNOS_SVC_GROUP_MASK		0x1f
@@ -216,6 +223,8 @@ void exynosautov920_pinctrl_suspend(struct samsung_pin_bank *bank);
 void exynos_pinctrl_suspend(struct samsung_pin_bank *bank);
 void exynos_pinctrl_resume(struct samsung_pin_bank *bank);
 void gs101_pinctrl_suspend(struct samsung_pin_bank *bank);
+void s5e3830_pinctrl_suspend(struct samsung_pin_bank *bank);
+void s5e3830_pinctrl_resume(struct samsung_pin_bank *bank);
 void gs101_pinctrl_resume(struct samsung_pin_bank *bank);
 struct samsung_retention_ctrl *
 exynos_retention_init(struct samsung_pinctrl_drv_data *drvdata,

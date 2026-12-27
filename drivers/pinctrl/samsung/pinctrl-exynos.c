@@ -291,11 +291,17 @@ static void exynos_irq_release_resources(struct irq_data *irqd)
 
 /*
  * irq_chip for gpio interrupts.
+ *
+ * For normal interrupt action, interrupt mask / unmask must be paired. When
+ * the phone suspends, an interrupt cannot be masked without an irq_disable
+ * callback. The A13's 5.10 driver sets both for that reason.
  */
 static const struct exynos_irq_chip exynos_gpio_irq_chip __initconst = {
 	.chip = {
 		.name = "exynos_gpio_irq_chip",
+		.irq_enable = exynos_irq_unmask,
 		.irq_unmask = exynos_irq_unmask,
+		.irq_disable = exynos_irq_mask,
 		.irq_mask = exynos_irq_mask,
 		.irq_ack = exynos_irq_ack,
 		.irq_set_type = exynos_irq_set_type,
@@ -362,6 +368,43 @@ static irqreturn_t exynos_eint_gpio_irq(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+static bool exynos_is_s5e3830(struct samsung_pinctrl_drv_data *d)
+{
+	return of_device_is_compatible(d->dev->of_node, "samsung,s5e3830-pinctrl");
+}
+
+/* From the A13's 5.10 driver: same filter for all pins of a bank */
+static void exynos_eint_flt_config(int en, int sel, int width,
+				   struct samsung_pin_bank *bank)
+{
+	void __iomem *flt_reg = bank->eint_base + EXYNOS_GPIO_EFLTCON_OFFSET +
+				bank->eint_fltcon_offset;
+	unsigned int val, shift, flt_con = 0;
+	int i, loop_cnt;
+
+	if (en)
+		flt_con |= EXYNOS_EINT_FLTCON_EN;
+
+	if (sel)
+		flt_con |= EXYNOS_EINT_FLTCON_SEL;
+
+	flt_con |= EXYNOS_EINT_FLTCON_WIDTH(width);
+
+	/* FLTCON0 holds pins 0 to 3, FLTCON1 the rest */
+	loop_cnt = min_t(int, bank->nr_pins, 4);
+
+	val = readl(flt_reg);
+	for (i = 0; i < loop_cnt; i++) {
+		shift = i * EXYNOS_EINT_FLTCON_LEN;
+		val &= ~(EXYNOS_EINT_FLTCON_MASK << shift);
+		val |= flt_con << shift;
+	}
+	writel(val, flt_reg);
+
+	if (bank->nr_pins > 4)
+		writel(val, flt_reg + 0x4);
+}
+
 struct exynos_eint_gpio_save {
 	u32 eint_con;
 	u32 eint_fltcon0;
@@ -405,6 +448,13 @@ __init int exynos_eint_gpio_init(struct samsung_pinctrl_drv_data *d)
 		}
 		bank->irq_chip->chip.name = bank->name;
 
+		/*
+		 * There is no filter selection except in the alive block, the
+		 * others always use the digital one.
+		 */
+		if (exynos_is_s5e3830(d))
+			exynos_eint_flt_config(EXYNOS_EINT_FLTCON_EN, 0, 0, bank);
+
 		bank->irq_domain = irq_domain_create_linear(bank->fwnode,
 				bank->nr_pins, &exynos_eint_irqd_ops, bank);
 		if (!bank->irq_domain) {
@@ -435,6 +485,30 @@ err_domains:
 	return ret;
 }
 
+/* Written to the PMU by exynos-pm when the phone suspends, 1 = no wakeup */
+u32 exynos_eint_wake_mask_array[3] = { ~0U, ~0U, ~0U };
+EXPORT_SYMBOL(exynos_eint_wake_mask_array);
+static DEFINE_RAW_SPINLOCK(exynos_eint_wake_mask_lock);
+
+static void s5e3830_eint_set_wake(struct samsung_pin_bank *bank,
+				  unsigned int hwirq, unsigned int on)
+{
+	unsigned int bit = bank->eint_num + hwirq;
+	unsigned long flags;
+
+	raw_spin_lock_irqsave(&exynos_eint_wake_mask_lock, flags);
+	if (on)
+		exynos_eint_wake_mask_array[bit / 32] &= ~BIT(bit % 32);
+	else
+		exynos_eint_wake_mask_array[bit / 32] |= BIT(bit % 32);
+	raw_spin_unlock_irqrestore(&exynos_eint_wake_mask_lock, flags);
+
+	pr_info("exynos_eint_wake_mask value (0x%X, 0x%X, 0x%X)\n",
+		exynos_eint_wake_mask_array[0],
+		exynos_eint_wake_mask_array[1],
+		exynos_eint_wake_mask_array[2]);
+}
+
 static int exynos_wkup_irq_set_wake(struct irq_data *irqd, unsigned int on)
 {
 	struct irq_chip *chip = irq_data_get_irq_chip(irqd);
@@ -444,6 +518,13 @@ static int exynos_wkup_irq_set_wake(struct irq_data *irqd, unsigned int on)
 
 	pr_info("wake %s for irq %u (%s-%lu)\n", on ? "enabled" : "disabled",
 		irqd->irq, bank->name, irqd->hwirq);
+
+	if (exynos_is_s5e3830(bank->drvdata)) {
+		/* CMGP pins wake the phone by their own interrupts, not by EINT */
+		if (bank->eint_num >= 0)
+			s5e3830_eint_set_wake(bank, irqd->hwirq, on);
+		return 0;
+	}
 
 	if (!on)
 		*our_chip->eint_wake_mask_value |= bit;
@@ -670,6 +751,7 @@ __init int exynos_eint_wkup_init(struct samsung_pinctrl_drv_data *d)
 	struct exynos_muxed_weint_data *muxed_data;
 	const struct exynos_irq_chip *irq_chip;
 	unsigned int muxed_banks = 0;
+	int eint_num = 0;
 	unsigned int i;
 	int idx, irq;
 
@@ -696,6 +778,19 @@ __init int exynos_eint_wkup_init(struct samsung_pinctrl_drv_data *d)
 		if (!bank->irq_chip)
 			return -ENOMEM;
 		bank->irq_chip->chip.name = bank->name;
+
+		if (exynos_is_s5e3830(d)) {
+			/* digital filter, suspend changes it to the analog one */
+			exynos_eint_flt_config(EXYNOS_EINT_FLTCON_EN,
+					       EXYNOS_EINT_FLTCON_SEL, 0, bank);
+
+			/* The PMU's mask has a bit for each pin of the gpa banks */
+			bank->eint_num = -1;
+			if (str_has_prefix(bank->name, "gpa")) {
+				bank->eint_num = eint_num;
+				eint_num += bank->nr_pins;
+			}
+		}
 
 		bank->irq_domain = irq_domain_create_linear(bank->fwnode,
 				bank->nr_pins, &exynos_eint_irqd_ops, bank);
@@ -832,6 +927,28 @@ void gs101_pinctrl_suspend(struct samsung_pin_bank *bank)
 	} else if (bank->eint_type == EINT_TYPE_WKUP) {
 		exynos_set_wakeup(bank);
 	}
+}
+
+/* The wakeup mask is written by exynos-pm, see exynos_eint_wake_mask_array */
+void s5e3830_pinctrl_suspend(struct samsung_pin_bank *bank)
+{
+	if (bank->eint_type == EINT_TYPE_GPIO)
+		gs101_pinctrl_suspend(bank);
+	else if (bank->eint_type == EINT_TYPE_WKUP ||
+		 bank->eint_type == EINT_TYPE_WKUP_MUX)
+		/* analog filter */
+		exynos_eint_flt_config(EXYNOS_EINT_FLTCON_EN, 0, 0, bank);
+}
+
+void s5e3830_pinctrl_resume(struct samsung_pin_bank *bank)
+{
+	if (bank->eint_type == EINT_TYPE_GPIO)
+		gs101_pinctrl_resume(bank);
+	else if (bank->eint_type == EINT_TYPE_WKUP ||
+		 bank->eint_type == EINT_TYPE_WKUP_MUX)
+		/* digital filter */
+		exynos_eint_flt_config(EXYNOS_EINT_FLTCON_EN,
+				       EXYNOS_EINT_FLTCON_SEL, 0, bank);
 }
 
 void exynosautov920_pinctrl_suspend(struct samsung_pin_bank *bank)
