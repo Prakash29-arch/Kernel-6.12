@@ -1370,6 +1370,29 @@ config NET_NS
 
 endif # NAMESPACES
 
+config SCHED_EMS
+	bool "Exynos Mobile Scheduler"
+	depends on SMP && FAIR_GROUP_SCHED && UCLAMP_TASK
+	help
+	  The task placement, core sparing and frequency governor that Samsung
+	  put on the A13 (kernel/sched/ems). It works through the vendor hooks
+	  of the scheduler.
+
+	  If unsure, say N.
+
+config SCHED_EMS_TUNE
+	bool "Tuner for Exynos Mobile Scheduler"
+	depends on SCHED_EMS
+	help
+	  This option supports tuner for Exynos mobile scheduler.
+
+	  If unsure, say N.
+
+config VENDOR_NR_CPUS
+	int "Number of CPUs that the scheduler tables are made for"
+	depends on SCHED_EMS
+	default 8
+
 config CHECKPOINT_RESTORE
 	bool "Checkpoint/restore support"
 	depends on PROC_FS

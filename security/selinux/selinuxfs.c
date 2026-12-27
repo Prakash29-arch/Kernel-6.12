@@ -159,6 +159,10 @@ static ssize_t sel_write_enforce(struct file *file, const char __user *buf,
 	new_value = !!scan_value;
 
 	old_value = enforcing_enabled();
+#ifdef CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE
+	/* nothing may set SELinux to permissive */
+	new_value = true;
+#endif
 	if (new_value != old_value) {
 		length = avc_has_perm(current_sid(), SECINITSID_SECURITY,
 				      SECCLASS_SECURITY, SECURITY__SETENFORCE,

@@ -212,6 +212,7 @@ static void __init map_fdt(u64 fdt)
 		  fdt, PAGE_KERNEL, IDMAP_ROOT_LEVEL,
 		  (pte_t *)init_idmap_pg_dir, false, 0);
 	dsb(ishst);
+	isb();
 }
 
 asmlinkage void __init early_map_kernel(u64 boot_status, void *fdt)

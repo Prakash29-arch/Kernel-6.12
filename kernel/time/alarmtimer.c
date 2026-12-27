@@ -280,7 +280,13 @@ static int alarmtimer_suspend(struct device *dev)
 		return 0;
 
 	if (ktime_to_ns(min) < 2 * NSEC_PER_SEC) {
-		pm_wakeup_event(dev, 2 * MSEC_PER_SEC);
+		/*
+		 * Hold off suspend only until that alarm, not a flat 2 s. An
+		 * alarm that has just expired gives a negative time, which
+		 * msecs_to_jiffies() would take as "forever": clamp it.
+		 */
+		pm_wakeup_event(dev, clamp_t(s64, ktime_to_ms(min) + 1, 1,
+					     2 * MSEC_PER_SEC));
 		return -EBUSY;
 	}
 

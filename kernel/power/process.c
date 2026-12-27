@@ -26,7 +26,8 @@
 /*
  * Timeout for stopping processes
  */
-unsigned int __read_mostly freeze_timeout_msecs = 20 * MSEC_PER_SEC;
+/* give up on a task that will not freeze after 1 s, like the 5.10 kernel */
+unsigned int __read_mostly freeze_timeout_msecs = 1 * MSEC_PER_SEC;
 
 static int try_to_freeze_tasks(bool user_only)
 {
@@ -50,6 +51,8 @@ static int try_to_freeze_tasks(bool user_only)
 	if (!user_only)
 		freeze_workqueues_begin();
 
+	secdbg_base_built_set_unfrozen_task(NULL, 0);
+
 	while (true) {
 		todo = 0;
 		read_lock(&tasklist_lock);
@@ -58,6 +61,7 @@ static int try_to_freeze_tasks(bool user_only)
 				continue;
 
 			todo++;
+			secdbg_base_built_set_unfrozen_task(p, (uint64_t)todo);
 		}
 		read_unlock(&tasklist_lock);
 
@@ -120,6 +124,8 @@ static int try_to_freeze_tasks(bool user_only)
 		pr_info("Freezing %s completed (elapsed %d.%03d seconds)\n",
 			what, elapsed_msecs / 1000, elapsed_msecs % 1000);
 	}
+
+	secdbg_base_built_set_unfrozen_task(NULL, 0);
 
 	return todo ? -EBUSY : 0;
 }

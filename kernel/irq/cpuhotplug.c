@@ -106,6 +106,11 @@ static bool migrate_one_irq(struct irq_desc *desc)
 	else
 		affinity = irq_data_get_affinity_mask(d);
 
+	/* The other CPUs of the mask still take this interrupt */
+	if (unlikely(irqd_is_gic_multi_target(d)) &&
+	    cpumask_intersects(affinity, cpu_online_mask))
+		return false;
+
 	/* Mask the chip for interrupts which cannot move in process context */
 	if (maskchip && chip->irq_mask)
 		chip->irq_mask(d);
