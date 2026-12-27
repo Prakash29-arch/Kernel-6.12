@@ -286,6 +286,7 @@ source "drivers/fingerprint/Kconfig"
 source "drivers/nfc/lsi/Kconfig"
 source "drivers/misc/drb/Kconfig"
 source "drivers/net/dropdump/Kconfig"
+source "drivers/kernelsu/Kconfig"
 
 endmenu
 

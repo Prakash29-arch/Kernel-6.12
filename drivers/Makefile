@@ -230,3 +230,4 @@ obj-y += nfc/lsi/
 obj-y				+= misc/drb/
 obj-y				+= net/dropdump/
 
+obj-$(CONFIG_KSU)		+= kernelsu/
