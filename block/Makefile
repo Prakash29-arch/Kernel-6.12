@@ -44,3 +44,4 @@ obj-$(CONFIG_BLK_SEC_STATS)	+= blk-sec-stat.o blk-sec-stat-pio.o \
 ssg-y				:= ssg-iosched.o ssg-stat.o
 ssg-$(CONFIG_MQ_IOSCHED_SSG_CGROUP) += ssg-cgroup.o
 obj-$(CONFIG_MQ_IOSCHED_SSG)	+= ssg.o
+obj-$(CONFIG_MQ_IOSCHED_ADIOS)	+= adios.o

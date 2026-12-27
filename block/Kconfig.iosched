@@ -58,4 +58,12 @@ config MQ_IOSCHED_SSG_CGROUP
 	  One UI's init lets the app on the screen go first and limits the
 	  requests of background apps.
 
+config MQ_IOSCHED_ADIOS
+	bool "Adaptive Deadline I/O scheduler"
+	default y
+	help
+	  The Adaptive Deadline I/O Scheduler (ADIOS) is a multi-queue I/O
+	  scheduler with learning-based adaptive latency control. When built
+	  in, it becomes the default for single-queue devices.
+
 endmenu
