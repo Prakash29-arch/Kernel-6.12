@@ -4,6 +4,8 @@
  *
  */
 
+#include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/ip.h>
 #include <linux/ipv6.h>
 #include "modem_prj.h"

@@ -4,6 +4,7 @@
  *
  */
 
+#include <linux/of.h>
 #include <linux/irq.h>
 #include <linux/time.h>
 #include <linux/interrupt.h>
@@ -316,7 +317,7 @@ static void link_trigger_cp_crash(struct mem_link_device *mld, u32 crash_type,
 	}
 
 	if (!reason_done && reason && reason[0] != '\0') {
-		strlcpy(ld->crash_reason.string, reason, CP_CRASH_INFO_SIZE);
+		strscpy(ld->crash_reason.string, reason, CP_CRASH_INFO_SIZE);
 		reason_done = true;
 	}
 
@@ -4345,7 +4346,7 @@ struct link_device *create_link_device(struct platform_device *pdev, u32 link_ty
 		goto error;
 
 	init_dummy_netdev(&mld->dummy_net);
-	netif_napi_add(&mld->dummy_net, &mld->mld_napi, mld_rx_int_poll, NAPI_POLL_WEIGHT);
+	netif_napi_add(&mld->dummy_net, &mld->mld_napi, mld_rx_int_poll);
 	napi_enable(&mld->mld_napi);
 	atomic_set(&mld->stop_napi_poll, 0);
 

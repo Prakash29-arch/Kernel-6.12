@@ -4,6 +4,7 @@
  *
  */
 
+#include <linux/vmalloc.h>
 #include <linux/slab.h>
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>

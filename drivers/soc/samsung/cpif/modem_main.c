@@ -6,8 +6,10 @@
  *
  */
 
+#include <linux/of.h>
 #include <linux/init.h>
 #include <linux/module.h>
+#include <soc/samsung/bts.h>
 #include <linux/kernel.h>
 #include <linux/kobject.h>
 #include <linux/interrupt.h>
@@ -21,6 +23,7 @@
 #include <linux/wait.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
+#include <linux/panic_notifier.h>
 #include <linux/mutex.h>
 #include <linux/irq.h>
 #include <linux/gpio.h>
@@ -36,6 +39,7 @@
 #if IS_ENABLED(CONFIG_LINK_DEVICE_SHMEM)
 #include <soc/samsung/shm_ipc.h>
 #include <soc/samsung/mcu_ipc.h>
+#include <soc/samsung/cal-if.h>
 #endif
 
 #include <soc/samsung/exynos-modem-ctrl.h>
@@ -653,7 +657,7 @@ static int simslot_count(struct seq_file *m, void *v)
 
 static int simslot_count_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, simslot_count, PDE_DATA(inode));
+	return single_open(file, simslot_count, pde_data(inode));
 }
 
 static const struct file_operations simslot_count_fops = {
@@ -743,7 +747,7 @@ static int cpif_cdev_alloc_region(struct modem_data *pdata, struct modem_shared 
 		return ret;
 	}
 
-	msd->cdev_class = class_create(THIS_MODULE, "cpif");
+	msd->cdev_class = class_create("cpif");
 	if (IS_ERR(msd->cdev_class)) {
 		mif_err("class_create() failed:%ld\n", PTR_ERR(msd->cdev_class));
 		ret = -ENOMEM;
@@ -770,6 +774,10 @@ static int cpif_probe(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_CPIF_MEMORY_LOGGER)
 	cpif_memlog_init(pdev);
 #endif
+
+	if (!cp_shmem_ready() || !cp_mbox_ready() || !cal_if_ready() ||
+	    !bts_ready())
+		return -EPROBE_DEFER;
 
 	mif_info("Exynos CP interface driver %s\n", get_cpif_driver_version());
 	mif_info("%s: +++ (%s)\n", pdev->name, CONFIG_OPTION_REGION);
@@ -905,6 +913,14 @@ free_chrdev:
 	unregister_chrdev_region(MAJOR(msd->cdev_major), pdata->num_iodevs);
 
 free_mc:
+	/* 5.10 panics below, here the notifiers would outlive their data */
+	if (modemctl && modemctl->send_panic_nb.notifier_call)
+		atomic_notifier_chain_unregister(&panic_notifier_list,
+						 &modemctl->send_panic_nb);
+#if IS_ENABLED(CONFIG_EXYNOS_ITMON)
+	if (modemctl && modemctl->itmon_nb.notifier_call)
+		itmon_notifier_chain_unregister(&modemctl->itmon_nb);
+#endif
 	if (modemctl)
 		devm_kfree(dev, modemctl);
 
@@ -916,7 +932,8 @@ free_mc:
 fail:
 	mif_err("%s: xxx\n", pdev->name);
 
-	panic("CP interface driver probe failed\n");
+	/* 5.10 calls panic() here. Do without a modem instead. */
+	dev_err(dev, "CP interface driver probe failed\n");
 	return err;
 }
 

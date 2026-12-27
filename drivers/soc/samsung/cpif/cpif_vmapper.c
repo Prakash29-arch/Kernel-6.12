@@ -5,6 +5,7 @@
  */
 
 #include "cpif_vmapper.h"
+#include <linux/vmalloc.h>
 #include <linux/dma-direction.h>
 #include <soc/samsung/exynos-cpif-iommu.h>
 #include "modem_v1.h"

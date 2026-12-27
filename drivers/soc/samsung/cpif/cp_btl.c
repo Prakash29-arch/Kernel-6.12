@@ -4,6 +4,7 @@
  *
  */
 
+#include <linux/vmalloc.h>
 #include <linux/io.h>
 #include <linux/platform_device.h>
 #include <linux/module.h>
@@ -226,7 +227,7 @@ static long btl_ioctl(struct file *filep, unsigned int cmd, unsigned long arg)
 /* Command line parameter */
 static bool _is_enabled[MAX_BTL_ID] = {false, false};
 
-#if defined(MODULE)
+/* The boot loader passes cpif.cp_btl=, which also works built in */
 static int btl_set_enable(const char *str, const struct kernel_param *kp)
 {
 	if (!strcmp(str, "ON") || !strcmp(str, "on"))
@@ -242,34 +243,6 @@ static const struct kernel_param_ops cp_btl_param_ops = {
 	.set = &btl_set_enable,
 };
 module_param_cb(cp_btl, &cp_btl_param_ops, NULL, 0644);
-#else /* MODULE */
-static int btl_set_enable(char *str)
-{
-	if (!strcmp(str, "ON") || !strcmp(str, "on"))
-		_is_enabled[BTL_ID_0] = true;
-
-	if (!strcmp(str, "DUAL_ON") || !strcmp(str, "dual_on")) {
-		_is_enabled[BTL_ID_0] = true;
-		_is_enabled[BTL_ID_1] = true;
-	}
-
-	mif_info("%s enable:%d/%d\n", str, _is_enabled[BTL_ID_0], _is_enabled[BTL_ID_1]);
-
-	return 0;
-}
-
-static int __init btl_console_setup(char *str)
-{
-	return btl_set_enable(str);
-}
-__setup("androidboot.cp_reserved_mem=", btl_console_setup);
-
-static int __init btl_console_setup_alt(char *str)
-{
-	return btl_set_enable(str);
-}
-__setup("androidboot.cp_btl=", btl_console_setup_alt);
-#endif /* MODULE */
 
 /* Create */
 static const struct file_operations btl_file_ops = {

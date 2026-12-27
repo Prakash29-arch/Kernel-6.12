@@ -4,6 +4,7 @@
  *
  */
 
+#include <linux/panic_notifier.h>
 #include <linux/init.h>
 #include <linux/irq.h>
 #include <linux/interrupt.h>
@@ -11,7 +12,7 @@
 #include <linux/platform_device.h>
 #include <linux/delay.h>
 #include <linux/of.h>
-#include <linux/of_gpio.h>
+#include <linux/of_gpio_legacy.h>
 #include <soc/samsung/mcu_ipc.h>
 #include <soc/samsung/shm_ipc.h>
 #include <soc/samsung/cal-if.h>

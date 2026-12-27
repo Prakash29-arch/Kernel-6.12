@@ -436,6 +436,15 @@ int cp_mbox_set_affinity(u32 idx, int affinity)
 EXPORT_SYMBOL(cp_mbox_set_affinity);
 
 /* Probe */
+static bool _cp_mbox_ready;
+
+/* The modules of 5.10 were loaded in order. Built in, users ask first. */
+bool cp_mbox_ready(void)
+{
+	return smp_load_acquire(&_cp_mbox_ready);
+}
+EXPORT_SYMBOL(cp_mbox_ready);
+
 static int cp_mbox_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -572,19 +581,20 @@ static int cp_mbox_probe(struct platform_device *pdev)
 	}
 
 	dev_set_drvdata(dev, &mbox_data);
+	smp_store_release(&_cp_mbox_ready, true);
 
 	mif_info("---\n");
 
 	return 0;
 
 fail:
-	panic("CP mbox probe failed\n");
+	/* 5.10 calls panic() here. Do without a modem instead. */
+	dev_err(dev, "CP mbox probe failed\n");
 	return err;
 }
 
-static int cp_mbox_remove(struct platform_device *pdev)
+static void cp_mbox_remove(struct platform_device *pdev)
 {
-	return 0;
 }
 
 static int cp_mbox_suspend(struct device *dev)

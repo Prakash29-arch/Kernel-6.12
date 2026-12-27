@@ -4,6 +4,7 @@
  *
  */
 
+#include <linux/vmalloc.h>
 #include <linux/io.h>
 #include <linux/platform_device.h>
 #include <linux/module.h>
@@ -364,6 +365,13 @@ void __iomem *cp_shmem_get_nc_region(unsigned long base, u32 size)
 	if (!base)
 		return NULL;
 
+	/*
+	 * The ACPM dump area is SRAM and has no struct page. vmap() accepted
+	 * such pages in 5.10, 6.12 refuses them.
+	 */
+	if (!pfn_valid(PHYS_PFN(base)))
+		return ioremap_wc(base, size);
+
 	pages = kvcalloc(num_pages, sizeof(struct page *), GFP_KERNEL);
 	if (!pages)
 		return NULL;
@@ -437,6 +445,15 @@ u32 cp_shmem_get_size(u32 cp, u32 idx)
 	return _cp_shmem[cp][idx].size;
 }
 EXPORT_SYMBOL(cp_shmem_get_size);
+
+static bool _cp_shmem_ready;
+
+/* The modules of 5.10 were loaded in order. Built in, users ask first. */
+bool cp_shmem_ready(void)
+{
+	return smp_load_acquire(&_cp_shmem_ready);
+}
+EXPORT_SYMBOL(cp_shmem_ready);
 
 /*
  * Platform driver
@@ -514,18 +531,19 @@ static int cp_shmem_probe(struct platform_device *pdev)
 	}
 #endif
 
+	smp_store_release(&_cp_shmem_ready, true);
 	mif_info("---\n");
 
 	return 0;
 
 fail:
-	panic("CP shmem probe failed\n");
+	/* 5.10 calls panic() here. Do without a modem instead. */
+	dev_err(dev, "CP shmem probe failed\n");
 	return ret;
 }
 
-static int cp_shmem_remove(struct platform_device *pdev)
+static void cp_shmem_remove(struct platform_device *pdev)
 {
-	return 0;
 }
 
 static const struct of_device_id cp_shmem_dt_match[] = {
