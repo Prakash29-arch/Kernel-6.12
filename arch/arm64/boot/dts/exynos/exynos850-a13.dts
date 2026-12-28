@@ -20,6 +20,7 @@
 #include "s5e3830.dtsi"
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/soc/samsung/exynos-cpif.h>
 
 / {
 	model = "Samsung Galaxy A13 (SM-A135F)";
@@ -108,9 +109,14 @@
 	 * All cores go up to 2210 MHz: Samsung's tables end at 2002 MHz, but the
 	 * firmware has a calibrated voltage for this level for both clusters. The
 	 * memory clock stays the one of 2002 MHz.
+	 *
+	 * And down to 442 MHz: the first row of the table and a level of the
+	 * firmware too, which Samsung's limit of 546 MHz left unused. An idle
+	 * core spends most of its time at the lowest clock.
 	 */
 	exynos-acme {
 		domain@0 {
+			min-freq = <442000>;
 			freq-table = <0x6be90 0x854d0 0x9eb10 0xc4c70 0xe7b08 0x101148
 				      0x11a788 0x13d620 0x163780 0x183350 0x1a94b0 0x1c2af0
 				      0x1e8c50
@@ -118,10 +124,42 @@
 		};
 
 		domain@1 {
+			min-freq = <442000>;
 			freq-table = <0x6be90 0x854d0 0x9eb10 0xc4c70 0xe7b08 0x101148
 				      0x11a788 0x13d620 0x163780 0x183350 0x1a94b0 0x1c2af0
 				      0x1e8c50
 				      2210000>;
+		};
+	};
+
+	/*
+	 * The cores slow down later. Samsung's steps of 76, 81, 86, 91 and 96 C
+	 * were made for 2002 MHz and cut the clock in a few seconds of a game.
+	 * These start at 86 C for the first group and 82 C for the second, which
+	 * sits nearer to the modem, and end below the 101 C step and the 115 C
+	 * shutdown, which stay. The charger and the battery keep their own limits.
+	 * The bootloader's table would set Samsung's steps again, so the two
+	 * sensors are told not to use it ("ect_nouse" below). The GPU keeps it.
+	 */
+	thermal-zones {
+		LITTLE0 {
+			trips {
+				lit0-alert1 { temperature = <86000>; };
+				lit0-alert2 { temperature = <89000>; };
+				lit0-alert3 { temperature = <94000>; };
+				lit0-alert4 { temperature = <96000>; };
+				lit0-alert5 { temperature = <99000>; };
+			};
+		};
+
+		LITTLE1 {
+			trips {
+				lit1-alert1 { temperature = <82000>; };
+				lit1-alert2 { temperature = <86000>; };
+				lit1-alert3 { temperature = <91000>; };
+				lit1-alert4 { temperature = <94000>; };
+				lit1-alert5 { temperature = <99000>; };
+			};
 		};
 	};
 
@@ -181,6 +219,67 @@
 
 	is_sensor4@14420000 {
 		samsung,iommu-group = <0x8a>;
+	};
+
+	/*
+	 * Clock floors for fast mobile data, with the steps of the "argos" table
+	 * in Samsung's 4.19 tree for the A13. The modem node itself comes from the
+	 * overlay, which merges into this one.
+	 */
+	cpif {
+		cpif_tpmon {
+			trigger_msec_min = <500>;
+			trigger_msec_max = <1500>;
+			monitor_interval_msec = <1000>;
+			monitor_hold_msec = <3000>;
+			monitor_stop_mbps = <15>;
+			boost_hold_msec = <6000>;
+
+			tpmon_cl0 {
+				boost_name = "CL0";
+				target = <TPMON_TARGET_CPU_CL0>;
+				extra_idx = <0>;
+				level = <0 1053000 1300000>;
+
+				boost0 {
+					enable = <1>;
+					measure = <TPMON_MEASURE_TP>;
+					proto = <TPMON_PROTO_ALL>;
+					boost_threshold = <100 200>;
+					unboost_threshold_mbps = <60 150>;
+				};
+			};
+
+			tpmon_cl1 {
+				boost_name = "CL1";
+				target = <TPMON_TARGET_CPU_CL1>;
+				extra_idx = <4>;
+				level = <0 1300000>;
+
+				boost0 {
+					enable = <1>;
+					measure = <TPMON_MEASURE_TP>;
+					proto = <TPMON_PROTO_ALL>;
+					boost_threshold = <300>;
+					unboost_threshold_mbps = <250>;
+				};
+			};
+
+			tpmon_mif {
+				boost_name = "MIF";
+				target = <TPMON_TARGET_MIF>;
+				extra_idx = <0>;
+				level = <0 1014000>;
+
+				boost0 {
+					enable = <1>;
+					measure = <TPMON_MEASURE_TP>;
+					proto = <TPMON_PROTO_ALL>;
+					boost_threshold = <200>;
+					unboost_threshold_mbps = <150>;
+				};
+			};
+		};
 	};
 
 	/* the radio sits in the audio power domain */
@@ -253,6 +352,370 @@
 	pinctrl@14a60000 {
 		compatible = "samsung,s5e3830-pinctrl";
 	};
+
+	/* pick the clock of the video chip by the work a video really is */
+	mfc {
+		dynamic_weight = <1>;
+	};
+
+	/*
+	 * The JPEG chip moves about 1 GB/s at its 533 MHz, which the lowest
+	 * RAM speed (421 MHz) cannot give next to the rest of the phone.
+	 */
+	smfc@12C90000 {
+		smfc,mif_qos_minlock = <676000>;
+	};
+};
+
+/*
+ * Scheduler tuning. The rules and the values come from the Galaxy A18, taken
+ * from its six small CPUs, which are the same kind (Cortex-A55) as the eight
+ * of the A13. Clock borders are moved to the next speed the A13 has.
+ *
+ *   step-*        the higher the clock, the later and the smaller the next step
+ *   ptb-*         least clock and margin while a heavy thread of the app runs
+ *   dslt          how much running and waiting time count, in percent
+ *   util_est      groups whose tasks wake up with the load they had before
+ *   tex           threads up to this priority go to the front of the queue
+ *   ntu           load a new thread starts with, in percent of the estimate
+ *
+ * A node in the set of a level replaces the one of its mode, not single values.
+ */
+/ {
+	boot_set {
+		util_est {
+			top-app = <1>;
+		};
+	};
+
+	/* normal */
+	set@0000 {
+		freqboost {
+			top-app = <5 5>;
+		};
+
+		gsc {
+			/* foreground app busy on two CPUs or more: 2/8 of 0.71 * 1024 */
+			up_threshold = <182>;
+			down_threshold = <182>;
+			monitor-group {
+				top-app = <1>;
+			};
+		};
+
+		cpufreq_gov {
+			step-latency-enable = <1>;
+			step-latency = <4 7 11 15>, <4 7 11 15>;
+			step-latency-freq = <546000 1066000 1274000 1586000>,
+					    <546000 1066000 1274000 1586000>;
+			step-margin-enable = <1>;
+			step-pelt-margin = <25 18 12 6>, <25 18 12 6>;
+			step-margin-freq = <546000 1066000 1274000 1586000>,
+					   <546000 1066000 1274000 1586000>;
+			ptb-margin = <30 30>;
+			ptb-min-freq = <1274000 1274000>;
+		};
+
+		ntu {
+			root = <0>;
+			foreground = <0>;
+			background = <0>;
+			top-app = <12>;
+			rt = <0>;
+			system = <0>;
+			system-background = <0>;
+			nnapi-hal = <0>;
+			camera-daemon = <0>;
+		};
+
+		util_est {
+			top-app = <1>;
+		};
+
+		dslt {
+			runnable-sensitivity {
+				top-app = <20>;
+				foreground = <10>;
+			};
+		};
+
+		tex {
+			foreground = <101>;
+		};
+	};
+
+	/* normal, touch */
+	set@0001 {
+		ecs_dynamic {
+			dynamic-busy-ratio = <50 50>;
+		};
+
+		util_est {
+			top-app = <1>;
+		};
+	};
+
+	/* normal, app start */
+	set@0002 {
+		util_est {
+			top-app = <1>;
+		};
+
+		should_spread {
+			enabled = <1>;
+		};
+	};
+
+	/* power-scenario */
+	set@0100 {
+		cpufreq_gov {
+			step-latency-enable = <1>;
+			step-latency = <4 7 11 15>, <4 7 11 15>;
+			step-latency-freq = <546000 1066000 1274000 1586000>,
+					    <546000 1066000 1274000 1586000>;
+			step-margin-enable = <1>;
+			step-pelt-margin = <25 18 12 6>, <25 18 12 6>;
+			step-margin-freq = <546000 1066000 1274000 1586000>,
+					   <546000 1066000 1274000 1586000>;
+		};
+
+		dslt {
+			running-sensitivity {
+				background = <90>;
+				system-background = <90>;
+			};
+		};
+
+		tex {
+			foreground = <101>;
+		};
+	};
+
+	/* power-scenario, touch */
+	set@0101 {
+		ecs_dynamic {
+			dynamic-busy-ratio = <50 50>;
+		};
+
+		dslt {
+			running-sensitivity {
+				background = <100>;
+				system-background = <100>;
+			};
+		};
+	};
+
+	/* power-scenario, app start */
+	set@0102 {
+		tex {
+			top-app = <110>;
+			foreground = <110>;
+		};
+
+		dslt {
+			running-sensitivity {
+				background = <100>;
+				system-background = <100>;
+			};
+		};
+
+		should_spread {
+			enabled = <1>;
+		};
+	};
+
+	/* performance */
+	set@0200 {
+		cpufreq_gov {
+			step-latency-enable = <1>;
+			step-latency = <4 7 11 15>, <4 7 11 15>;
+			step-latency-freq = <546000 1066000 1274000 1586000>,
+					    <546000 1066000 1274000 1586000>;
+			step-margin-enable = <1>;
+			step-pelt-margin = <25 18 12 6>, <25 18 12 6>;
+			step-margin-freq = <546000 1066000 1274000 1586000>,
+					   <546000 1066000 1274000 1586000>;
+			ptb-margin = <30 30>;
+			ptb-min-freq = <1274000 1274000>;
+		};
+
+		dslt {
+			running-sensitivity {
+				top-app = <110>;
+			};
+			runnable-sensitivity {
+				top-app = <50>;
+				foreground = <30>;
+			};
+		};
+	};
+
+	/* performance, app start */
+	set@0202 {
+		tex {
+			top-app = <110>;
+			foreground = <110>;
+		};
+	};
+
+	/* game */
+	set@0300 {
+		cpufreq_gov {
+			step-latency-enable = <1>;
+			step-latency = <4 7 11 15>, <4 7 11 15>;
+			step-latency-freq = <546000 1066000 1274000 1586000>,
+					    <546000 1066000 1274000 1586000>;
+			step-margin-enable = <1>;
+			step-pelt-margin = <25 18 12 6>, <25 18 12 6>;
+			step-margin-freq = <546000 1066000 1274000 1586000>,
+					   <546000 1066000 1274000 1586000>;
+			ptb-margin = <30 30>;
+			ptb-min-freq = <1274000 1274000>;
+		};
+
+		dslt {
+			runnable-sensitivity {
+				top-app = <20>;
+				foreground = <10>;
+			};
+		};
+
+		tex {
+			foreground = <101>;
+		};
+	};
+
+	/* game, touch */
+	set@0301 {
+		tex {
+			top-app = <119>;
+		};
+	};
+
+	/* game, app start */
+	set@0302 {
+		tex {
+			top-app = <110>;
+			foreground = <110>;
+		};
+	};
+
+	/* balance */
+	set@0400 {
+		cpufreq_gov {
+			step-latency-enable = <1>;
+			step-latency = <4 7 11 15>, <4 7 11 15>;
+			step-latency-freq = <546000 1066000 1274000 1586000>,
+					    <546000 1066000 1274000 1586000>;
+			step-margin-enable = <1>;
+			step-pelt-margin = <25 18 12 6>, <25 18 12 6>;
+			step-margin-freq = <546000 1066000 1274000 1586000>,
+					   <546000 1066000 1274000 1586000>;
+		};
+
+		dslt {
+			running-sensitivity {
+				background = <95>;
+				system-background = <95>;
+			};
+		};
+
+		tex {
+			foreground = <101>;
+		};
+	};
+
+	/* balance, touch */
+	set@0401 {
+		ecs_dynamic {
+			dynamic-busy-ratio = <50 50>;
+		};
+
+		dslt {
+			running-sensitivity {
+				background = <100>;
+				system-background = <100>;
+			};
+		};
+	};
+
+	/* balance, app start */
+	set@0402 {
+		tex {
+			top-app = <110>;
+			foreground = <110>;
+		};
+
+		dslt {
+			running-sensitivity {
+				background = <100>;
+				system-background = <100>;
+			};
+		};
+	};
+
+	/* camera */
+	set@0500 {
+		ntu {
+			root = <0>;
+			foreground = <0>;
+			background = <0>;
+			top-app = <12>;
+			rt = <0>;
+			system = <0>;
+			system-background = <0>;
+			nnapi-hal = <0>;
+			camera-daemon = <0>;
+		};
+
+		dslt {
+			running-sensitivity {
+				top-app = <105>;
+			};
+			runnable-sensitivity {
+				top-app = <50>;
+				foreground = <25>;
+				camera-daemon = <30>;
+			};
+		};
+
+		tex {
+			top-app = <110>;
+			foreground = <110>;
+			camera-daemon = <112>;
+		};
+	};
+
+	/* camera, touch */
+	set@0501 {
+		ecs_dynamic {
+			dynamic-busy-ratio = <20 20>;
+		};
+
+		tex {
+			top-app = <110>;
+			foreground = <110>;
+			camera-daemon = <112>;
+		};
+
+		util_est {
+			top-app = <1>;
+			foreground = <1>;
+			camera-daemon = <1>;
+		};
+
+		should_spread {
+			enabled = <1>;
+		};
+	};
+
+	/* camera, app start */
+	set@0502 {
+		tex {
+			top-app = <110>;
+			camera-daemon = <112>;
+		};
+	};
 };
 
 &{/interrupt-controller@12a00000} {
@@ -261,4 +724,13 @@
 	      <0x0 0x12a02000 0x2000>,
 	      <0x0 0x12a04000 0x2000>,
 	      <0x0 0x12a06000 0x2000>;
+};
+
+/* Trip points from the thermal-zones above, not from the bootloader's table */
+&{/LITTLE0@10070000} {
+	ect_nouse;
+};
+
+&{/LITTLE1@10070000} {
+	ect_nouse;
 };

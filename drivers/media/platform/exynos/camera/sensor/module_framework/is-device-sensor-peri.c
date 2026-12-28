@@ -541,8 +541,10 @@ void is_sensor_flash_fire_work(struct work_struct *data)
 		goto already_stream_off;
 	}
 
-	/* sensor stream off */
+	/* sensor stream off, not while a frame's settings are being written */
+	mutex_lock(&sensor_peri->cis.stream_off_lock);
 	ret = CALL_CISOPS(&sensor_peri->cis, cis_stream_off, sensor_peri->subdev_cis);
+	mutex_unlock(&sensor_peri->cis.stream_off_lock);
 	if (ret < 0) {
 		err("[%s] stream off fail\n", __func__);
 		goto fail_cis_stream_off;
@@ -748,6 +750,7 @@ void is_sensor_flash_expire_work(struct work_struct *data)
 
 	sensor_peri = flash->sensor_peri;
 
+	flash->flash_data.mode = CAM2_FLASH_MODE_OFF;
 	ret = is_sensor_flash_fire(sensor_peri, 0);
 	if (ret) {
 		err("failed to turn off flash at flash expired handler\n");
@@ -1081,7 +1084,9 @@ int is_sensor_flash_fire(struct is_device_sensor_peri *device,
 		goto p_err;
 	}
 
-	if (flash->flash_data.flash_fired != (bool)on) {
+	/* A torch that is on takes a new brightness */
+	if (flash->flash_data.flash_fired != (bool)on ||
+	    flash->flash_data.mode == CAM2_FLASH_MODE_TORCH) {
 		ctrl.id = V4L2_CID_FLASH_SET_FIRE;
 		ctrl.value = on ? flash->flash_data.intensity : 0;
 		ret = v4l2_subdev_call(subdev_flash, core, ioctl, SENSOR_IOCTL_FLS_S_CTRL, &ctrl);
@@ -1887,6 +1892,7 @@ void is_sensor_peri_probe(struct is_device_sensor_peri *sensor_peri)
 	clear_bit(IS_SENSOR_APERTURE_AVAILABLE, &sensor_peri->peri_state);
 
 	mutex_init(&sensor_peri->cis.control_lock);
+	mutex_init(&sensor_peri->cis.stream_off_lock);
 }
 
 static struct is_cis *get_streaming_cis_dual(struct is_device_sensor *device, enum cis_dual_sync_mode mode)
@@ -2187,8 +2193,11 @@ int is_sensor_peri_s_stream(struct is_device_sensor *device,
 		if (cis->dual_sync_mode)
 			is_sensor_peri_ctl_dual_sync(device, on);
 
-		if (cis->dual_sync_work_mode != DUAL_SYNC_STREAMOFF)
+		if (cis->dual_sync_work_mode != DUAL_SYNC_STREAMOFF) {
+			mutex_lock(&cis->stream_off_lock);
 			ret = CALL_CISOPS(cis, cis_stream_off, subdev_cis);
+			mutex_unlock(&cis->stream_off_lock);
+		}
 		if (ret == 0) {
 			ret = CALL_CISOPS(cis, cis_wait_streamoff, subdev_cis);
 			if (ret < 0) {

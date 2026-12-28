@@ -139,6 +139,7 @@ struct fb_cursor_user {
 
 /*      A display blank is requested       */
 #define FB_EVENT_BLANK                  0x09
+/*      Sent before the driver blanks or unblanks (vendor touch drivers) */
 #define FB_EARLY_EVENT_BLANK            0x10
 
 struct fb_event {

@@ -501,6 +501,9 @@ struct ovt_tcm_gesture_type {
 } __packed;
 
 struct ovt_tcm_hcd {
+	struct notifier_block fb_notif;
+	struct work_struct fb_resume_work;
+	bool sysinput_seen;
 	pid_t isr_pid;
 	atomic_t command_status;
 	atomic_t host_downloading;
@@ -649,11 +652,6 @@ struct ovt_tcm_hcd {
 			struct ovt_tcm_buffer *output);
 	void (*report_touch)(void);
 	void (*update_watchdog)(struct ovt_tcm_hcd *tcm_hcd, bool en);
-#if IS_ENABLED(CONFIG_FB)
-	struct notifier_block fb_notif;
-	struct work_struct fb_resume_work;
-#endif
-	bool sysinput_seen;
 };
 
 struct ovt_tcm_module_cb {

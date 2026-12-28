@@ -261,7 +261,7 @@ int sensor_cis_check_rev(struct is_cis *cis)
 	int ret = 0;
 	u8 rev8 = 0;
 	u16 rev16 = 0;
-	int i;
+	int i, retry;
 	struct i2c_client *client;
 
 	FIMC_BUG(!cis);
@@ -274,17 +274,26 @@ int sensor_cis_check_rev(struct is_cis *cis)
 		goto p_err;
 	}
 
-	I2C_MUTEX_LOCK(cis->i2c_lock);
+	/* A sensor may need a moment after power on */
+	for (retry = 0; retry < 5; retry++) {
+		if (retry)
+			usleep_range(10000, 10100);
 
-	if (cis->rev_byte == 2) { // 2 BYTE read
-		ret = is_sensor_read16(client, cis->rev_addr, &rev16);
-		cis->cis_data->cis_rev = rev16;
-	} else {
-		ret = is_sensor_read8(client, cis->rev_addr, &rev8);	//default
-		cis->cis_data->cis_rev = rev8;
+		I2C_MUTEX_LOCK(cis->i2c_lock);
+
+		if (cis->rev_byte == 2) { // 2 BYTE read
+			ret = is_sensor_read16(client, cis->rev_addr, &rev16);
+			cis->cis_data->cis_rev = rev16;
+		} else {
+			ret = is_sensor_read8(client, cis->rev_addr, &rev8);	//default
+			cis->cis_data->cis_rev = rev8;
+		}
+
+		I2C_MUTEX_UNLOCK(cis->i2c_lock);
+
+		if (ret >= 0)
+			break;
 	}
-
-	I2C_MUTEX_UNLOCK(cis->i2c_lock);
 
 	if (ret < 0) {
 		err("is_sensor_read is fail, (ret %d)", ret);
@@ -379,7 +388,13 @@ u32 sensor_cis_calc_dgain_permile(u32 code)
 }
 EXPORT_SYMBOL_GPL(sensor_cis_calc_dgain_permile);
 
-int sensor_cis_compensate_gain_for_extremely_br(struct v4l2_subdev *subdev, u32 expo, u32 *again, u32 *dgain)
+/*
+ * With very short exposures one sensor line is a big step. The gain makes up
+ * for the part of a line that the exposure can't show. max_coarse is the
+ * longest exposure, in lines, for which that is done.
+ */
+int sensor_cis_compensate_gain_short_expo(struct v4l2_subdev *subdev, u32 expo,
+		u32 *again, u32 *dgain, u16 max_coarse)
 {
 	int ret = 0;
 	struct is_cis *cis;
@@ -419,14 +434,24 @@ int sensor_cis_compensate_gain_for_extremely_br(struct v4l2_subdev *subdev, u32 
 		coarse_int = cis_data->min_coarse_integration_time;
 	}
 
-	if (coarse_int <= 15) {
-		compensated_again = (*again * ((expo * vt_pic_clk_freq_khz) / 1000 - min_fine_int)) / (line_length_pck * coarse_int);
+	if (coarse_int && coarse_int <= max_coarse) {
+		u64 want = (expo * vt_pic_clk_freq_khz) / 1000 - min_fine_int;
+		u64 have = (u64)line_length_pck * coarse_int;
 
-		if (compensated_again < cis_data->min_analog_gain[1]) {
-			*again = cis_data->min_analog_gain[1];
-		} else if (*again >= cis_data->max_analog_gain[1]) {
-			*dgain = (*dgain * ((expo * vt_pic_clk_freq_khz) / 1000 - min_fine_int)) / (line_length_pck * coarse_int);
+		if (*again >= cis_data->max_analog_gain[1]) {
+			*again = cis_data->max_analog_gain[1];
+			*dgain = *dgain * want / have;
 		} else {
+			compensated_again = *again * want / have;
+
+			if (compensated_again < cis_data->min_analog_gain[1]) {
+				compensated_again = cis_data->min_analog_gain[1];
+			} else if (compensated_again > cis_data->max_analog_gain[1]) {
+				/* the digital gain takes what is left */
+				*dgain = (u64)*dgain * compensated_again /
+					 cis_data->max_analog_gain[1];
+				compensated_again = cis_data->max_analog_gain[1];
+			}
 			*again = compensated_again;
 		}
 
@@ -436,6 +461,12 @@ int sensor_cis_compensate_gain_for_extremely_br(struct v4l2_subdev *subdev, u32 
 
 p_err:
 	return ret;
+}
+EXPORT_SYMBOL_GPL(sensor_cis_compensate_gain_short_expo);
+
+int sensor_cis_compensate_gain_for_extremely_br(struct v4l2_subdev *subdev, u32 expo, u32 *again, u32 *dgain)
+{
+	return sensor_cis_compensate_gain_short_expo(subdev, expo, again, dgain, 15);
 }
 EXPORT_SYMBOL_GPL(sensor_cis_compensate_gain_for_extremely_br);
 
@@ -615,6 +646,12 @@ int sensor_cis_wait_streamoff(struct v4l2_subdev *subdev)
 			i2c_fail_cnt++;
 			err("i2c transfer fail addr(%x), val(%x), try(%d), ret = %d\n",
 				0x0005, sensor_fcount, i2c_fail_cnt, ret);
+
+			if (i2c_fail_cnt >= 5) {
+				err("[MOD:D:%d] sensor does not answer, stop waiting\n", cis->id);
+				ret = -EINVAL;
+				goto p_err;
+			}
 		}
 #if defined(USE_RECOVER_I2C_TRANS)
 		if (i2c_fail_cnt >= USE_RECOVER_I2C_TRANS) {
@@ -736,11 +773,11 @@ int sensor_cis_wait_streamon(struct v4l2_subdev *subdev)
 		goto p_err;
 	}
 
-	if (cis_data->dual_slave == true) {
-		time_out_cnt = time_out_cnt * 6;
-	} else if (cis_data->cur_frame_us_time > 300000 && cis_data->cur_frame_us_time < 2000000) {
+	if (cis_data->cur_frame_us_time > 300000 && cis_data->cur_frame_us_time < 2000000)
 		time_out_cnt = (cis_data->cur_frame_us_time / CIS_STREAM_ON_WAIT_TIME) + 100; // for Hyperlapse night mode
-	}
+
+	if (cis_data->dual_slave == true)
+		time_out_cnt = time_out_cnt * 6;
 
 	I2C_MUTEX_LOCK(cis->i2c_lock);
 	ret = is_sensor_read8(client, 0x0005, &sensor_fcount);

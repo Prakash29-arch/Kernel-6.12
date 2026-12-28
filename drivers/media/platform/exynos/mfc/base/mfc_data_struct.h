@@ -2168,7 +2168,6 @@ struct mfc_mb_control {
 	struct list_head list;
 	unsigned long mb_per_sec;
 	unsigned int fps;
-	unsigned long not_coded;
 };
 
 struct dpb_table {
@@ -2200,7 +2199,14 @@ struct mfc_dec {
 	int is_mbaff;
 	int is_dts_mode;
 	int inter_res_change;
+	/* Display sizes still to be read, one for each frame that changed it */
 	int disp_res_change;
+	int disp_res_head;
+	int disp_width[MFC_MAX_BUFFERS];
+	int disp_height[MFC_MAX_BUFFERS];
+	/* The size the last G_FMT returned, 0 if the newest one is in use */
+	int cur_disp_width;
+	int cur_disp_height;
 
 	int crc_enable;
 	int crc_luma0;
@@ -2539,7 +2545,10 @@ struct mfc_core_ctx {
 	struct list_head mb_list;
 	int mb_index;
 	int mb_is_full;
-	long dynamic_weight_mb;
+	unsigned long mb_not_coded_time;
+	/* Steps of the speed table above (or below) what the frame rate asks for */
+	int dynamic_weight_level;
+	int dynamic_weight_started;
 	int mb_update_time;
 
 	/* Extra Buffers */

@@ -168,6 +168,52 @@ unlock:
 }
 EXPORT_SYMBOL_GPL(freq_qos_tracer_remove_request);
 
+/*
+ * The active request that sets the limit of @type now: the highest minimum or
+ * the lowest maximum. Only requests added through the tracer are known; for
+ * the others *func stays NULL. For the kernel log of the A13's clock state.
+ */
+void freq_qos_tracer_holder(struct freq_constraints *f_const,
+			    enum freq_qos_req_type type, s32 *val,
+			    const char **func, unsigned int *line)
+{
+	struct freq_qos_tracer_domain *domain;
+	struct freq_qos_tracer_request *qos_req;
+	struct list_head *qos_req_list;
+
+	*func = NULL;
+	*line = 0;
+	*val = type == FREQ_QOS_MIN ? 0 : INT_MAX;
+
+	spin_lock(&freq_qos_trace_lock);
+
+	domain = find_freq_qos_domain(f_const);
+	if (!domain)
+		goto unlock;
+
+	qos_req_list = type == FREQ_QOS_MIN ? &domain->min_requests :
+					      &domain->max_requests;
+
+	list_for_each_entry(qos_req, qos_req_list, node) {
+		s32 prio;
+
+		if (!freq_qos_request_active(qos_req->req))
+			continue;
+
+		prio = (qos_req->req->pnode).prio;
+		if (type == FREQ_QOS_MIN ? prio <= *val : prio >= *val)
+			continue;
+
+		*val = prio;
+		*func = qos_req->func;
+		*line = qos_req->line;
+	}
+
+unlock:
+	spin_unlock(&freq_qos_trace_lock);
+}
+EXPORT_SYMBOL_GPL(freq_qos_tracer_holder);
+
 /*********************************************************************
  * Sysfs support                                                     *
  *********************************************************************/
@@ -214,7 +260,7 @@ freq_qos_tracer_limit_show(struct kobject *kobj, char *buf,
 
 	spin_lock(&freq_qos_trace_lock);
 	if (list_empty(qos_req_list)) {
-		snprintf(buf, PAGE_SIZE, "Empty!\n");
+		ret = scnprintf(buf, PAGE_SIZE, "Empty!\n");
 		goto print_total;
 	}
 
@@ -233,14 +279,15 @@ freq_qos_tracer_limit_show(struct kobject *kobj, char *buf,
 
 		tot_reqs++;
 
-		ret += snprintf(buf + ret, PAGE_SIZE, "%d: %d: %s(%s:%d)\n", tot_reqs,
+		/* leave room for the total, or 50 requests write past the page */
+		ret += scnprintf(buf + ret, PAGE_SIZE - 128 - ret, "%d: %d: %s(%s:%d)\n", tot_reqs,
 				(qos_req->req->pnode).prio, state,
 				qos_req->func,
 				qos_req->line);
 	}
 
 print_total:
-	ret += snprintf(buf + ret, PAGE_SIZE,
+	ret += scnprintf(buf + ret, PAGE_SIZE - ret,
 			"Type=%s, Value=%d, Requests: actvie=%d / total=%d\n",
 			type_str, val, active_reqs, tot_reqs);
 
@@ -349,7 +396,8 @@ freq_qos_tracer_callback(struct notifier_block *nb,
 
 static struct notifier_block freq_qos_tracer_notifier = {
 	.notifier_call = freq_qos_tracer_callback,
-	.priority = INT_MIN,
+	/* first, or it misses the requests that the other listeners add */
+	.priority = INT_MAX,
 };
 
 static int freq_qos_tracer_probe(struct platform_device *pdev)

@@ -40,10 +40,8 @@
 #include <linux/kthread.h>
 #include <linux/interrupt.h>
 #include <linux/regulator/consumer.h>
-#if IS_ENABLED(CONFIG_FB)
-#include <linux/fb.h>
-#endif
 #include "ovt_tcm_core.h"
+#include <linux/fb.h>
 
 /* #define RESET_ON_RESUME */
 
@@ -4004,6 +4002,14 @@ static int ovt_tcm_probe(struct platform_device *pdev)
 	complete_all(&tcm_hcd->resume_done);
 
 	g_tcm_hcd = tcm_hcd;
+
+#if IS_ENABLED(CONFIG_FB)
+	INIT_WORK(&tcm_hcd->fb_resume_work, ovt_tcm_fb_resume_work);
+	tcm_hcd->fb_notif.notifier_call = ovt_tcm_fb_notifier_callback;
+	if (fb_register_client(&tcm_hcd->fb_notif))
+		input_err(true, tcm_hcd->pdev->dev.parent, "register fb_notifier failed\n");
+#endif
+
 #if IS_ENABLED(CONFIG_INPUT_SEC_SECURE_TOUCH)
 	if (sysfs_create_group(&tcm_hcd->input_dev->dev.kobj, &secure_attr_group) < 0)
 		input_err(true, tcm_hcd->pdev->dev.parent, "%s: do not make secure group\n", __func__);
@@ -4011,13 +4017,6 @@ static int ovt_tcm_probe(struct platform_device *pdev)
 		secure_touch_init(tcm_hcd);
 
 	sec_secure_touch_register(tcm_hcd, 1, &tcm_hcd->input_dev->dev.kobj);
-#endif
-
-#if IS_ENABLED(CONFIG_FB)
-	INIT_WORK(&tcm_hcd->fb_resume_work, ovt_tcm_fb_resume_work);
-	tcm_hcd->fb_notif.notifier_call = ovt_tcm_fb_notifier_callback;
-	if (fb_register_client(&tcm_hcd->fb_notif))
-		input_err(true, tcm_hcd->pdev->dev.parent, "register fb_notifier failed\n");
 #endif
 
 	return 0;
@@ -4092,13 +4091,14 @@ static void ovt_tcm_remove(struct platform_device *pdev)
 	struct ovt_tcm_hcd *tcm_hcd = platform_get_drvdata(pdev);
 	const struct ovt_tcm_board_data *bdata = tcm_hcd->hw_if->bdata;
 
+	input_info(true, pdev->dev.parent, "%s\n", __func__);
+	atomic_set(&tcm_hcd->shutdown, 1);
+
 #if IS_ENABLED(CONFIG_FB)
 	fb_unregister_client(&tcm_hcd->fb_notif);
 	cancel_work_sync(&tcm_hcd->fb_resume_work);
 #endif
 
-	input_info(true, pdev->dev.parent, "%s\n", __func__);
-	atomic_set(&tcm_hcd->shutdown, 1);
 
 	if (tcm_hcd->irq_enabled && bdata->irq_gpio >= 0) {
 		disable_irq(tcm_hcd->irq);

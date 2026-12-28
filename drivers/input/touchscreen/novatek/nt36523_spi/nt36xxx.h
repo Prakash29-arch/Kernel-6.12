@@ -275,6 +275,9 @@ struct nvt_ts_platdata {
 };
 
 struct nvt_ts_data {
+	struct notifier_block fb_notif;
+	struct work_struct fb_resume_work;
+	bool sysinput_seen;
 	struct spi_device *client;
 	struct nvt_ts_platdata *platdata;
 	struct nvt_ts_coord coords[TOUCH_MAX_FINGER_NUM];
@@ -374,11 +377,6 @@ struct nvt_ts_data {
 	struct completion secure_interrupt;
 	struct mutex secure_lock;
 #endif
-#if IS_ENABLED(CONFIG_FB)
-	struct notifier_block fb_notif;
-	struct work_struct fb_resume_work;
-#endif
-	bool sysinput_seen;
 };
 
 #if NVT_TOUCH_PROC

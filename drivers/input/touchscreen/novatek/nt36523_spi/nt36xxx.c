@@ -17,9 +17,6 @@
  */
 #include <linux/pinctrl/consumer.h>
 #include <linux/of.h>
-#if IS_ENABLED(CONFIG_FB)
-#include <linux/fb.h>
-#endif
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
@@ -31,6 +28,7 @@
 #include <linux/of_irq.h>
 
 #include "nt36xxx.h"
+#include <linux/fb.h>
 #if NVT_TOUCH_ESD_PROTECT
 #include <linux/jiffies.h>
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
@@ -3314,6 +3312,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		input_err(true, &client->dev, "register fb_notifier failed\n");
 #endif
 
+
 #if IS_ENABLED(CONFIG_SAMSUNG_TUI)
 	stui_tsp_init(nvt_stui_tsp_enter, nvt_stui_tsp_exit, nvt_stui_tsp_type);
 	input_info(true, &client->dev,"secure touch support\n");
@@ -3460,6 +3459,12 @@ static void nvt_ts_remove(struct spi_device *client)
 	vbus_notifier_unregister(&ts->vbus_nb);
 #endif
 
+#if IS_ENABLED(CONFIG_FB)
+	fb_unregister_client(&ts->fb_notif);
+	cancel_work_sync(&ts->fb_resume_work);
+#endif
+
+
 #if NVT_TOUCH_ESD_PROTECT
 	if (nvt_esd_check_wq) {
 		cancel_delayed_work_sync(&nvt_esd_check_work);
@@ -3473,11 +3478,6 @@ static void nvt_ts_remove(struct spi_device *client)
 
 	if (ts->platdata->support_ear_detect)
 		device_init_wakeup(&ts->input_dev->dev, 0);
-
-#if IS_ENABLED(CONFIG_FB)
-	fb_unregister_client(&ts->fb_notif);
-	cancel_work_sync(&ts->fb_resume_work);
-#endif
 
 	nvt_irq_enable(false);
 	pinctrl_configure(ts, false);
