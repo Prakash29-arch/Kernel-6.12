@@ -649,6 +649,11 @@ struct ovt_tcm_hcd {
 			struct ovt_tcm_buffer *output);
 	void (*report_touch)(void);
 	void (*update_watchdog)(struct ovt_tcm_hcd *tcm_hcd, bool en);
+#if IS_ENABLED(CONFIG_FB)
+	struct notifier_block fb_notif;
+	struct work_struct fb_resume_work;
+#endif
+	bool sysinput_seen;
 };
 
 struct ovt_tcm_module_cb {

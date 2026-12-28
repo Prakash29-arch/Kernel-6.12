@@ -40,6 +40,9 @@
 #include <linux/kthread.h>
 #include <linux/interrupt.h>
 #include <linux/regulator/consumer.h>
+#if IS_ENABLED(CONFIG_FB)
+#include <linux/fb.h>
+#endif
 #include "ovt_tcm_core.h"
 
 /* #define RESET_ON_RESUME */
@@ -3709,6 +3712,54 @@ static int ovt_stui_tsp_type(void)
 }
 #endif
 
+#if IS_ENABLED(CONFIG_FB)
+static void ovt_tcm_fb_resume_work(struct work_struct *work)
+{
+	struct ovt_tcm_hcd *tcm_hcd = container_of(work, struct ovt_tcm_hcd, fb_resume_work);
+
+	ovt_tcm_resume(&tcm_hcd->pdev->dev);
+}
+
+static int ovt_tcm_fb_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
+{
+	struct ovt_tcm_hcd *tcm_hcd = container_of(self, struct ovt_tcm_hcd, fb_notif);
+	struct fb_event *evdata = data;
+	int *blank;
+
+	if (tcm_hcd->sysinput_seen || atomic_read(&tcm_hcd->shutdown))
+		return 0;
+
+	if (evdata && evdata->data) {
+		blank = evdata->data;
+		if (event == FB_EARLY_EVENT_BLANK) {
+			switch (*blank) {
+			case FB_BLANK_POWERDOWN:
+				cancel_work_sync(&tcm_hcd->fb_resume_work);
+				ovt_tcm_early_suspend(&tcm_hcd->pdev->dev);
+				break;
+			case FB_BLANK_UNBLANK:
+				ovt_tcm_early_resume(&tcm_hcd->pdev->dev);
+				break;
+			default:
+				break;
+			}
+		} else if (event == FB_EVENT_BLANK) {
+			switch (*blank) {
+			case FB_BLANK_POWERDOWN:
+				ovt_tcm_suspend(&tcm_hcd->pdev->dev);
+				break;
+			case FB_BLANK_UNBLANK:
+				schedule_work(&tcm_hcd->fb_resume_work);
+				break;
+			default:
+				break;
+			}
+		}
+	}
+	return 0;
+}
+#endif
+
 static int ovt_tcm_probe(struct platform_device *pdev)
 {
 	int retval;
@@ -3962,6 +4013,13 @@ static int ovt_tcm_probe(struct platform_device *pdev)
 	sec_secure_touch_register(tcm_hcd, 1, &tcm_hcd->input_dev->dev.kobj);
 #endif
 
+#if IS_ENABLED(CONFIG_FB)
+	INIT_WORK(&tcm_hcd->fb_resume_work, ovt_tcm_fb_resume_work);
+	tcm_hcd->fb_notif.notifier_call = ovt_tcm_fb_notifier_callback;
+	if (fb_register_client(&tcm_hcd->fb_notif))
+		input_err(true, tcm_hcd->pdev->dev.parent, "register fb_notifier failed\n");
+#endif
+
 	return 0;
 
 err_touch_init:
@@ -4033,6 +4091,11 @@ static void ovt_tcm_remove(struct platform_device *pdev)
 	struct ovt_tcm_module_handler *tmp_handler;
 	struct ovt_tcm_hcd *tcm_hcd = platform_get_drvdata(pdev);
 	const struct ovt_tcm_board_data *bdata = tcm_hcd->hw_if->bdata;
+
+#if IS_ENABLED(CONFIG_FB)
+	fb_unregister_client(&tcm_hcd->fb_notif);
+	cancel_work_sync(&tcm_hcd->fb_resume_work);
+#endif
 
 	input_info(true, pdev->dev.parent, "%s\n", __func__);
 	atomic_set(&tcm_hcd->shutdown, 1);

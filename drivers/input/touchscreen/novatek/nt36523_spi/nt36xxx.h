@@ -374,6 +374,11 @@ struct nvt_ts_data {
 	struct completion secure_interrupt;
 	struct mutex secure_lock;
 #endif
+#if IS_ENABLED(CONFIG_FB)
+	struct notifier_block fb_notif;
+	struct work_struct fb_resume_work;
+#endif
+	bool sysinput_seen;
 };
 
 #if NVT_TOUCH_PROC

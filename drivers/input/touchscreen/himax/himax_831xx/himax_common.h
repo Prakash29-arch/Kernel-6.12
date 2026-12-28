@@ -585,6 +585,11 @@ struct himax_ts_data {
 	int proxy_state;
 	int proxy_current_thd;
 	int proxy_current_sum;
+#if IS_ENABLED(CONFIG_FB)
+	struct notifier_block fb_notif;
+	struct work_struct fb_resume_work;
+#endif
+	bool sysinput_seen;
 };
 
 
