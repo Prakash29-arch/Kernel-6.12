@@ -1,0 +1,83 @@
+name: Build A13 kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernelsu:
+        description: "KernelSU"
+        type: choice
+        options: [both, with-kernelsu, without-kernelsu]
+        default: both
+      clocks:
+        description: "CPU and GPU clocks"
+        type: choice
+        options: [stock, overclock, both]
+        default: stock
+      deep_idle:
+        description: "Turn on CPU deep idle (cooler when idle, untested on 6.12)"
+        type: boolean
+        default: false
+      release:
+        description: "Daily-use build (turns off RAM-only writes and test logging)"
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        ksu: ${{ fromJSON(inputs.kernelsu == 'both' && '["with-kernelsu","without-kernelsu"]' || format('["{0}"]', inputs.kernelsu)) }}
+        clocks: ${{ fromJSON(inputs.clocks == 'both' && '["stock","overclock"]' || format('["{0}"]', inputs.clocks)) }}
+    name: build (${{ matrix.ksu }}, ${{ matrix.clocks }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 llvm-18 bc bison flex cpio lz4 zstd \
+            libssl-dev libelf-dev dwarves device-tree-compiler
+
+      - name: Set stock clocks
+        if: matrix.clocks == 'stock'
+        run: python3 a13/stock-clocks.py
+
+      - name: Build
+        run: |
+          M=(ARCH=arm64 LLVM=-18 O=out LOCALVERSION=)
+          make "${M[@]}" exynos850-a13xx_defconfig
+          if [ "${{ matrix.ksu }}" = "without-kernelsu" ]; then
+            scripts/config --file out/.config -d KSU
+          fi
+          if [ "${{ inputs.release }}" = "true" ]; then
+            scripts/config --file out/.config -d A13_RAM_WRITES -d A13_TEST_LOG
+          fi
+          if [ "${{ inputs.deep_idle }}" = "true" ]; then
+            sed -i '/^CONFIG_CMDLINE=/s/ cpuidle\.off=1//' out/.config
+          fi
+          make "${M[@]}" olddefconfig
+          grep -E '^(# )?CONFIG_KSU[ =]|^CONFIG_CMDLINE=' out/.config
+          make "${M[@]}" -j"$(nproc)" Image exynos/exynos850-a13.dtb
+          echo "Kernel version: $(cat out/include/config/kernel.release)"
+          grep __ksymtab_utf8_data_table out/System.map
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp out/arch/arm64/boot/Image out/arch/arm64/boot/dts/exynos/exynos850-a13.dtb out/.config dist/
+          if [ -f a13/base-boot.img ]; then
+            bash a13/repack.sh a13/base-boot.img dist/Image dist/exynos850-a13.dtb dist
+          else
+            echo "::warning::a13/base-boot.img not found, so only the Image is uploaded"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a13-kernel-${{ matrix.ksu }}-${{ matrix.clocks }}
+          path: dist/
+          include-hidden-files: true
