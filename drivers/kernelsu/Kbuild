@@ -68,7 +68,7 @@ endif
 endif
 ifndef KSU_KERNEL_DIR
 ifeq ($(filter /%,$(src)),)
-KSU_KERNEL_DIR := $(srctree)/$(src)
+KSU_KERNEL_DIR := $(src)
 else
 KSU_KERNEL_DIR := $(src)
 endif
