@@ -32,6 +32,10 @@ jobs:
         ksu: ${{ fromJSON(inputs.kernelsu == 'both' && '["with-kernelsu","without-kernelsu"]' || format('["{0}"]', inputs.kernelsu)) }}
         clocks: ${{ fromJSON(inputs.clocks == 'both' && '["stock","overclock"]' || format('["{0}"]', inputs.clocks)) }}
     name: build (${{ matrix.ksu }}, ${{ matrix.clocks }})
+    env:
+      CCACHE_DIR: /home/runner/.ccache
+      CCACHE_MAXSIZE: 2G
+      KBUILD_BUILD_TIMESTAMP: "1970-01-01"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,7 +45,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-18 lld-18 llvm-18 bc bison flex cpio lz4 zstd \
-            libssl-dev libelf-dev dwarves device-tree-compiler
+            libssl-dev libelf-dev dwarves device-tree-compiler ccache
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.ccache
+          key: ccache-${{ matrix.ksu }}-${{ matrix.clocks }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ matrix.ksu }}-${{ matrix.clocks }}-
+            ccache-
 
       - name: Set stock clocks
         if: matrix.clocks == 'stock'
@@ -49,7 +61,7 @@ jobs:
 
       - name: Build
         run: |
-          M=(ARCH=arm64 LLVM=-18 O=out LOCALVERSION=)
+          M=(ARCH=arm64 LLVM=-18 O=out LOCALVERSION= "CC=ccache clang-18")
           make "${M[@]}" exynos850-a13xx_defconfig
           if [ "${{ matrix.ksu }}" = "without-kernelsu" ]; then
             scripts/config --file out/.config -d KSU
@@ -65,6 +77,13 @@ jobs:
           make "${M[@]}" -j"$(nproc)" Image exynos/exynos850-a13.dtb
           echo "Kernel version: $(cat out/include/config/kernel.release)"
           grep __ksymtab_utf8_data_table out/System.map
+          ccache -s
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: /home/runner/.ccache
+          key: ccache-${{ matrix.ksu }}-${{ matrix.clocks }}-${{ github.run_id }}
 
       - name: Package
         run: |
@@ -77,6 +96,7 @@ jobs:
           fi
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: a13-kernel-${{ matrix.ksu }}-${{ matrix.clocks }}
           path: dist/
