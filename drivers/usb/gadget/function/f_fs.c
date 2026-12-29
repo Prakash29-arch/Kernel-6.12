@@ -2459,7 +2459,15 @@ static void ffs_epfiles_destroy(struct ffs_epfile *epfiles, unsigned count)
 		BUG_ON(mutex_is_locked(&epfile->mutex));
 		__ffs_epfile_read_buffer_free(epfile);
 		if (epfile->dentry) {
-			simple_recursive_removal(epfile->dentry, clear_one);
+			/*
+			 * A13: remove without an fsnotify event, as 5.10 does.
+			 * The vendor USB gadget HAL unbinds the gadget when it
+			 * sees IN_DELETE here and then never binds it again.
+			 */
+			pr_info("A13FIX: quiet removal of %s\n", epfile->name);
+			clear_one(epfile->dentry);
+			d_delete(epfile->dentry);
+			dput(epfile->dentry);
 			epfile->dentry = NULL;
 		}
 	}
