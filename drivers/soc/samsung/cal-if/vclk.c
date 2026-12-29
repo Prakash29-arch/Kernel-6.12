@@ -326,7 +326,7 @@ static void vclk_raise_cpu_limit(struct vclk *vclk)
 {
 	int i;
 
-	if (vclk->max_freq >= CPU_MAX_KHZ)
+	if (CPU_MAX_KHZ) /* stock clocks */
 		return;
 
 	for (i = 0; i < vclk->num_rates; i++) {
