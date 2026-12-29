@@ -650,21 +650,19 @@ done_mutex:
 static int ffs_ep0_open(struct inode *inode, struct file *file)
 {
 	struct ffs_data *ffs = inode->i_sb->s_fs_info;
-	int ret;
 
-	/* Acquire mutex */
-	ret = ffs_mutex_lock(&ffs->mutex, file->f_flags & O_NONBLOCK);
-	if (ret < 0)
-		return ret;
-
-	ffs_data_opened(ffs);
-	if (ffs->state == FFS_CLOSING) {
-		ffs_data_closed(ffs);
-		mutex_unlock(&ffs->mutex);
+	if (ffs->state == FFS_CLOSING)
 		return -EBUSY;
-	}
-	mutex_unlock(&ffs->mutex);
+
 	file->private_data = ffs;
+
+	/*
+	 * A13: do not hold ffs->mutex here, as in 5.10. ffs_data_opened() can
+	 * unbind the gadget, which takes the configfs gadget lock. A UDC write
+	 * holds that lock and takes ffs->mutex in functionfs_unbind(), so the
+	 * two deadlock.
+	 */
+	ffs_data_opened(ffs);
 
 	return stream_open(inode, file);
 }
