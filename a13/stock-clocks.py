@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Turn the overclock off. Run from the kernel root before building."""
 import re
+if "stock clocks" in open("drivers/soc/samsung/cal-if/vclk.c").read():
+    raise SystemExit(print("Stock clocks already applied"))
 
 def edit(path, old, new, count):
     text = open(path).read()
