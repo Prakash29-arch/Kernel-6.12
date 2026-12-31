@@ -12,3 +12,6 @@ dtb-$(CONFIG_ARCH_EXYNOS) += \
 	exynos850-e850-96.dtb		\
 	exynosautov9-sadk.dtb		\
 	exynosautov920-sadk.dtb
+
+# Galaxy A13 overlays, packed into dtbo.img
+dtb-$(CONFIG_ARCH_EXYNOS) += a13_eur_open_w00_r00.dtbo a13_eur_open_w00_r06.dtbo
